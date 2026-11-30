@@ -555,7 +555,7 @@ client) or a short connection made with the identity in the environment (`POMADE
 Pomade closed, no identity configured, or the connection lost before Pomade answered (Pomade quitting
 mid-post), it writes one JSON file into `<userData>/notices/queue/`
 (a dot-file renamed into place); Pomade drains the folder at launch and watches it while running. `source` is the app's id (or the
-platform command's name); the target is the dev Pomade unless `stable: true`, and
+platform command's name); the target is the installed Pomade unless `stable: false` (the dev one), and
 `POMADE_USER_DATA` overrides both (`pomadeUserData()`). The file format is `QueuedNotice`
 (`parseQueuedNotice`, `NOTICE_QUEUE_DIR`, `queuedNoticeFileName` in `pomade-kit/protocol`).
 

@@ -15,11 +15,16 @@ afterEach(async () => {
 });
 
 describe("pomadeUserData", () => {
-  it("userData, then POMADE_USER_DATA, then the dev or stable folder", () => {
+  it("userData, then POMADE_USER_DATA, then the installed folder, or the dev one with stable: false", () => {
+    const base = join(homedir(), "Library", "Application Support");
     expect(pomadeUserData({ userData: "/x", env: { POMADE_USER_DATA: "/y" } })).toBe("/x");
-    expect(pomadeUserData({ env: { POMADE_USER_DATA: "/y" }, stable: true })).toBe("/y");
-    expect(pomadeUserData({ env: {} })).toBe(join(homedir(), "Library", "Application Support", "pomade-dev"));
-    expect(pomadeUserData({ env: { POMADE_USER_DATA: "  " }, stable: true })).toBe(join(homedir(), "Library", "Application Support", "Pomade"));
+    expect(pomadeUserData({ env: { POMADE_USER_DATA: "/y" } })).toBe("/y");
+    expect(pomadeUserData({ env: { POMADE_USER_DATA: "/y" }, stable: false })).toBe("/y");
+    expect(pomadeUserData({ env: {} })).toBe(join(base, "Pomade"));
+    expect(pomadeUserData({ env: {}, stable: true })).toBe(join(base, "Pomade"));
+    expect(pomadeUserData({ env: {}, stable: false })).toBe(join(base, "pomade-dev"));
+    expect(pomadeUserData({ env: { POMADE_USER_DATA: "  " } })).toBe(join(base, "Pomade"));
+    expect(pomadeUserData({ env: { POMADE_USER_DATA: "  " }, stable: false })).toBe(join(base, "pomade-dev"));
   });
 });
 

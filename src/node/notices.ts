@@ -30,7 +30,7 @@ import { HostError, type HostClient } from "../sdk/client.js";
 import { connectSocket, type SocketConnectResult } from "./socket.js";
 
 export interface PomadeTarget {
-  /** Target the stable Pomade instead of the dev one. Ignored when `POMADE_USER_DATA` (or `userData`) is set. */
+  /** Target the installed (stable) Pomade (default) or, with `false`, the dev one. Ignored when `POMADE_USER_DATA` (or `userData`) is set. */
   stable?: boolean;
   /** Pomade's user-data folder, explicitly (tests). */
   userData?: string;
@@ -50,13 +50,13 @@ export interface PostNoticeOptions extends PomadeTarget {
 }
 
 /** Pomade's user-data folder, as the `pomade` command resolves it: `userData`, else `POMADE_USER_DATA`,
- *  else `~/Library/Application Support/pomade-dev` — or `…/Pomade` with `stable`. A dev Pomade and the
- *  stable one never share it. */
+ *  else the installed Pomade's `~/Library/Application Support/Pomade` — or the dev Pomade's `…/pomade-dev`
+ *  with `{ stable: false }`, as `pomadeHome` does. A dev Pomade and the installed one never share it. */
 export function pomadeUserData(target: PomadeTarget = {}): string {
   if (target.userData) return target.userData;
   const override = (target.env ?? process.env).POMADE_USER_DATA;
   if (override && override.trim()) return override;
-  return join(homedir(), "Library", "Application Support", target.stable ? "Pomade" : "pomade-dev");
+  return join(homedir(), "Library", "Application Support", target.stable === false ? "pomade-dev" : "Pomade");
 }
 
 /** Write `notice` into Pomade's queue (atomically); resolves with the queued file's path. Throws on an
