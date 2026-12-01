@@ -188,8 +188,8 @@ const results = await host.files.delete([path, "Projects/x/docs/roadmap/T-2.md"]
   `setBody` keeps the frontmatter block and the blank lines after it, and replaces the rest.
   `changed: false` = the bytes were identical; nothing was written and no watch event fires.
 - `setKeyLines` writes one key as its own YAML lines, verbatim — for a value `setField` does not
-  take (a mapping, a list of mappings, a block scalar): `text` is `key:` at column 0 plus indented
-  lines, as `formatSchedule` returns it. It replaces the key's lines (or appends them at the end of
+  take (a mapping, a list of mappings, a block scalar): `text` is `key:` at column 0 plus its value
+  lines, as `formatSchedule` returns it (see "Write one frontmatter field"). It replaces the key's lines (or appends them at the end of
   the block) and every other byte stays (the kit's `setKeyLines`). `text` that is not exactly that
   key's lines as valid YAML is `invalid-params`.
 - `ifMtime` (on `write`, `setBody`, `setField`, `removeField`, `setKeyLines`): the `mtimeMs` the app
@@ -947,10 +947,19 @@ is written plain when it reads back as the same string, otherwise double-quoted 
 `"3"`); dates stay plain (`2026-11-09`). A string with a control character (tab and line
 breaks included, DEL, C1, U+FFFE/U+FFFF) or a lone surrogate is always double-quoted with JSON
 escapes, by `emitScalar` as by `setField`, so a written block always parses. A block that is not a valid YAML mapping, or a first
-`---` line that never closes, is refused — never rewritten. `setKeyLines` takes the key's lines
-verbatim (`key:` at column 0, every further line indented, one key, valid YAML — else
-`invalid-value`; CRLF or one trailing line break is fine) and writes them with the file's line
-endings.
+`---` line that never closes — closing `---` at the very end of the file with no line break
+after it included — is refused, never rewritten. `setKeyLines` takes the key's lines verbatim
+(`key:` at column 0; every further line indented, a list item at column 0, or a blank or comment
+line between those; one key; valid YAML — else `invalid-value`; CRLF or one trailing line break
+is fine) and writes them with the file's line endings.
+
+A key's lines are its key line and every line its value runs over: indented lines, a list at
+column 0 (`tags:` then `- a`), and the blank or comment lines between them (a blank line inside a
+block scalar). Blank and comment lines after the value belong to the gap before the next key and
+stay. Every write re-reads the block it produces: when the other keys would not read exactly as
+before, or the key would not read back as the value given (a value over lines the writer cannot
+follow, such as a flow list `[1,` continued at column 0), it is refused with `unsupported-key`
+and nothing is written.
 
 Exceptions on the edited key itself (Pomade's editor has the same ones): a quoted value is
 re-emitted plain when safe; a list edit rewrites all of the list's item lines (comments between

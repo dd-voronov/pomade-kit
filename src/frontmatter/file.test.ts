@@ -471,7 +471,8 @@ describe("setKeyLines: one key as its own YAML lines (a mapping)", () => {
       "other:\n  a: 1",                   // another key
       "  repeat:\n  a: 1",                // not at column 0
       "repeat:\n  a: 1\nextra: 2",        // a second key
-      "repeat:\n  a: 1\n\n  b: 2",        // a blank line would end the key's lines
+      "repeat:\n  a: 1\n\n",             // a trailing blank line is not the key's
+      "repeat:\n  a: 1\n# note",         // nor a trailing column-0 comment
       "repeat:\n  a: [1",                 // invalid YAML
       "repeat:\n  a: 1\n  a: 2",          // a duplicate nested key
     ]) {
@@ -483,5 +484,90 @@ describe("setKeyLines: one key as its own YAML lines (a mapping)", () => {
   it("refuses an unreadable block and a key with no line of its own, as setField does", () => {
     expect(setKeyLines("---\nid: [x\n---\n", "repeat", REPEAT)).toMatchObject({ ok: false, reason: "unreadable-frontmatter" });
     expect(setKeyLines("---\n? repeat\n: 1\n---\n", "repeat", REPEAT)).toMatchObject({ ok: false, reason: "unsupported-key" });
+  });
+});
+
+describe("a key's lines: lists at column 0 and blank lines inside a value", () => {
+  const LIST0 = "---\ntags:\n- a\n- b\nx: 1\n---\nbody\n";
+
+  it.each<[string, (t: string) => FieldWriteResult, string]>([
+    ["set a scalar", (t) => setField(t, "tags", "x"), "---\ntags: x\nx: 1\n---\nbody\n"],
+    ["set a list (column 0 kept)", (t) => setField(t, "tags", ["c"]), "---\ntags:\n- c\nx: 1\n---\nbody\n"],
+    ["set an empty list", (t) => setField(t, "tags", []), "---\ntags: []\nx: 1\n---\nbody\n"],
+    ["set null", (t) => setField(t, "tags", null), "---\ntags:\nx: 1\n---\nbody\n"],
+    ["remove", (t) => removeField(t, "tags"), "---\nx: 1\n---\nbody\n"],
+    ["set the neighbour after it", (t) => setField(t, "x", 2), "---\ntags:\n- a\n- b\nx: 2\n---\nbody\n"],
+    ["remove the neighbour after it", (t) => removeField(t, "x"), "---\ntags:\n- a\n- b\n---\nbody\n"],
+  ])("column-0 list: %s", (_name, write, expected) => {
+    expect(text(write(LIST0))).toBe(expected);
+  });
+
+  it("column-0 list: a neighbour before it, comments between items, and list items that are mappings", () => {
+    const before = "---\nid: 7\ntags:\n- a\n# between\n- b\n\n# about x\nx: 1\n---\n";
+    expect(text(setField(before, "id", 8))).toBe(before.replace("id: 7", "id: 8"));
+    expect(text(setField(before, "tags", ["z"]))).toBe("---\nid: 7\ntags:\n- z\n\n# about x\nx: 1\n---\n");
+    expect(text(removeField(before, "tags"))).toBe("---\nid: 7\n\n# about x\nx: 1\n---\n");
+    const maps = "---\nsteps:\n- name: one\n  done: true\n- name: two\nx: 1\n---\n";
+    expect(text(setField(maps, "steps", "none"))).toBe("---\nsteps: none\nx: 1\n---\n");
+    expect(text(removeField(maps, "steps"))).toBe("---\nx: 1\n---\n");
+  });
+
+  it.each([
+    ["|", "a\n\nb\n"],
+    [">", "a\nb\n"],
+    ["|-", "a\n\nb"],
+  ])("block scalar %s with a blank line: set, remove, and the neighbour after it", (style, value) => {
+    const before = `---\nnote: ${style}\n  a\n\n  b\nx: 1\n---\n`;
+    expect(fm(before)).toEqual({ note: value, x: 1 });
+    expect(text(setField(before, "note", "v"))).toBe("---\nnote: v\nx: 1\n---\n");
+    expect(text(setField(before, "note", ["v"]))).toBe("---\nnote:\n  - v\nx: 1\n---\n");
+    expect(text(removeField(before, "note"))).toBe("---\nx: 1\n---\n");
+    expect(text(setField(before, "x", 2))).toBe(before.replace("x: 1", "x: 2"));
+  });
+
+  it("blank lines after a value stay in the gap before the next key", () => {
+    const before = "---\nnote: |\n  a\n\n  b\n\n\nx: 1\n---\n";
+    expect(text(setField(before, "note", "v"))).toBe("---\nnote: v\n\n\nx: 1\n---\n");
+    expect(text(removeField(before, "note"))).toBe("---\n\n\nx: 1\n---\n");
+  });
+
+  it("a nested mapping with a blank line is replaced whole", () => {
+    const before = "---\nmeta:\n  a: 1\n\n  b: 2\nx: 1\n---\n";
+    expect(text(setField(before, "meta", "flat"))).toBe("---\nmeta: flat\nx: 1\n---\n");
+  });
+});
+
+describe("the writers re-read what they write and refuse a block that reads differently", () => {
+  // Shapes whose value runs onto column-0 lines the writers cannot follow: rewriting the key line
+  // alone would leave the rest behind.
+  it.each([
+    ["a flow list over two lines", "---\na: [1,\n2]\nb: 3\n---\n"],
+    ["a double-quoted scalar over two lines", '---\na: "x\ny"\nb: 3\n---\n'],
+  ])("%s → unsupported-key, nothing written", (_name, before) => {
+    expect(setField(before, "a", "z")).toMatchObject({ ok: false, reason: "unsupported-key" });
+    expect(setField(before, "a", ["z"])).toMatchObject({ ok: false, reason: "unsupported-key" });
+    expect(removeField(before, "a")).toMatchObject({ ok: false, reason: "unsupported-key" });
+    expect(setKeyLines(before, "a", "a:\n  k: 1")).toMatchObject({ ok: false, reason: "unsupported-key" });
+    expect(text(setField(before, "b", 4))).toBe(before.replace("b: 3", "b: 4"));
+  });
+});
+
+describe("setKeyLines: column-0 lists, lists of mappings, and blank lines", () => {
+  it.each([
+    ["a list of mappings", "steps:\n  - name: one\n    done: true\n  - name: two"],
+    ["a list of mappings at column 0", "steps:\n- name: one\n  done: true\n- name: two"],
+    ["a list of mappings with a blank line between items", "steps:\n- name: one\n\n- name: two"],
+    ["a mapping with a blank line", "steps:\n  a: 1\n\n  b: 2"],
+    ["a | block scalar with a blank line", "steps: |\n  one\n\n  two"],
+    ["a > block scalar with a blank line", "steps: >\n  one\n\n  two"],
+    ["a |- block scalar with a blank line", "steps: |-\n  one\n\n  two"],
+  ])("%s: added, then replaced in place; the neighbours keep their bytes", (_name, lines) => {
+    const before = "---\nid: 7\nsteps: none\nx: 1\n---\nbody\n";
+    const replaced = text(setKeyLines(before, "steps", lines));
+    expect(replaced).toBe(`---\nid: 7\n${lines}\nx: 1\n---\nbody\n`);
+    const added = text(setKeyLines("---\nid: 7\n---\n", "steps", lines));
+    expect(added).toBe(`---\nid: 7\n${lines}\n---\n`);
+    expect(fm(replaced).steps).toEqual(fm(added).steps);
+    expect(text(setKeyLines(replaced, "steps", "steps: none"))).toBe(before);
   });
 });

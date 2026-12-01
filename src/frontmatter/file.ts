@@ -9,7 +9,9 @@ import {
   addPropertyText,
   appendKeyLines,
   emitScalar,
+  getKeyLines,
   hasKeyLine,
+  keySpan,
   parseMapping,
   parseFrontmatter,
   removeProperty,
@@ -39,7 +41,9 @@ export type FieldValue = string | number | boolean | null | readonly string[];
 export type FieldWriteError =
   /** The block is not a valid YAML mapping, or a `---` first line never closes; fix it by hand. */
   | "unreadable-frontmatter"
-  /** The key exists but has no line of its own the writer can locate (e.g. a key with a colon). */
+  /** The key's lines cannot be rewritten safely: it has no line of its own the writer can locate
+   *  (e.g. a key with a colon), or the written block would not read back as asked — another key
+   *  changed, or the key's own value is not the one given. */
   | "unsupported-key"
   /** The key or value cannot be written (empty key, line break in the key, non-finite number). */
   | "invalid-value";
@@ -91,6 +95,50 @@ function checkKey(parts: Parts, key: string): FieldWriteResult | null {
   return null;
 }
 
+/** Structural equality of two values js-yaml read (mappings, lists, scalars, dates, binary). */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && Object.is(a.getTime(), b.getTime());
+  }
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  return ka.every((k) => Object.hasOwn(rb, k) && sameValue(ra[k], rb[k]));
+}
+
+/** What a written key must read back as (`readFrontmatter` values), or that it must be gone. */
+type Expected = { value: unknown } | "removed";
+
+/**
+ * Re-read the block a write produced, as `before` → `after`: it must stay a mapping, every other key
+ * must read exactly as before, and `key` must read back as `expected` from its own lines alone (so no
+ * leftover line of the old value joins it). The guard behind "a write never returns `ok` with a block
+ * that reads differently from what was asked".
+ */
+function readsAsAsked(before: string, after: string, key: string, expected: Expected): boolean {
+  const old = before === "" ? {} : parseMapping(before);
+  const next = after === "" ? {} : parseMapping(after);
+  if (old === null || next === null) return false;
+  if (after !== "" && !parseFrontmatter(after).ok) return false;
+  const others = (m: Record<string, unknown>) => Object.keys(m).filter((k) => k !== key);
+  const oldKeys = others(old);
+  if (!sameValue(oldKeys.sort(), others(next).sort())) return false;
+  if (!oldKeys.every((k) => sameValue(old[k], next[k]))) return false;
+  if (expected === "removed") return !Object.hasOwn(next, key);
+  const read = readFrontmatter(`---\n${getKeyLines(after, key)}\n---\n`);
+  return "frontmatter" in read && read.frontmatter !== null && Object.hasOwn(read.frontmatter, key) && sameValue(read.frontmatter[key], expected.value);
+}
+
+/** The refusal when a write would not read back as asked. */
+function unsafeWrite(key: string): FieldWriteResult {
+  return fail("unsupported-key", `"${key}"'s lines cannot be rewritten without changing how the frontmatter reads; edit it by hand`);
+}
+
 /**
  * Text as a scalar that reads back as this same string under JSON_SCHEMA — quoted when plain
  * would read as a number, boolean, null or a non-finite number, or would not stay on one
@@ -139,6 +187,7 @@ export function setField(text: string, key: string, value: FieldValue): FieldWri
 
   let block = parts.block;
   const exists = block !== "" && hasKeyLine(block, key);
+  const asked: unknown = Array.isArray(value) ? [...(value as readonly string[])] : value;
   if (items) {
     if (!exists) block = addPropertyText(block, key, null);
     else if (!Array.isArray(parseMapping(block)?.[key])) block = setScalarText(block, key, null);
@@ -148,6 +197,7 @@ export function setField(text: string, key: string, value: FieldValue): FieldWri
   } else {
     block = addPropertyText(block, key, scalar);
   }
+  if (!readsAsAsked(parts.block, block, key, { value: asked })) return unsafeWrite(key);
   return join(text, parts, block);
 }
 
@@ -155,7 +205,9 @@ export function setField(text: string, key: string, value: FieldValue): FieldWri
 function keyLinesProblem(key: string, text: string): string | null {
   const lines = text.split("\n");
   if (topLevelKey(lines[0] ?? "") !== key) return `the text must start with the line "${key}:" at column 0`;
-  if (lines.slice(1).some((line) => !/^\s/.test(line))) return "every line after the first must be indented (no blank or column-0 lines)";
+  if (keySpan(lines, 0)[1] !== lines.length) {
+    return "every line after the first must be indented, a list item at column 0, or a blank or comment line between those";
+  }
   const read = readFrontmatter(`---\n${text}\n---\n`);
   if ("frontmatterError" in read) return `the text is not valid YAML: ${read.frontmatterError}`;
   const keys = Object.keys(read.frontmatter ?? {});
@@ -165,7 +217,8 @@ function keyLinesProblem(key: string, text: string): string | null {
 
 /**
  * Set `key` to the YAML in `text` — the key's own lines, verbatim: `key:` at column 0 and its
- * indented continuation lines (a nested mapping, a list of mappings, a block scalar). Replaces the
+ * value lines (a nested mapping, a list of mappings — indented or at column 0 — a block scalar,
+ * blank lines inside it included). Replaces the
  * key's lines when it exists, else appends them at the end of the block (creating the block when
  * the file has none). Every other byte of the file stays. `text` may use CRLF or LF and end with
  * one line break; it is written with the file's own line endings. Refused (`invalid-value`) when
@@ -184,7 +237,10 @@ export function setKeyLines(text: string, key: string, keyText: string): FieldWr
 
   const exists = parts.block !== "" && hasKeyLine(parts.block, key);
   const block = exists ? setComplexKeyLines(parts.block, key, lines) : appendKeyLines(parts.block, lines);
-  if (!parseFrontmatter(block).ok || "frontmatterError" in readFrontmatter(block)) {
+  const own = readFrontmatter(`---\n${lines}\n---\n`);
+  const asked = "frontmatter" in own ? own.frontmatter?.[key] : undefined;
+  if (!readsAsAsked(parts.block, block, key, { value: asked })) return unsafeWrite(key);
+  if ("frontmatterError" in readFrontmatter(block)) {
     return fail("invalid-value", "the frontmatter would not stay a valid YAML mapping");
   }
   return join(text, parts, block);
@@ -227,5 +283,7 @@ export function removeField(text: string, key: string): FieldWriteResult {
   if (parts.block === "") return { ok: true, text, changed: false };
   const refused = checkKey(parts, key);
   if (refused) return refused;
-  return join(text, parts, removeProperty(parts.block, key));
+  const block = removeProperty(parts.block, key);
+  if (!readsAsAsked(parts.block, block, key, "removed")) return unsafeWrite(key);
+  return join(text, parts, block);
 }

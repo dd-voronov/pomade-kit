@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { readFrontmatter } from "../protocol/frontmatter.js";
-import { addProperty, emitScalar, parseFrontmatter, setListValue, setScalarValue } from "./block.js";
+import { addProperty, emitScalar, getKeyLines, moveKey, parseFrontmatter, removeProperty, setListValue, setScalarValue } from "./block.js";
 import { setField } from "./file.js";
 
 const CONTROL_VALUES: [name: string, value: string][] = [
@@ -88,5 +88,39 @@ describe("writers keep the block readable with control characters", () => {
 
   it("only the edited line changes", () => {
     expect(setScalarValue(BLOCK, "status", "a\nb")).toBe('---\ntitle: Hello\nstatus: "a\\nb"\n---\n');
+  });
+});
+
+describe("a key's lines in the block core: column-0 lists and blank lines inside a value", () => {
+  const B = "---\ntags:\n- a\n- b\nsteps:\n- name: one\n  done: true\nnote: |\n  a\n\n  b\n\nx: 1\n---\n";
+
+  it("the properties panel sees one row per key, with the right type", () => {
+    const { ok, rows } = parseFrontmatter(B);
+    expect(ok).toBe(true);
+    expect(rows.map((r) => [r.key, r.type])).toEqual([["tags", "list"], ["steps", "complex"], ["note", "complex"], ["x", "number"]]);
+    expect(rows[0]?.list).toEqual(["a", "b"]);
+    expect(rows[2]?.complexYaml).toBe("|\n  a\n\n  b");
+  });
+
+  it("getKeyLines takes the whole value, not the blank lines after it", () => {
+    expect(getKeyLines(B, "tags")).toBe("tags:\n- a\n- b");
+    expect(getKeyLines(B, "steps")).toBe("steps:\n- name: one\n  done: true");
+    expect(getKeyLines(B, "note")).toBe("note: |\n  a\n\n  b");
+  });
+
+  it("setScalarValue, setListValue and removeProperty rewrite the whole value", () => {
+    expect(setScalarValue(B, "tags", "t")).toBe(B.replace("tags:\n- a\n- b", "tags: t"));
+    expect(setListValue(B, "tags", ["c"])).toBe(B.replace("- a\n- b", "- c"));
+    expect(removeProperty(B, "note")).toBe(B.replace("note: |\n  a\n\n  b\n", ""));
+    expect(read(setScalarValue(B, "note", "v"))).toMatchObject({ note: "v", x: 1 });
+  });
+
+  it("moveKey carries the whole value", () => {
+    expect(moveKey(B, "tags", null)).toBe("---\nsteps:\n- name: one\n  done: true\nnote: |\n  a\n\n  b\n\nx: 1\ntags:\n- a\n- b\n---\n");
+    expect(read(moveKey(B, "note", "tags"))).toEqual(read(B));
+  });
+
+  it("a column-0 list item that is a mapping is no top-level key", () => {
+    expect(removeProperty("---\nsteps:\n- name: one\n---\n", "steps")).toBe("");
   });
 });

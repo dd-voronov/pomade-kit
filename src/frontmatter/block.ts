@@ -53,7 +53,12 @@ interface Decomposed {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}([T ].*)?$/;
 
 // A top-level key line: starts at column 0 with a key, not a comment / list item / indented.
-const TOP_KEY_RE = /^([^\s#][^:]*?):(\s|$)/;
+const TOP_KEY_RE = /^(?!-(?:\s|$))([^\s#][^:]*?):(\s|$)/;
+
+// A line a top-level key's value runs over: an indented line with content (list items, nested-map
+// lines, block-scalar lines), or a list item at column 0 (`- a` — YAML lets a key's sequence sit at
+// the key's own indent).
+const VALUE_LINE_RE = /^(?:\s+\S|-(?:\s|$))/;
 
 function decompose(block: string): Decomposed | null {
   const m = /^(---\n)([\s\S]*?)(\n---\n)([\s\S]*)$/.exec(block);
@@ -65,11 +70,17 @@ function reassemble(d: Decomposed, innerLines: string[]): string {
   return d.open + innerLines.join("\n") + "\n" + d.close + d.trailing;
 }
 
-// Span of a top-level key = its key line plus the following indented continuation lines
-// (list items, nested-map lines, block-scalar lines). Blank lines and column-0 lines end it.
-function keySpan(lines: string[], i: number): [number, number] {
+// Span of a top-level key = its key line plus its value lines (`VALUE_LINE_RE`), with the blank
+// and column-0 comment lines between two value lines (a blank line inside a block scalar, a comment
+// between list items). A column-0 key line ends it; blank and comment lines after the last value
+// line stay outside, in the gap before the next key.
+export function keySpan(lines: string[], i: number): [number, number] {
   let end = i + 1;
-  while (end < lines.length && /^\s/.test(lines[end] ?? "")) end++;
+  for (let j = i + 1; j < lines.length; j++) {
+    const line = lines[j] ?? "";
+    if (VALUE_LINE_RE.test(line)) end = j + 1;
+    else if (line.trim() !== "" && !line.startsWith("#")) break;
+  }
   return [i, end];
 }
 
@@ -374,7 +385,7 @@ export function moveKey(block: string, key: string, beforeKey: string | null): s
   );
 }
 
-/** The exact source lines of `key` (key line + its indented continuation lines), joined with '\n'. */
+/** The exact source lines of `key` (its key line and value lines, as `keySpan` finds them), joined with '\n'. */
 export function getKeyLines(block: string, key: string): string {
   const d = decompose(block);
   if (!d) return "";
