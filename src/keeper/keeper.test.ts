@@ -370,32 +370,35 @@ describe("terminal queries and screen fidelity", () => {
     const { socketPath, dir } = await keeperInProcess();
     const owner = await connect(socketPath);
     const viewer = await connect(socketPath, "viewer");
+    const log = join(dir, "probe.log");
+    writeFileSync(log, "");
+    const s = await owner.k.spawn({ title: "probe", argv: [process.execPath, join(FIXTURES, "query-probe.cjs")], cwd: dir, env: { PROBE_LOG: log } });
+    const reads = (): string =>
+      readOr(log)
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as string)
+        .join("");
     // A client that reacts at once to the output the questions came in: the closest a user can get.
-    for (let n = 0; n < 10; n++) {
-      const log = join(dir, `probe-${n}.log`);
-      writeFileSync(log, "");
-      const s = await owner.k.spawn({ title: "probe", argv: [process.execPath, join(FIXTURES, "query-probe.cjs")], cwd: dir, env: { PROBE_LOG: log } });
-      let typed = false;
-      const off = viewer.k.onEvent((e) => {
-        if (e.type !== "output" || e.session !== s.id || typed || !viewer.output(s.id).includes("asking")) return;
-        typed = true;
-        viewer.k.input(s.id, "x");
-      });
-      await viewer.k.attach(s.id);
-      const seen = (): string => (snapshots(viewer.events, s.id)[0]?.data ?? "") + viewer.output(s.id);
-      await waitFor(() => seen().includes("probe ready"), "the probe");
+    // Ten rounds in one program: the order is decided per round, so each round is a fresh try.
+    let round = 0;
+    let typed = 0;
+    viewer.k.onEvent((e) => {
+      if (e.type !== "output" || e.session !== s.id || typed > round) return;
+      if (viewer.output(s.id).split("asking").length - 1 <= round) return;
+      typed++;
+      viewer.k.input(s.id, "x");
+    });
+    await viewer.k.attach(s.id);
+    const seen = (): string => (snapshots(viewer.events, s.id)[0]?.data ?? "") + viewer.output(s.id);
+    await waitFor(() => seen().includes("probe ready"), "the probe");
+    for (; round < 10; round++) {
+      const from = reads().length;
       viewer.k.input(s.id, "q");
-      const reads = (): string =>
-        readOr(log)
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((l) => JSON.parse(l) as string)
-          .join("");
-      await waitFor(() => reads().includes("x") && /\x1b\[\d+;\d+R/.test(reads()) && /\x1b\[\?[\d;]*c/.test(reads()), "the answers and the key");
-      off();
-      expect(reads()).toMatch(/^q\x1b\[\d+;\d+R\x1b\[\?[\d;]*cx$/);
-      await owner.k.stop(s.id);
+      const got = (): string => reads().slice(from);
+      await waitFor(() => got().includes("x") && /\x1b\[\d+;\d+R/.test(got()) && /\x1b\[\?[\d;]*c/.test(got()), `round ${round}: the answers and the key`);
+      expect(got()).toMatch(/^q\x1b\[\d+;\d+R\x1b\[\?[\d;]*cx$/);
     }
   });
 
@@ -456,8 +459,10 @@ describe("resuming and falling behind", () => {
   it("a client that stops reading has its output dropped past the high-water mark, then gets a fresh snapshot", async () => {
     const { socketPath, dir } = await keeperInProcess({ highWaterBytes: 64 * 1024 });
     const owner = await connect(socketPath);
-    await owner.k.spawn({ id: "f", title: "flood", command: "i=0; while [ $i -lt 4000 ]; do echo \"flood line $i padding padding padding padding\"; i=$((i+1)); done; echo DONE; sleep 30", cwd: dir });
-    // A raw socket that reads nothing for a while.
+    // The flood starts on a key, once both clients are attached; the owner reads it all.
+    await owner.k.spawn({ id: "f", title: "flood", command: "read go; i=0; while [ $i -lt 4000 ]; do echo \"flood line $i padding padding padding padding\"; i=$((i+1)); done; echo DONE; sleep 30", cwd: dir });
+    await owner.k.attach("f");
+    // A raw socket that reads nothing until the flood is over.
     const { createConnection } = await import("node:net");
     const sock = createConnection(socketPath);
     let text = "";
@@ -467,8 +472,11 @@ describe("resuming and falling behind", () => {
     sock.write(`${JSON.stringify({ type: "attach", rid: "1", session: "f" })}\n`);
     sock.on("data", (d: string) => (text += d));
     sock.pause();
-    await waitFor(async () => (await owner.k.list())[0]?.state === "running" && (await owner.k.list()).length > 0, "the flood");
-    await sleep(1500);
+    await waitFor(async () => (await owner.k.list())[0]?.clients === 2, "the raw client to attach");
+    owner.k.input("f", "\r");
+    // The owner may fall behind too under load: then the end comes in its own resync snapshot.
+    const ownerSeen = (): string => snapshots(owner.events, "f").map((x) => x.data).join("") + owner.output("f");
+    await waitFor(() => ownerSeen().includes("DONE"), "the end of the flood");
     sock.resume();
     await waitFor(() => text.includes('"resync":true'), "the resync snapshot");
     const messages = text.trim().split("\n").map((l) => JSON.parse(l) as KeeperMessage);
