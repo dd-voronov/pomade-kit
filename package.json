@@ -67,7 +67,7 @@
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
-    "hello:build": "vite build --config examples/hello/vite.config.ts",
+    "hello:build": "node examples/hello/build.ts",
     "hello:dev": "vite --config examples/hello/vite.config.ts"
   },
   "dependencies": {

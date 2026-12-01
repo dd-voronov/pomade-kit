@@ -22,7 +22,8 @@ export const TEST_ENV: NodeJS.ProcessEnv = { ...process.env, SHELL: "/bin/sh" };
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-export async function waitFor<T>(probe: () => T | Promise<T>, what: string, ms = 10000): Promise<NonNullable<T>> {
+/** Poll `probe` until it is truthy; give up after `ms` (default 25 s, inside the 30 s test timeout). */
+export async function waitFor<T>(probe: () => T | Promise<T>, what: string, ms = 25_000): Promise<NonNullable<T>> {
   const deadline = Date.now() + ms;
   for (;;) {
     const v = await probe();

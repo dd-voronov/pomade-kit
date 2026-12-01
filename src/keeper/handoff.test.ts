@@ -161,11 +161,13 @@ describe("keeper update (fd hand-off)", { timeout: 30_000 }, () => {
   it("an adopted session keeps the window title its program set", async () => {
     const { socketPath, stateDir, dir } = await keeperProcess();
     const owner = await connect(socketPath);
-    const s = await owner.k.spawn({ id: "titled", title: "titled", command: "printf '\\033]2;Nora build\\007ready\\n'; sleep 60", cwd: dir });
+    // The program sets its title on a key, once the viewer is attached: the title then comes as output.
+    const s = await owner.k.spawn({ id: "titled", title: "titled", command: "read go; printf '\\033]2;Nora build\\007ready\\n'; sleep 60", cwd: dir });
     track(stateDir, "session", s.pid);
     const before = await connect(socketPath, "viewer");
     await before.k.attach("titled");
-    await waitFor(() => before.output("titled").includes("ready"), "the program to set its title");
+    owner.k.input("titled", "go\r");
+    await waitFor(() => /\x1b\]2;Nora build\x07ready/.test(before.output("titled")), "the program to set its title");
     await upgradeTo(socketPath, stateDir, "v2");
 
     const c = await connect(socketPath, "viewer");

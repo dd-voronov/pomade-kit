@@ -1514,6 +1514,31 @@ its own channel (Pomade publishes `attachedTab.action` to the owner), never over
 - `node-pty` is a peer dependency of `pomade-kit/keeper` only. Its prebuilt `spawn-helper` sometimes
   loses its executable bit on install; the keeper restores it before the first spawn.
 
+### Ship a backend that uses the kit — bundle it
+
+Pomade runs a backend, its keeper and its commands from the app's build folder — an installed copy
+is `<userData>/apps/<id>/`, with no `node_modules` of the app's repo anywhere above it — on its own
+runtime, which gives an app no packages. So an entry that imports `pomade-kit/node` or
+`pomade-kit/keeper` by name does not start from an installed copy: the build bundles each entry the
+manifest names (and the keeper's entry) into one file with the kit code it imports, Node's
+built-ins left out (Vite's SSR build with `ssr.noExternal: true`, or esbuild with `bundle: true,
+platform: "node"`).
+
+The keeper loads four packages with `require` at run time, which a bundle cannot carry; the build
+copies them into `<build>/node_modules/`, where that `require` finds them — the versions the kit
+resolves:
+
+| Package | Parts it needs |
+|---|---|
+| `node-pty` | `package.json`, `LICENSE`, `lib/`, `prebuilds/darwin-arm64/`, `prebuilds/darwin-x64/` — its binary is N-API, so it loads in any Pomade runtime with no rebuild; set `spawn-helper`'s executable bit |
+| `@xterm/headless` | `package.json`, `lib-headless/` |
+| `@xterm/addon-serialize` | `package.json`, `lib/` |
+| `@xterm/addon-unicode11` | `package.json`, `LICENSE`, `lib/` |
+
+A backend without a keeper needs only the bundle. `examples/hello/build.ts` does all of it for hello
+(`npm run hello:build`); its test (`src/keeper/hello-backend.test.ts`) builds hello into a folder
+outside the repo and runs the backend, its keeper and the ticker from there.
+
 ## Example
 
 `examples/hello/` — the smallest app: looks like Pomade (`pomade-kit/tokens.css`, `followTheme`), tells once (and in its About view) where its shipped skill is, lists the active project's `docs/roadmap/` frontmatter rows,
@@ -1522,12 +1547,14 @@ last platform event it heard (Pomade ready, a project renamed or removed) and pu
 button that is enabled only while another app listens; "Notify me" posts a notice whose click opens
 its roadmap tab in the project the notice is about. "Open Scraper output" / "Open Deploy output" open keyed tabs of its `output` tab kind, which retitle and close themselves. "Quick note…" opens its Cmd+Shift+J overlay
 from the panel or tab (`overlay.open`); "New scratch file" / "Trash scratch files" make files in the
-project's `scratch/` folder and move them all to the Trash in one `files.delete`. Its always-on backend (`public/backend/`) keeps the app's keeper running with a
+project's `scratch/` folder and move them all to the Trash in one `files.delete`. Its always-on backend (`backend/`) keeps the app's keeper running with a
 demo ticker in it; "Open the ticker" opens that session in an attached tab, and the tab's Restart
 action reaches the backend as `attachedTab.action`. "Ask the backend" calls the app's own API
 (`status`: the backend's pid and the ticker's state), which the backend serves through Pomade's
-broker. `npm run hello:build` writes the installable folder
-`examples/hello/dist/` (`index.html`, `manifest.json`, assets).
+broker. `npm run hello:build` (`examples/hello/build.ts`) writes the installable folder
+`examples/hello/dist/`: `index.html`, `manifest.json` and assets, the backend's entries bundled with
+the kit, and the packages its keeper loads ("Ship a backend that uses the kit" above); it runs
+wherever it is copied.
 
 ## Develop this repo
 

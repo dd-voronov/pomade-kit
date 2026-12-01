@@ -1,33 +1,46 @@
-// The hello example's always-on backend (examples/hello/public/backend), against the fake host's
-// socket: it starts the app's keeper with a ticking demo service, serves the app's `status` with
-// the ticker's state, and the service keeps running after the backend is gone — as it does when
-// Pomade quits.
+// The hello example's always-on backend as an installed copy runs it: the app built
+// (`examples/hello/build.ts`) into a folder with no `node_modules` of this repo above it, its
+// backend started from there against the fake host's socket. It starts the app's keeper with a
+// ticking demo service, serves the app's `status` with the ticker's state, and the service keeps
+// running after the backend is gone — as it does when Pomade quits.
 
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { FIXTURES, TEST_ENV, connect, isAliveForTest, killKeepers, requireFreshDist, sleep, tmpDir, track, waitFor } from "./test-helpers.js";
+import { FIXTURES, TEST_ENV, connect, isAliveForTest, killKeepers, sleep, tmpDir, track, waitFor } from "./test-helpers.js";
 import { connectKeeper } from "../node/keeper.js";
 import { createFakeHost } from "../fake-host/fake-host.js";
 import { serveFakeHost } from "../fake-host/node/socket.js";
 
-const BACKEND = resolve(FIXTURES, "../../../examples/hello/public/backend/main.mjs");
+const BUILD = resolve(FIXTURES, "../../../examples/hello/build.ts");
 
-describe("hello's always-on backend", { timeout: 30_000 }, () => {
-  it("runs a ticker in the keeper that takes input and outlives the backend", async () => {
-    requireFreshDist();
+/** Every `node_modules` folder Node would search from `dir` up. */
+function nodeModulesAbove(dir: string): string[] {
+  const found: string[] = [];
+  for (let d = dir; ; d = dirname(d)) {
+    if (existsSync(join(d, "node_modules"))) found.push(join(d, "node_modules"));
+    if (dirname(d) === d) return found;
+  }
+}
+
+describe("hello's always-on backend, installed", { timeout: 60_000 }, () => {
+  it("runs from its build folder alone: a ticker in the keeper that takes input and outlives the backend", async () => {
     const dir = tmpDir();
+    const app = join(dir, "apps/hello");
+    execFileSync(process.execPath, [BUILD, app], { stdio: "ignore" });
+    // Only the app's own packages are within reach: nothing resolves from the kit's checkout.
+    expect(nodeModulesAbove(join(app, "backend"))).toEqual([join(app, "node_modules")]);
     const socketPath = join(dir, "run/keepers/hello.sock");
     const stateDir = join(dir, "app-state/hello/keeper");
-    const manifest = JSON.parse(readFileSync(resolve(FIXTURES, "../../../examples/hello/public/manifest.json"), "utf8")) as unknown;
+    const manifest = JSON.parse(readFileSync(join(app, "manifest.json"), "utf8")) as unknown;
     const fake = createFakeHost({ manifest });
     const pomade = await serveFakeHost(fake, { userData: dir });
     const env = pomade.env("backend");
     expect(env.POMADE_KEEPER_SOCKET).toBe(socketPath);
-    const backend = spawn(process.execPath, [BACKEND], { stdio: "ignore", env: { ...TEST_ENV, ...env } });
+    const backend = spawn(process.execPath, [join(app, "backend/main.mjs")], { cwd: app, stdio: "ignore", env: { ...TEST_ENV, ...env } });
     try {
       const keeperPid = await waitFor(async () => {
         const r = await connectKeeper({ socketPath, app: "test", timeoutMs: 300 });

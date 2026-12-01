@@ -2,9 +2,11 @@
 // to the fake host's socket as to Pomade, the UI runs in the frame relay's page with its frames on
 // the same fake host in this test process — so the UI's `apps.call` goes through the fake host's
 // broker to the backend and back, and the app's own tabs open, focus and change route as in Pomade.
+// The backend runs from a copy of the built app folder (`npm run hello:build`, run by the e2e's web
+// server) outside this repo, as from an installed copy.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,12 +20,11 @@ import { APP_ORIGIN } from "./ports.js";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const APP = APP_ORIGIN;
-const BACKEND = join(ROOT, "examples/hello/public/backend/main.mjs");
 
-/** The backend imports `pomade-kit/node` from dist/, the relay's page runs dist/: both must be built from the current sources. */
+/** The relay's page runs dist/: it must be built from the current sources. */
 function requireFreshDist(): void {
   const built = join(ROOT, "dist/node/socket.js");
-  if (!existsSync(built)) throw new Error("run `npm run build` first: hello's backend runs dist/");
+  if (!existsSync(built)) throw new Error("run `npm run build` first: the relay's page runs dist/");
   const newest = (dir: string): number =>
     Math.max(...readdirSync(dir).map((f) => (f.endsWith(".ts") && !f.endsWith(".test.ts") ? statSync(join(dir, f)).mtimeMs : 0)));
   for (const dir of ["src/node", "src/sdk", "src/protocol", "src/fake-host"]) {
@@ -40,6 +41,8 @@ interface World {
 }
 
 let world: World;
+/** The installed copy of hello's build folder. */
+let installed = "";
 
 /** A socket client of the app, as a second backend connection would be. */
 async function socketClient() {
@@ -57,7 +60,7 @@ function frame(page: Page, frameId: string) {
  *  keeper is covered by the keeper's own tests, and the status says the keeper is not running. */
 function startBackend(): ChildProcess {
   const { POMADE_KEEPER_SOCKET: _keeper, ...env } = world.server.env("backend");
-  const child = spawn(process.execPath, [BACKEND], { stdio: "ignore", env: { ...process.env, ...env } });
+  const child = spawn(process.execPath, [join(installed, "backend/main.mjs")], { cwd: installed, stdio: "ignore", env: { ...process.env, ...env } });
   world.backend = child;
   return child;
 }
@@ -71,7 +74,11 @@ async function stopBackend(): Promise<void> {
   await gone;
 }
 
-test.beforeAll(() => requireFreshDist());
+test.beforeAll(() => {
+  requireFreshDist();
+  installed = mkdtempSync("/tmp/pk-hello-");
+  cpSync(join(ROOT, "examples/hello/dist"), installed, { recursive: true });
+});
 
 test.beforeEach(async ({ page }) => {
   const userData = mkdtempSync("/tmp/pk-e2e-");
@@ -97,6 +104,10 @@ test.afterEach(async () => {
   await world.relay.close();
   await world.server.close();
   rmSync(world.userData, { recursive: true, force: true });
+});
+
+test.afterAll(() => {
+  if (installed) rmSync(installed, { recursive: true, force: true });
 });
 
 test("the UI asks its backend through the broker and shows the answer; without the backend it says so", async ({ page }) => {

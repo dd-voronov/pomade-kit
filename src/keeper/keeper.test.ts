@@ -190,7 +190,7 @@ describe("the log and the window title", () => {
       log,
     });
     await owner.k.attach(s.id);
-    await waitFor(() => owner.exitOf(s.id), "the exit", 30000);
+    await waitFor(() => owner.exitOf(s.id), "the exit");
     expect(atExit).toHaveLength(1);
     expect(atExit[0]?.trimEnd().endsWith("LAST LINE")).toBe(true);
     expect(atExit[0]).toBe(readOr(log));

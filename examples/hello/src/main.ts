@@ -10,7 +10,7 @@
 // platform event it heard (Pomade ready, a project renamed or removed); its Greet button publishes a
 // `greeted` event and is enabled only while another app listens. "Notify me" posts a Pomade notice
 // whose click opens the roadmap in the app's own tab, in the project the notice is about. Its
-// always-on backend keeps a ticking demo service in a keeper (`public/backend/`); "Open the
+// always-on backend keeps a ticking demo service in a keeper (`backend/`, bundled by `build.ts`); "Open the
 // ticker" opens it in an attached terminal tab, whose Restart header action the backend serves.
 // "Ask the backend" calls the app's own API (`status`), which its backend serves through Pomade's broker.
 // "Quick note…" opens the same overlay as Cmd+Shift+J from the panel or tab (`overlay.open`).
