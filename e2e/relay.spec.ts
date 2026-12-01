@@ -14,9 +14,10 @@ import { connectSocket } from "../src/node/index.js";
 import type { HostClient } from "../src/sdk/index.js";
 import { createFakeHost, type FakeHost } from "../src/fake-host/index.js";
 import { serveFakeHost, serveFrameRelay, type FakeSocket, type FrameRelay } from "../src/fake-host/node/index.js";
+import { HARNESS_ORIGIN } from "./ports.js";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const APP = "http://localhost:4318/relay-app.html";
+const APP = `${HARNESS_ORIGIN}relay-app.html`;
 
 const MANIFEST = {
   id: "relay-test",

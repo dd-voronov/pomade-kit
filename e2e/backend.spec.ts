@@ -14,9 +14,10 @@ import { connectSocket } from "../src/node/index.js";
 import { createFakeHost, type FakeHost } from "../src/fake-host/index.js";
 import { serveFakeHost, serveFrameRelay, type FakeSocket, type FrameRelay } from "../src/fake-host/node/index.js";
 import manifest from "../examples/hello/public/manifest.json" with { type: "json" };
+import { APP_ORIGIN } from "./ports.js";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const APP = "http://localhost:4317/";
+const APP = APP_ORIGIN;
 const BACKEND = join(ROOT, "examples/hello/public/backend/main.mjs");
 
 /** The backend imports `pomade-kit/node` from dist/, the relay's page runs dist/: both must be built from the current sources. */

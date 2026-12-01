@@ -735,7 +735,7 @@ import { serveFakeHost, serveFrameRelay } from "pomade-kit/fake-host/node";
 
 const fake = createFakeHost({ manifest, projects, activeProject: "alpha" });
 const pomade = await serveFakeHost(fake, { userData });
-const relay = await serveFrameRelay(fake, { app: "http://localhost:4317/" });   // the built app, served by the e2e
+const relay = await serveFrameRelay(fake, { app: appUrl });   // the built app, served by the e2e on a port picked per run (e2e/ports.ts)
 const backend = spawn(process.execPath, ["dist/backend/main.mjs"], { env: { ...process.env, ...pomade.env() } });
 // pomade.env().POMADE_APP_STATE is <userData>/app-state/<appId>, there already
 
@@ -1527,7 +1527,8 @@ npm install
 npm run lint && npm run typecheck && npm run build && npm test
 ```
 
-`npm test` runs the unit matrix (vitest) and the e2e (Playwright, Chromium). `npm run hello:dev`
+`npm test` runs the unit matrix (vitest) and the e2e (Playwright, Chromium); the e2e picks free ports per run, so
+several runs can go at once. `npm run hello:dev`
 serves the example app `examples/hello/` on the fake host; `npm run hello:build` builds it.
 
 ## Release

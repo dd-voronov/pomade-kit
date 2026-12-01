@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { APP_ORIGIN, HARNESS_ORIGIN } from "./ports.js";
 
-const APP = "http://localhost:4317/";
-const HARNESS = `http://localhost:4318/harness.html?app=${encodeURIComponent(APP)}`;
+const APP = APP_ORIGIN;
+const HARNESS = `${HARNESS_ORIGIN}harness.html?app=${encodeURIComponent(APP)}`;
 
 function app(page: Page) {
   return page.frameLocator('iframe[data-surface="tab"]');

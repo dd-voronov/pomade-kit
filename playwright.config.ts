@@ -1,7 +1,28 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const APP_PORT = 4317;
-const HARNESS_PORT = 4318;
+import { createServer } from "node:net";
+
+// Two free ports per run, picked once in the main process; workers inherit them through env.
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+if (!process.env.POMADE_KIT_E2E_APP_PORT) {
+  const app = await freePort();
+  let harness = await freePort();
+  while (harness === app) harness = await freePort();
+  process.env.POMADE_KIT_E2E_APP_PORT = String(app);
+  process.env.POMADE_KIT_E2E_HARNESS_PORT = String(harness);
+}
+const APP_PORT = Number(process.env.POMADE_KIT_E2E_APP_PORT);
+const HARNESS_PORT = Number(process.env.POMADE_KIT_E2E_HARNESS_PORT);
 
 export default defineConfig({
   testDir: "e2e",
