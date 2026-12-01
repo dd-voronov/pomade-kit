@@ -338,6 +338,9 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
   /** Sessions that ended while a hand-off was under way: handed over as ended, or finished here if
    *  the hand-off falls through. */
   const endedDuringHandoff = new Map<Session, { code: number | null; signal: string | null }>();
+  /** The log flushes of sessions whose program ended: each settles once its file holds every byte
+   *  (or its stream failed). A hand-off waits for them, so exiting this process cuts no log short. */
+  const flushing = new Set<Promise<void>>();
 
   // ── records ─────────────────────────────────────────────────────────────────
   const statusFile = (id: string): string => join(stateDir, "status", id);
@@ -542,9 +545,14 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       for (const c of audience(s)) send(c, { type: "exit", session: s.id, exit });
       pruneExited();
     };
+    if (!stream || stream.destroyed) return announce();
     // `end`'s callback runs once the file is written — or with the error that stopped the stream.
-    if (stream && !stream.destroyed) stream.end(() => announce());
-    else announce();
+    const flushed = new Promise<void>((resolve) => stream.end(() => resolve()));
+    flushing.add(flushed);
+    void flushed.then(() => {
+      flushing.delete(flushed);
+      announce();
+    });
   };
 
   /** Wire a spawned PTY's output and exit into its session. */
@@ -867,9 +875,11 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     // Stop reading: unread bytes wait in the kernel for the next keeper.
     for (const s of live) s.hold?.freeze((d) => onOutput(s, d));
     await Promise.all([...sessions.values()].map((s) => s.screen.settled()));
-    await Promise.all(
-      live.map((s) => new Promise<void>((resolve) => (s.logStream ? s.logStream.end(() => resolve()) : resolve()))),
-    );
+    // Every log still being written — live sessions' and those of sessions announcing their exit.
+    await Promise.all([
+      ...live.map((s) => new Promise<void>((resolve) => (s.logStream ? s.logStream.end(() => resolve()) : resolve()))),
+      ...flushing,
+    ]);
     const fds: number[] = [];
     const recs: HandoffSession[] = [...sessions.values()].map((s) => {
       const ended = endedDuringHandoff.get(s);

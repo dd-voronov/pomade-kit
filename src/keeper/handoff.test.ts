@@ -1,18 +1,34 @@
 // Keepers as processes (the built library): an update hands the PTYs to a new keeper with no byte
-// lost or doubled under a flood; sessions, screens and exit reasons survive it; a failed update
+// lost or doubled under a flood; sessions, screens, window titles and exit reasons survive it; a
+// session exiting during it is adopted as exited with its whole log; a failed update
 // leaves the old keeper serving; a keeper crash ends its sessions and the next keeper reports them,
 // killing what outlived it;
 // `followSession` and `startKeeper`.
 
-import { readFileSync, rmSync } from "node:fs";
+import fs, { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { SessionExit } from "../protocol/index.js";
 import { connectKeeper, followSession, startKeeper } from "../node/keeper.js";
 import { runKeeper } from "./keeper.js";
-import { ENTRY, FIXTURES, TEST_ENV, connect, isAliveForTest, keeperProcess, killKeepers, onCleanup, sleep, tmpDir, track, waitFor } from "./test-helpers.js";
+import {
+  ENTRY,
+  FIXTURES,
+  TEST_ENV,
+  connect,
+  isAliveForTest,
+  keeperInProcess,
+  keeperProcess,
+  killKeepers,
+  onCleanup,
+  requireFreshDist,
+  sleep,
+  tmpDir,
+  track,
+  waitFor,
+} from "./test-helpers.js";
 
 const readOr = (file: string): string => {
   try {
@@ -140,6 +156,70 @@ describe("keeper update (fd hand-off)", { timeout: 30_000 }, () => {
     expect(exits[0]).toMatchObject({ reason: "stopped-by-you", code: 130 });
     expect(exits[1]).toMatchObject({ reason: "crashed", code: 137, signal: "SIGKILL" });
     expect(exits[2]).toMatchObject({ reason: "exited", code: 0 });
+  });
+
+  it("an adopted session keeps the window title its program set", async () => {
+    const { socketPath, stateDir, dir } = await keeperProcess();
+    const owner = await connect(socketPath);
+    const s = await owner.k.spawn({ id: "titled", title: "titled", command: "printf '\\033]2;Nora build\\007ready\\n'; sleep 60", cwd: dir });
+    track(stateDir, "session", s.pid);
+    const before = await connect(socketPath, "viewer");
+    await before.k.attach("titled");
+    await waitFor(() => before.output("titled").includes("ready"), "the program to set its title");
+    await upgradeTo(socketPath, stateDir, "v2");
+
+    const c = await connect(socketPath, "viewer");
+    await c.k.attach("titled");
+    const snap = c.events.find((e) => e.type === "snapshot" && e.session === "titled");
+    const data = snap && "data" in snap ? snap.data : "";
+    expect(data).toContain("ready");
+    expect(data).toMatch(/\x1b\]2;Nora build\x07$/);
+  });
+
+  it("a session exiting while its log is still being written is adopted as exited, with every byte in its log", async () => {
+    requireFreshDist();
+    const dir = tmpDir();
+    const socketPath = join(dir, "k.sock");
+    const stateDir = join(dir, "state");
+    onCleanup(() => killKeepers(stateDir));
+    // Every log write takes a while: the program's exit is announced only once its log is complete.
+    const slow = <A extends unknown[]>(real: (...a: A) => void) =>
+      (...args: A): void => {
+        const cb = args[args.length - 1] as (...r: unknown[]) => void;
+        (real as (...a: unknown[]) => void)(...args.slice(0, -1), (...r: unknown[]) => setTimeout(() => cb(...r), 1500));
+      };
+    const [realWrite, realWritev] = [fs.write.bind(fs), fs.writev.bind(fs)];
+    const write = vi.spyOn(fs, "write").mockImplementation(slow(realWrite) as typeof fs.write);
+    const writev = vi.spyOn(fs, "writev").mockImplementation(slow(realWritev) as typeof fs.writev);
+    onCleanup(() => {
+      write.mockRestore();
+      writev.mockRestore();
+    });
+    // The old keeper runs in this process; leaving it is where its unwritten log bytes would be lost.
+    const atExit: { log?: string } = {};
+    const log = join(dir, "last.log");
+    await keeperInProcess(
+      {
+        env: { ...TEST_ENV, POMADE_APP_ID: "hello", POMADE_KEEPER_SOCKET: socketPath, KEEPER_TEST_STATE: stateDir },
+        exit: () => {
+          atExit.log = readFileSync(log, "utf8");
+        },
+      },
+      dir,
+    );
+    const owner = await connect(socketPath);
+    const s = await owner.k.spawn({ id: "last", title: "last", command: "seq 1 2000; echo the-last-line; exit 3", cwd: dir, log });
+    track(stateDir, "session", s.pid);
+    await waitFor(() => existsSync(join(stateDir, "status", "last")), "the program to exit");
+    await sleep(200);
+    expect((await owner.k.list())[0]).toMatchObject({ id: "last", state: "running" });
+    await upgradeTo(socketPath, stateDir, "v2");
+    const leftLog = await waitFor(() => atExit.log, "the old keeper to leave");
+
+    expect(leftLog).toContain("the-last-line");
+    expect(leftLog.split(/\r*\n/).filter((l) => /^\d+$/.test(l))).toHaveLength(2000);
+    const c = await connect(socketPath, "viewer");
+    expect(await c.k.list()).toMatchObject([{ id: "last", state: "exited", exit: { code: 3, reason: "crashed" } }]);
   });
 
   it("an update whose new keeper never answers leaves the old keeper serving the same sessions", async () => {
