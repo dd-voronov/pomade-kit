@@ -10,7 +10,8 @@
 // A post over a connection is delivered when `notices.post` resolves, and refused when Pomade answers
 // with an error (`HostError`: the call reaches the caller, nothing is queued). Any other failure — the
 // connection closed before the answer (Pomade quitting mid-post), a send that threw — is a lost post:
-// the notice is queued instead, so it is shown once, now or at the next launch.
+// the notice is queued instead. Delivery is at least once: a post Pomade took whose answer was lost
+// is queued too, and may show again at the next launch.
 
 import { randomBytes } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";

@@ -876,6 +876,38 @@ describe("AgentStateScanner — claude background work", () => {
     scanner.dispose();
   });
 
+  it("a change of background work under way is reported once it holds, with text typed into the prompt meanwhile", async () => {
+    const events: string[] = [];
+    const scanner = new AgentStateScanner({ agent: "claude", ...WIDE, idleAfterMs: 200 }, (s) => events.push(label(s)));
+    scanner.push(title("◐ x"));
+    scanner.push(turnEnd(STILL_RUNNING, SHELL) + title("✳ x"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(events).toEqual(["working", "idle:background"]);
+    scanner.push(footer(PLAIN));
+    await vi.advanceTimersByTimeAsync(100);
+    scanner.push(row(10, "❯ next, tidy the"));
+    await vi.advanceTimersByTimeAsync(99);
+    expect(events).toEqual(["working", "idle:background"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(events).toEqual(["working", "idle:background", "idle"]);
+    expect(scanner.state).toEqual({ kind: "idle", background: false });
+    scanner.dispose();
+  });
+
+  it("typed text over the prompt still drops a flash of an unnamed screen", async () => {
+    const events: string[] = [];
+    const scanner = new AgentStateScanner({ agent: "claude", ...WIDE, idleAfterMs: 200 }, (s) => events.push(label(s)));
+    scanner.push(title("◐ x"));
+    scanner.push(turnEnd("✻ Worked for 2s", PLAIN) + title("✳ x"));
+    await vi.advanceTimersByTimeAsync(200);
+    scanner.push("\x1b[2J" + row(4, "  Something without a prompt"));
+    await vi.advanceTimersByTimeAsync(100);
+    scanner.push(turnEnd("✻ Worked for 2s", PLAIN) + row(10, "❯ typed"));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(events).toEqual(["working", "idle"]);
+    scanner.dispose();
+  });
+
   it("a new turn after the background work ended ends idle without it, the old closing line still on screen", async () => {
     const newTurn = row(4, "⏺ こんにちは！") + row(6, "✻ Worked for 2s");
     expect(

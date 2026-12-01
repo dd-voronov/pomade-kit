@@ -71,25 +71,35 @@ export function normalizeVisibleAgents(v: unknown): string[] | string {
   return out;
 }
 
-/** An absolute POSIX path with `.`, `..` and empty segments resolved (`..` stops at `/`). */
-function normalizeAbsolute(path: string): string {
+/** An absolute POSIX path's segments with `.`, `..` and empty segments resolved (`..` stops at `/`). */
+function absoluteSegments(path: string): string[] {
   const out: string[] = [];
   for (const seg of path.split("/")) {
     if (seg === "" || seg === ".") continue;
     if (seg === "..") out.pop();
     else out.push(seg);
   }
-  return `/${out.join("/")}`;
+  return out;
 }
 
 /**
  * A scope folder's path as stored (`project.addScopeFolder` / `removeScopeFolder`): workspace-relative
  * when it lies inside the workspace (`workspaceRoot`, absolute), absolute when outside it. Takes a
  * workspace-relative path or an absolute one; a relative path that climbs out of the workspace, a
- * `~` path, the workspace root itself and `/` are `invalid-params`; the workspace's `.pomade` folder
- * is `capability-denied`. Whether the folder exists does not matter.
+ * `~` path, the workspace root itself, an ancestor of it and `/` are `invalid-params`; the workspace's
+ * `.pomade` folder is `capability-denied`. Whether the folder exists does not matter.
+ *
+ * `caseInsensitive` says how the workspace's volume compares names — case- and
+ * normalization-insensitively by default, as macOS volumes do; `false` for a case-sensitive volume. An
+ * absolute path is matched against the workspace that way, so `/users/me/WS/notes` for the workspace
+ * `/Users/me/ws` is stored `notes` (its part below the workspace, as given), never a second, absolute
+ * entry.
  */
-export function scopeFolderPath(raw: unknown, workspaceRoot: string): { ok: true; path: string } | { ok: false; error: ErrorPayload } {
+export function scopeFolderPath(
+  raw: unknown,
+  workspaceRoot: string,
+  caseInsensitive = true,
+): { ok: true; path: string } | { ok: false; error: ErrorPayload } {
   const invalid = (message: string): { ok: false; error: ErrorPayload } => ({ ok: false, error: { code: "invalid-params", message } });
   if (typeof raw !== "string") return invalid('"path" must be a string');
   if (raw.includes("\0")) return invalid('"path" must not contain NUL');
@@ -97,10 +107,16 @@ export function scopeFolderPath(raw: unknown, workspaceRoot: string): { ok: true
   if (raw.startsWith("~")) return invalid(`${JSON.stringify(raw)}: give an absolute or a workspace-relative path`);
   let path: string;
   if (raw.startsWith("/")) {
-    const abs = normalizeAbsolute(raw);
-    const root = normalizeAbsolute(workspaceRoot);
-    if (abs === "/") return invalid('"/" cannot be a scope folder');
-    path = abs === root ? "" : abs.startsWith(`${root}/`) ? abs.slice(root.length + 1) : abs;
+    const abs = absoluteSegments(raw);
+    const root = absoluteSegments(workspaceRoot);
+    if (abs.length === 0) return invalid('"/" cannot be a scope folder');
+    const same = (a: string, b: string): boolean => a === b || (caseInsensitive && a.normalize("NFC").toLowerCase() === b.normalize("NFC").toLowerCase());
+    const shared = abs.findIndex((seg, i) => i >= root.length || !same(seg, root[i] as string));
+    const common = shared === -1 ? abs.length : shared;
+    if (common === abs.length && abs.length < root.length) {
+      return invalid(`${JSON.stringify(raw)} holds the workspace; an ancestor of the workspace cannot be a scope folder`);
+    }
+    path = common === root.length ? abs.slice(root.length).join("/") : `/${abs.join("/")}`;
   } else {
     const rel = normalizeWorkspacePath(raw);
     if (!rel.ok) return invalid(`${JSON.stringify(raw)} climbs out of the workspace; give a folder outside it as an absolute path`);

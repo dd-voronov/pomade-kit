@@ -1,7 +1,8 @@
 // Launch Pomade and wait until it is ready (HOST-API §2 "Backends", always-on): an always-on backend
 // or a command that needs Pomade starts it the way Pomade recorded (`host.json` `launch`) and waits
 // for the socket handshake. A launch that never gets ready leaves nothing running: the process it
-// started directly is stopped with its process group.
+// started directly is stopped with its process group. A launch that exits cleanly handed off (to
+// macOS, or to a Pomade already starting) and is waited on until the timeout; its group is left alone.
 
 import { spawn } from "node:child_process";
 
@@ -39,7 +40,8 @@ function killGroup(pid: number, signal: NodeJS.Signals): void {
 /**
  * Connect to Pomade, launching it first when it is not running. Resolves `connected` (with
  * `launched`), `rejected`, or `failed`: nothing recorded to launch, the launch could not start or
- * ended before Pomade answered (at once, with the reason), or no answer in time. A process this call
+ * failed (non-zero code or a signal) before Pomade answered (at once, with the reason), or no answer
+ * in time. A launch that exits with code 0 handed Pomade off; the wait for its answer goes on. A process this call
  * started directly that never got ready is stopped — SIGTERM to its process group, SIGKILL after
  * `stopGraceMs` — before `failed` resolves. A launch through `open -a` hands Pomade to macOS and has
  * nothing of its own to stop.
@@ -73,12 +75,13 @@ export async function launchPomade(options: LaunchOptions = {}): Promise<LaunchR
   const socketOptions: SocketConnectOptions = { ...options, socketPath: options.socketPath ?? record.socket, timeoutMs: options.timeoutMs ?? 2000 };
   for (;;) {
     const r = await connectSocket(socketOptions);
-    if (r.status === "connected") return { ...r, launched: true, ...(child.pid !== undefined && direct ? { pid: child.pid } : {}) };
+    if (r.status === "connected") return { ...r, launched: true, ...(child.pid !== undefined && direct && !hasEnded() ? { pid: child.pid } : {}) };
     if (r.status === "rejected") return r;
     if (child.error) return { status: "failed", reason: `could not launch Pomade: ${child.error.message}` };
     const ended = child.ended;
-    // `open` exits once macOS took the app; only its failure ends the wait.
-    if (ended && (direct || ended.code !== 0)) {
+    // A clean exit is a hand-off, not a failure: `open` exits once macOS took the app, and a second
+    // Electron instance passes its launch to the running one and quits. Only a failed exit ends the wait.
+    if (ended && (ended.signal !== null || ended.code !== 0)) {
       // What it left in its group (a helper it started) goes with it.
       if (direct && child.pid !== undefined) killGroup(child.pid, "SIGKILL");
       const how = ended.signal ? `signal ${ended.signal}` : `code ${ended.code}`;

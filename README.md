@@ -274,9 +274,11 @@ await host.project.removeScopeFolder({ projectId, path });                   // 
 
 Adding a folder again changes nothing, and a folder that does not exist yet is accepted, so an app
 can add its folders each time it starts. A path is workspace-relative or absolute; Pomade stores it
-workspace-relative when it lies inside the workspace (`scopeFolderPath` in `pomade-kit/protocol`
-is the rule). The workspace root, `/`, a relative path climbing out of the workspace and `~` paths
-are `invalid-params`, the workspace's `.pomade` folder `capability-denied`; at most
+workspace-relative when it lies inside the workspace, matching an absolute path against the
+workspace case-insensitively where the volume is (the macOS default), so one folder is never stored
+twice (`scopeFolderPath` in `pomade-kit/protocol` is the rule; its third argument, `caseInsensitive`,
+defaults to `true`). The workspace root, an ancestor of it, `/`, a relative path climbing out of the
+workspace and `~` paths are `invalid-params`, the workspace's `.pomade` folder `capability-denied`; at most
 `SCOPE_FOLDERS_MAX` (64) per app per project. Pomade keeps them per project and machine, never shows
 them in the file tree, applies them only while the app is installed and available, and deletes them
 when the app is removed. The Workspace scope has none (`invalid-params`).
@@ -396,11 +398,13 @@ await host.events.subscribe("agentTab.changed", ({ tab, changes, session }) => {
 ```
 
 A change that includes `session` also says why (`session`, absent otherwise): `{ cause, previousSessionId }`
-— `cause` is `"first"` (the first session of an agent launched in the tab), `"clear"` (a new, empty
-session: claude `/clear`, codex `/clear` or `/new`), `"fork"` (a copy of the session: claude
-`/branch`, codex `/fork`), `"resume"` (a resume launch, or an in-session `/resume`) or `"unknown"`
-(always when the binding goes to `null`); `previousSessionId` is the session the tab was bound to just
-before, or `null`. A fork names its parent there, so an app can call it "G4 grill (fork)".
+— `cause` is `"first"` (the first session of an agent launched in the tab, no resume), `"clear"` (a
+new, empty session: claude `/clear`, `/reset` or `/new`, codex `/clear` or `/new`), `"fork"` (a copy
+of the session: claude `/branch`, codex `/fork`, or any new transcript that records its parent —
+claude `forkedFrom`, codex `forked_from_id`), `"resume"` (an existing session taken up: a resume
+launch, an in-session `/resume`) or `"unknown"` (Pomade cannot tell: the binding went to `null`, a
+session bound by hand, a retry bind after the tab already had a session); `previousSessionId` is the
+session the tab was bound to just before, or `null`. A fork names its parent there, so an app can call it "G4 grill (fork)".
 
 Inside a Pomade terminal `POMADE_TAB_ID` names the tab, so a command finds its own tab in the list.
 An agents app serves Pomade's roster as `roster.list` (`RosterListResult`, `checkRosterList`,
@@ -466,7 +470,9 @@ scripted repos' `absPath`.
 
 Pomade's `pomade-git` command prints `GitRunOutput` with `--json` (`{ op, job, at, results:
 GitRunResult[] }`; each result `{ repo, path, op, status: "done" | "skipped" | "failed", reason,
-steps, commit }`; `isGitRunOutput` / `isGitRunResult` check one). A scheduler that targets repos
+steps, commit }`; each step `{ step: "agents" | "commit" | "pull" | "push" | "fetch", outcome,
+detail, commits? }` — `commits`, on a `pull` step that is `done` only, is the number of commits got
+from the remote, 0 when up to date; `isGitRunOutput` / `isGitRunResult` check one). A scheduler that targets repos
 serves `jobs.forRepo` (`REPO_JOBS_APP_ID` = `pomade-runner`, `REPO_JOBS_METHOD`): `{ repo: { name,
 path } }` → `{ jobs: RepoJob[] }` (`{ id, name, operation, schedule, nextRun, lastResult, route }`);
 Pomade's repo row reads it through the broker, `checkRepoJobs` drops a malformed job, and no
@@ -561,7 +567,8 @@ platform command's name); the target is the installed Pomade unless `stable: fal
 
 A post counts as delivered when `notices.post` resolves; an error Pomade answers with (`HostError`,
 for example `capability-denied`) is thrown and nothing is queued; any other failure of the post is a
-lost one and the notice is queued instead — so one call shows a notice once, now or at the next launch.
+lost one and the notice is queued instead. Delivery is at least once: a post whose answer is lost
+after Pomade took it is queued too, so that notice may show again at the next launch.
 
 ## Develop and test without Pomade — the fake host
 
@@ -1356,11 +1363,13 @@ if (up.status === "connected") up.host;      // up.launched: this call started i
 - `launchPomade()` connects when Pomade runs; otherwise it runs the launch Pomade recorded in
   `host.json` (`open -a` for the installed app), without `ELECTRON_RUN_AS_NODE`, and retries the
   socket until it answers (`readyTimeoutMs`, default 60 s): `connected` (`launched`, and `pid` for a
-  directly started dev build), `rejected`, or `failed`. It fails at once when the launch cannot
-  start or ends before Pomade answers (`open` failing included). A launch that never gets ready
-  leaves nothing running: the process it started directly is stopped with its process group
-  (SIGTERM, then SIGKILL after `stopGraceMs`, default 5 s) before `failed` resolves; an `open -a`
-  launch has handed Pomade to macOS and has nothing of its own to stop.
+  directly started dev build still running), `rejected`, or `failed`. It fails at once when the
+  launch cannot start or fails (a non-zero code or a signal) before Pomade answers. A launch that
+  exits with code 0 handed Pomade off — `open` to macOS, a second Electron instance to the one
+  already starting — so the wait for an answer goes on until the timeout, and its process group is
+  left alone. A launch that never gets ready leaves nothing running: the process it started
+  directly, still running, is stopped with its process group (SIGTERM, then SIGKILL after
+  `stopGraceMs`, default 5 s) before `failed` resolves.
 - Pomade's own commands (`pomade-git`) connect as the platform client (`appId: "pomade"`, the
   platform key) and may call `host.agents.liveIn(folder)` →
   `{ live, agents: [{ agentId, cwd, state?, terminalPids? }] }` (`LiveAgentEntry`) — agents running

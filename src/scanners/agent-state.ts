@@ -38,7 +38,8 @@
 // is a wait at prompt `unknown`, with the screen's last rows: a consumer that acts on idle (types
 // a command and Enter) must never do it into a dialog, where the Enter picks the highlighted
 // option. Text typed into the prompt (by the person, or a consumer's own command on its way) keeps
-// an idle already reported; before one, the prompt with text in it is a wait at `unknown` too.
+// an idle already reported, and a change of its background work under way; before one, the prompt
+// with text in it is a wait at `unknown` too.
 //
 // A dialog counts only while its footer is the last non-blank row on screen: that is where both
 // CLIs draw a live prompt, and it keeps transcript text that merely quotes a prompt (with the
@@ -370,6 +371,9 @@ export class AgentStateScanner {
 
   private report(state: AgentState | "keep"): void {
     if (state === "keep") {
+      // Text typed into the prompt keeps the idle reported: a flash of an unnamed screen is over,
+      // but a pending change of idle's background work still goes once it holds.
+      if (this.pending.kind === "idle") return;
       clearTimeout(this.idleTimer);
       this.idleTimer = undefined;
       return;

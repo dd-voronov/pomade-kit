@@ -102,6 +102,10 @@ describe("scopeFolderPath", () => {
     ["the workspace root (absolute)", "/Users/me/git-base/"],
     ["/", "/"],
     ["/ in disguise", "/tmp/.."],
+    ["an ancestor of the workspace", "/Users/me"],
+    ["an ancestor of the workspace (trailing slash)", "/Users/"],
+    ["an ancestor of the workspace in another case", "/users/ME"],
+    ["the workspace root in another case", "/USERS/me/Git-Base"],
   ])("refuses %s", (_label, raw) => {
     const r = scopeFolderPath(raw, ws);
     expect(r.ok ? null : r.error.code).toBe("invalid-params");
@@ -110,5 +114,43 @@ describe("scopeFolderPath", () => {
   it.each([".pomade", ".Pomade/state", "/Users/me/git-base/.pomade"])("refuses the .pomade folder %j", (raw) => {
     const r = scopeFolderPath(raw, ws);
     expect(r.ok ? null : r.error.code).toBe("capability-denied");
+  });
+
+  describe("on a case-insensitive volume (the default)", () => {
+    it.each<[string, string]>([
+      ["/users/me/git-base/Pomade-Notes/alpha", "Pomade-Notes/alpha"],
+      ["/USERS/ME/GIT-BASE/notes", "notes"],
+      ["/Users/me/Git-Base/./Notes/", "Notes"],
+      // A name composed in another Unicode form (NFD) is the same folder.
+      ["/Users/me/git-base/Cafe\u0301/x", "Cafe\u0301/x"],
+      ["/Users/me/git-basement/x", "/Users/me/git-basement/x"],
+    ])("%j is stored as %j", (raw, path) => {
+      expect(scopeFolderPath(raw, ws)).toEqual({ ok: true, path });
+    });
+
+    it("matches a workspace whose name has a composed letter against its decomposed form", () => {
+      expect(scopeFolderPath("/Users/me/Cafe\u0301/notes", "/Users/me/Caf\u00e9")).toEqual({ ok: true, path: "notes" });
+    });
+
+    it("refuses the .pomade folder given in another case", () => {
+      const r = scopeFolderPath("/users/me/GIT-BASE/.pomade/state", ws);
+      expect(r.ok ? null : r.error.code).toBe("capability-denied");
+    });
+  });
+
+  describe("on a case-sensitive volume", () => {
+    it.each<[string, string]>([
+      ["/users/me/git-base/notes", "/users/me/git-base/notes"],
+      ["/Users/me/Git-Base/notes", "/Users/me/Git-Base/notes"],
+      ["/Users/me/git-base/notes", "notes"],
+    ])("%j is stored as %j", (raw, path) => {
+      expect(scopeFolderPath(raw, ws, false)).toEqual({ ok: true, path });
+    });
+
+    it("refuses an exact ancestor, but not one in another case", () => {
+      const r = scopeFolderPath("/Users/me", ws, false);
+      expect(r.ok ? null : r.error.code).toBe("invalid-params");
+      expect(scopeFolderPath("/users/me", ws, false)).toEqual({ ok: true, path: "/users/me" });
+    });
   });
 });

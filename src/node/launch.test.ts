@@ -92,6 +92,33 @@ describe("launchPomade", () => {
     await expect.poll(() => [alive(main), alive(helper)], { timeout: 2000 }).toEqual([false, false]);
   });
 
+  it("a launch that exits cleanly handed off: it keeps waiting for Pomade to answer", async () => {
+    // A second Electron instance: it passes the launch to a Pomade already starting and exits 0.
+    const sock = join(dir, "p.sock");
+    writeFileSync(join(dir, "handoff.cjs"), HANDOFF_POMADE);
+    writeFileSync(
+      join(dir, "host.json"),
+      JSON.stringify({ socket: sock, launch: { argv: [process.execPath, join(dir, "handoff.cjs"), join(dir, "fake-pomade.cjs"), sock, join(dir, "seen.json"), join(dir, "pids.json")], env: {} } }),
+    );
+    const r = await launchPomade({ env: env(), key: "k", readyTimeoutMs: 10000, pollMs: 50 });
+    expect(r).toMatchObject({ status: "connected", launched: true });
+    if (r.status !== "connected") return;
+    // The process it started is gone: no pid to report.
+    expect(r.pid).toBeUndefined();
+    r.host.close();
+  });
+
+  it("a clean exit that never gets an answer times out and leaves its group alone", async () => {
+    record([process.execPath, join(dir, "clean-exit.cjs"), join(dir, "pids.json")]);
+    writeFileSync(join(dir, "clean-exit.cjs"), CLEAN_EXIT_POMADE);
+    const t0 = Date.now();
+    const r = await launchPomade({ env: env(), key: "k", readyTimeoutMs: 1200, pollMs: 50 });
+    expect(r).toEqual({ status: "failed", reason: "Pomade did not become ready in time" });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(1200);
+    const { helper } = started();
+    expect(alive(helper)).toBe(true);
+  });
+
   it("fails at once when the launch exits before Pomade answers, or cannot start", async () => {
     record([process.execPath, "-e", "process.exit(3)"]);
     const t0 = Date.now();
@@ -121,6 +148,27 @@ process.on("SIGTERM", () => {
 });
 fs.writeFileSync(process.argv[2], JSON.stringify({ main: process.pid, helper: helper.pid }));
 setInterval(() => {}, 1000);
+`;
+
+/** A second instance handing off: it starts the real "Pomade" in a group of its own, records it, exits 0. */
+const HANDOFF_POMADE = `
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const [script, sock, seen, pidsFile] = process.argv.slice(2);
+const first = spawn(process.execPath, [script, sock, seen], { detached: true, stdio: "ignore" });
+first.unref();
+fs.writeFileSync(pidsFile, JSON.stringify({ main: first.pid, helper: first.pid }));
+process.exit(0);
+`;
+
+/** A launch that exits 0 at once and leaves a helper in its process group. */
+const CLEAN_EXIT_POMADE = `
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const helper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+helper.unref();
+fs.writeFileSync(process.argv[2], JSON.stringify({ main: process.pid, helper: helper.pid }));
+process.exit(0);
 `;
 
 function record(argv: string[]): void {
