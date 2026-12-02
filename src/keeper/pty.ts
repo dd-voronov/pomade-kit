@@ -1,7 +1,7 @@
 // The keeper's hold on a PTY: a session it spawned (node-pty, a peer dependency), or one it adopted
 // from the keeper it replaced (the PTY master fd, inherited). Both look the same to the keeper.
 
-import { accessSync, chmodSync, constants, existsSync, write as fsWrite } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, readdirSync, statSync, write as fsWrite } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import tty from "node:tty";
@@ -26,6 +26,8 @@ interface NodePtyProcess {
 interface NodePtyInternals {
   _fd: number;
   _socket: tty.ReadStream;
+  /** The terminal side's device path (`/dev/ttys…`). */
+  _pty: string;
 }
 
 let loaded: { pty: NodePty; resize: (fd: number, cols: number, rows: number) => void } | null = null;
@@ -76,6 +78,84 @@ export interface PtyHold {
   freeze(drain: (data: string) => void): void;
   /** Read again (a hand-off that did not happen). */
   thaw(): void;
+  /** Close the PTY master: stop reading and release its fd. Called once the session has ended and
+   *  its last bytes were read; anything still on the terminal side is hung up. Idempotent. */
+  close(): void;
+}
+
+/** The device major of `rdev` (macOS packs it in the top byte; Linux splits it around the minor). */
+function major(rdev: number): number {
+  return process.platform === "darwin" ? (rdev >>> 24) & 0xff : Number((BigInt(rdev) >> 8n) & 0xfffn) | Number((BigInt(rdev) >> 32n) & ~0xfffn);
+}
+
+let ptmxMajorCache: number | null | undefined;
+/** The device major of PTY masters, as `/dev/ptmx` hands them out; `null` without a `/dev/ptmx`. */
+function ptmxMajor(): number | null {
+  if (ptmxMajorCache !== undefined) return ptmxMajorCache;
+  try {
+    ptmxMajorCache = major(statSync("/dev/ptmx").rdev);
+  } catch {
+    ptmxMajorCache = null;
+  }
+  return ptmxMajorCache;
+}
+
+/** The character devices this process has open: fd → device. (Listing `/dev/fd` names the directory
+ *  fd the listing itself used; it is closed, or no device, by the time the fds are looked up.) */
+function openDevices(): Map<number, number> {
+  const devices = new Map<number, number>();
+  let names: string[];
+  try {
+    names = readdirSync("/dev/fd");
+  } catch {
+    return devices;
+  }
+  for (const name of names) {
+    const fd = Number(name);
+    if (!Number.isInteger(fd)) continue;
+    try {
+      const st = fstatSync(fd);
+      if (st.isCharacterDevice()) devices.set(fd, st.rdev);
+    } catch {
+      /* not open */
+    }
+  }
+  return devices;
+}
+
+/** How many PTY masters this process holds open — the count `lsof -p <pid> | grep ptmx` gives. */
+export function openPtyCount(): number {
+  const ptmx = ptmxMajor();
+  if (ptmx === null) return 0;
+  return [...openDevices().values()].filter((rdev) => major(rdev) === ptmx).length;
+}
+
+/**
+ * node-pty 1.1.0's macOS spawn leaves two fds open in this process on every spawn: a spare PTY
+ * master it opens to keep fds 0–2 taken and then fails to close, and its copy of the terminal side.
+ * Each spare master is a PTY of the system's pool (`kern.tty.ptmx_max`) for as long as this process
+ * runs. Close the PTY devices the spawn opened, other than the session's own master. Only PTY
+ * devices are touched, so an fd another thread opened meanwhile (a log file) is left alone; with a
+ * node-pty that cleans up after itself there is nothing to close.
+ */
+function closeSpawnLeftovers(before: Map<number, number>, master: number, ttyPath: string): void {
+  const ptmx = ptmxMajor();
+  let ttyMajor: number | null = null;
+  try {
+    ttyMajor = major(statSync(ttyPath).rdev);
+  } catch {
+    /* no terminal side to name: only spare masters are closed */
+  }
+  for (const [fd, rdev] of openDevices()) {
+    if (fd === master || before.get(fd) === rdev) continue;
+    const m = major(rdev);
+    if (m !== ptmx && m !== ttyMajor) continue;
+    try {
+      closeSync(fd);
+    } catch {
+      /* already closed */
+    }
+  }
 }
 
 function killGroup(pid: number, signal: NodeJS.Signals): void {
@@ -115,8 +195,10 @@ export interface SpawnedPty {
 
 export function spawnPty(file: string, args: string[], options: { cols: number; rows: number; cwd: string; env: Record<string, string> }): SpawnedPty {
   const { pty, resize } = nodePty();
+  const before = openDevices();
   const p = pty.spawn(file, args, { name: "xterm-256color", ...options });
   const internals = p as unknown as NodePtyInternals;
+  closeSpawnLeftovers(before, internals._fd, internals._pty);
   const hold: PtyHold = {
     pid: p.pid,
     fd: internals._fd,
@@ -131,6 +213,10 @@ export function spawnPty(file: string, args: string[], options: { cols: number; 
     kill: (signal) => killGroup(p.pid, signal),
     freeze: (drain) => freezeStream(internals._socket, drain),
     thaw: () => thawStream(internals._socket),
+    // node-pty's own `destroy` would also SIGHUP the pid, which by now may name another process.
+    close: () => {
+      internals._socket.destroy();
+    },
   };
   return {
     hold,
@@ -201,6 +287,10 @@ export function adoptPty(fd: number, pid: number): AdoptedPty {
     kill: (signal) => killGroup(pid, signal),
     freeze: (drain) => freezeStream(stream, drain),
     thaw: () => thawStream(stream),
+    close: () => {
+      queue.length = 0;
+      stream.destroy();
+    },
   };
   return {
     hold,

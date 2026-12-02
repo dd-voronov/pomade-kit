@@ -23,6 +23,7 @@ import {
   keeperProcess,
   killKeepers,
   onCleanup,
+  openPtys,
   requireFreshDist,
   sleep,
   tmpDir,
@@ -200,6 +201,7 @@ describe("keeper update (fd hand-off)", { timeout: 30_000 }, () => {
     // The old keeper runs in this process; leaving it is where its unwritten log bytes would be lost.
     const atExit: { log?: string } = {};
     const log = join(dir, "last.log");
+    const ptysBefore = openPtys(process.pid);
     await keeperInProcess(
       {
         env: { ...TEST_ENV, POMADE_APP_ID: "hello", POMADE_KEEPER_SOCKET: socketPath, KEEPER_TEST_STATE: stateDir },
@@ -222,6 +224,61 @@ describe("keeper update (fd hand-off)", { timeout: 30_000 }, () => {
     expect(leftLog.split(/\r*\n/).filter((l) => /^\d+$/.test(l))).toHaveLength(2000);
     const c = await connect(socketPath, "viewer");
     expect(await c.k.list()).toMatchObject([{ id: "last", state: "exited", exit: { code: 3, reason: "crashed" } }]);
+    // The old keeper (this process) kept no PTY of the session that ended during the hand-off.
+    expect(openPtys(process.pid)).toBe(ptysBefore);
+  });
+
+  it("the old keeper closes its copies of the PTYs it handed over: only the new keeper holds a live session's PTY", async () => {
+    requireFreshDist();
+    const dir = tmpDir();
+    const socketPath = join(dir, "k.sock");
+    const stateDir = join(dir, "state");
+    onCleanup(() => killKeepers(stateDir));
+    const before = openPtys(process.pid);
+    // The old keeper runs in this process and stays alive after the hand-off: its own fds show.
+    const left = { done: false };
+    await keeperInProcess(
+      {
+        env: { ...TEST_ENV, POMADE_APP_ID: "hello", POMADE_KEEPER_SOCKET: socketPath, KEEPER_TEST_STATE: stateDir },
+        exit: () => {
+          left.done = true;
+        },
+      },
+      dir,
+    );
+    const owner = await connect(socketPath);
+    const s = await owner.k.spawn({ id: "live", title: "live", command: "sleep 30", cwd: dir });
+    track(stateDir, "session", s.pid);
+    expect(openPtys(process.pid)).toBe(before + 1);
+    const newPid = await upgradeTo(socketPath, stateDir, "v2");
+    await waitFor(() => left.done, "the old keeper to leave");
+    expect(openPtys(process.pid)).toBe(before);
+    expect(openPtys(newPid)).toBe(1);
+  });
+
+  it("a hand-off carries each live session's one PTY: the old keeper held one per live session, the new one does, and none once they end", async () => {
+    const { socketPath, stateDir, dir } = await keeperProcess();
+    const owner = await connect(socketPath);
+    const oldPid = owner.k.keeper.pid;
+    for (let i = 0; i < 5; i++) {
+      await owner.k.spawn({ id: "job", title: "job", command: "echo ran", cwd: dir });
+      await waitFor(async () => (await owner.k.list())[0]?.state === "exited", `run ${i} to end`);
+    }
+    for (const id of ["a", "b"]) {
+      const s = await owner.k.spawn({ id, title: id, command: "read l; echo \"bye $l\"", cwd: dir });
+      track(stateDir, "session", s.pid);
+    }
+    expect(openPtys(oldPid)).toBe(2);
+    const newPid = await upgradeTo(socketPath, stateDir, "v2");
+    await waitFor(() => !isAliveForTest(oldPid), "the old keeper to exit");
+    expect(openPtys(newPid)).toBe(2);
+    const c = await connect(socketPath);
+    c.k.input("a", "x\r");
+    await waitFor(async () => (await c.k.list()).find((x) => x.id === "a")?.state === "exited", "a to end in the new keeper");
+    expect(openPtys(newPid)).toBe(1);
+    c.k.input("b", "y\r");
+    await waitFor(async () => (await c.k.list()).find((x) => x.id === "b")?.state === "exited", "b to end in the new keeper");
+    expect(openPtys(newPid)).toBe(0);
   });
 
   it("an update whose new keeper never answers leaves the old keeper serving the same sessions", async () => {

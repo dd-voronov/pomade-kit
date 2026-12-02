@@ -1506,6 +1506,15 @@ its own channel (Pomade publishes `attachedTab.action` to the owner), never over
   entry with the PTY masters as inherited fds; the new keeper adopts them and binds the socket.
   Clients see a gap of tens of milliseconds and resume. When the new keeper does not answer within
   15 s, the old one kills it and serves again.
+- **PTYs:** a session holds one PTY master while it runs and none once it has ended — its process
+  exited and the keeper read the PTY's last bytes into the log and to its clients. Then the master
+  closes, hanging up whatever the program left on the terminal (a background child that ignores
+  SIGHUP runs on, without the keeper's PTY). An ended session's output is read from its `log` and its
+  `exit`, never from the PTY, so spawning the id again and viewing the output work as before. An
+  update leaves the PTYs with the new keeper only. node-pty 1.1.0 leaves a spare PTY master and a
+  copy of the terminal side open on every macOS spawn; the keeper closes them, so a keeper's PTY
+  count is its number of running sessions. `keeper.log` gives the count with each session's end
+  (`session job ended: exited (code 0, signal null); PTYs open: 1`) — a leak shows there.
 - **Flow control:** a client whose unsent bytes pass the high-water mark (default 4 MiB) has its
   output dropped and gets a fresh snapshot (`resync: true`) once it catches up — the keeper's memory
   stays bounded.

@@ -54,7 +54,7 @@ import {
 } from "../protocol/index.js";
 import { SHIM, loginShell, sessionEnv } from "./env.js";
 import { processStamps } from "./proc.js";
-import { adoptPty, isAlive, spawnPty, type PtyHold } from "./pty.js";
+import { adoptPty, isAlive, openPtyCount, spawnPty, type PtyHold } from "./pty.js";
 import { Screen } from "./screen.js";
 
 /** The environment variable naming the hand-off file a new keeper adopts its sessions from. */
@@ -520,8 +520,11 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     return { code, signal: sig, reason: classify(s, code, sig, at), at };
   };
 
-  /** The program ended: once its log file holds every byte it printed, the session is exited and
-   *  its clients and watchers are told — a client that reads the log on `exit` sees the last lines. */
+  /** The program ended and its PTY's last bytes are read (node-pty reports the exit after them; an
+   *  adopted PTY ends on its hang-up): the PTY master closes, so a session holds a PTY of the
+   *  system's pool only while it runs. Once its log file holds every byte it printed, the session is
+   *  exited and its clients and watchers are told — a client that reads the log on `exit` sees the
+   *  last lines. During a hand-off the session waits: its PTY is frozen, and the hand-off decides. */
   const finishExit = (s: Session, code: number | null, signal: string | null): void => {
     if (s.exit || s.ending) return;
     if (handingOff) {
@@ -532,6 +535,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     s.ending = exit;
     if (s.killTimer) clearTimeout(s.killTimer);
     s.killTimer = null;
+    s.hold?.close();
     s.hold = null;
     const stream = s.logStream;
     s.logStream = null;
@@ -539,7 +543,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       if (s.exit) return;
       s.ending = null;
       s.exit = exit;
-      log(`session ${s.id} ended: ${exit.reason} (code ${exit.code}, signal ${exit.signal})`);
+      log(`session ${s.id} ended: ${exit.reason} (code ${exit.code}, signal ${exit.signal}); PTYs open: ${openPtyCount()}`);
       // A session replaced meanwhile (its id spawned again) keeps the new session's record.
       if (sessions.get(s.id) === s) writeRecord(s);
       for (const c of audience(s)) send(c, { type: "exit", session: s.id, exit });
@@ -937,6 +941,8 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     }
     if (ready) {
       log(`update: pid ${child.pid} took ${fds.length} sessions; exiting`);
+      // The new keeper holds its own copies of the masters: closing this keeper's hangs nothing up.
+      for (const s of sessions.values()) s.hold?.close();
       child.unref();
       exitProcess(0);
       return;

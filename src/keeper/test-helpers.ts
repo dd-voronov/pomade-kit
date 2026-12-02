@@ -2,7 +2,7 @@
 // this process or in their own, clients that collect what a session sends, and the cell-by-cell
 // screen comparison from the pomade:E-034 spike.
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -221,4 +221,16 @@ export function isAliveForTest(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** The PTY masters process `pid` holds open, as `lsof` lists them (`/dev/ptmx`). */
+export function openPtys(pid: number): number {
+  let out: string;
+  try {
+    out = execFileSync("/usr/sbin/lsof", ["-n", "-P", "-p", String(pid)], { encoding: "utf8" });
+  } catch (err) {
+    // lsof exits 1 when it lists nothing (a process that is gone).
+    out = String((err as { stdout?: unknown }).stdout ?? "");
+  }
+  return out.split("\n").filter((l) => l.includes("/dev/ptmx")).length;
 }
