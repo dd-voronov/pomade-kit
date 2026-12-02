@@ -67,6 +67,18 @@ describe("queued notices", () => {
     expect(parseQueuedNotice([1])).toMatchObject({ ok: false });
   });
 
+  it("keeps a command's tab; drops a malformed one", () => {
+    const base = { title: "x", source: "pomade-git", postedAt: "2026-11-10T08:30:00Z" };
+    expect(parseQueuedNotice({ ...base, tabId: "t1", projectId: "p1" })).toEqual({
+      ok: true,
+      notice: { title: "x", source: "pomade-git", postedAt: "2026-11-10T08:30:00.000Z", tabId: "t1", projectId: "p1" },
+    });
+    expect(parseQueuedNotice({ ...base, projectId: "p1" })).toEqual({
+      ok: true,
+      notice: { title: "x", source: "pomade-git", postedAt: "2026-11-10T08:30:00.000Z" },
+    });
+  });
+
   it("file names sort by time", () => {
     const a = queuedNoticeFileName(new Date(999), "z");
     const b = queuedNoticeFileName(new Date(1000), "a");

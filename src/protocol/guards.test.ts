@@ -59,6 +59,22 @@ describe("parseAppMessage", () => {
     expect(parseAppMessage({ channel: "pomade", type: "hello", hostApi: 0.5 })).toBeNull();
   });
 
+  it("a command's hello carries its tab; a malformed tab is dropped, the identity kept", () => {
+    const client = { appId: "pomade-planner", key: "k1", role: "command" };
+    expect(parseAppMessage({ channel: "pomade", type: "hello", hostApi: 0, client: { ...client, tabId: "t1", projectId: "p1" } })).toEqual({
+      channel: "pomade",
+      type: "hello",
+      hostApi: 0,
+      client: { ...client, tabId: "t1", projectId: "p1" },
+    });
+    expect(parseAppMessage({ channel: "pomade", type: "hello", hostApi: 0, client: { ...client, tabId: 3, projectId: "p1" } })).toEqual({
+      channel: "pomade",
+      type: "hello",
+      hostApi: 0,
+      client,
+    });
+  });
+
   it("hello over the socket carries the client's identity; a malformed one is dropped", () => {
     const client = { appId: "pomade-agents", key: "k1", role: "backend" };
     expect(parseAppMessage({ channel: "pomade", type: "hello", hostApi: 0, client: { ...client, extra: 1 } })).toEqual({

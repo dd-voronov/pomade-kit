@@ -94,6 +94,19 @@ describe("connectSocket", () => {
     if (r.status === "connected") r.host.close();
   });
 
+  it("a command in one of Pomade's terminals names its tab in hello; a backend never does", async () => {
+    await listen();
+    const tab = { POMADE_TAB_ID: "t1", POMADE_PROJECT_ID: "p1" };
+    const command = await connectSocket({ env: { ...ENV(), ...tab, POMADE_CLIENT: "command" } });
+    expect(hellos[0]?.client).toEqual({ appId: "pomade-agents", key: "secret-key", role: "command", tabId: "t1", projectId: "p1" });
+    const backend = await connectSocket({ env: { ...ENV(), ...tab } });
+    expect(hellos[1]?.client).toEqual({ appId: "pomade-agents", key: "secret-key", role: "backend" });
+    // The role option decides, as it decides the role.
+    const asCommand = await connectSocket({ env: { ...ENV(), ...tab }, role: "command" });
+    expect(hellos[2]?.client).toMatchObject({ role: "command", tabId: "t1", projectId: "p1" });
+    for (const r of [command, backend, asCommand]) if (r.status === "connected") r.host.close();
+  });
+
   it("not-running when nothing listens, or nothing is recorded", async () => {
     await expect(connectSocket({ env: ENV() })).resolves.toEqual({ status: "not-running", reason: "ENOENT" });
     await expect(connectSocket({ env: { ...ENV(), POMADE_SOCKET: "" } })).resolves.toEqual({

@@ -835,6 +835,10 @@ export interface SocketClient {
   /** The app's key: the contents of the key file Pomade issued for it (`POMADE_APP_KEY_FILE`). */
   key: string;
   role: ClientRole;
+  /** A command run in one of Pomade's terminals: its tab (`POMADE_TAB_ID`, pomade:T-332). */
+  tabId?: string;
+  /** With `tabId`: the project the tab was opened in (`POMADE_PROJECT_ID`). */
+  projectId?: string;
 }
 
 export interface WelcomeMessage extends FrameTarget {

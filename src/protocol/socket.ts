@@ -40,7 +40,45 @@ export const POMADE_ENV = {
   appState: "POMADE_APP_STATE",
   /** Backends only: where the app's keeper binds its socket (`keeperSocketPath`, pomade:E-034). */
   keeperSocket: "POMADE_KEEPER_SOCKET",
+  /** Pomade's terminals only: the id of the tab the terminal runs in (pomade:E-033). */
+  tabId: "POMADE_TAB_ID",
+  /** Pomade's terminals only: the id of the project the tab was opened in (`__workspace__` for the Workspace project). */
+  projectId: "POMADE_PROJECT_ID",
 } as const;
+
+/** The Pomade terminal tab a command runs in, as its environment names it (`POMADE_TAB_ID`,
+ *  `POMADE_PROJECT_ID`). A command presents it in its `hello` and in a notice it queues, so Pomade
+ *  can give its notice to the project that holds the tab (pomade:T-332). */
+export interface CommandTab {
+  tabId: string;
+  /** The project the tab was opened in; Pomade falls back to it when it no longer holds the tab. */
+  projectId?: string;
+}
+
+/** Longer tab or project ids are not Pomade's. */
+export const COMMAND_TAB_ID_MAX_LENGTH = 200;
+
+function tabIdPart(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" && value.length <= COMMAND_TAB_ID_MAX_LENGTH ? value : undefined;
+}
+
+/** The command tab `value` names — an object with a usable `tabId` and, optionally, `projectId`
+ *  (a malformed `projectId` is dropped); `undefined` without a usable `tabId`. */
+export function commandTabOf(value: unknown): CommandTab | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const o = value as { tabId?: unknown; projectId?: unknown };
+  const tabId = tabIdPart(o.tabId);
+  if (tabId === undefined) return undefined;
+  const projectId = tabIdPart(o.projectId);
+  return projectId === undefined ? { tabId } : { tabId, projectId };
+}
+
+/** The command tab named by an environment (`POMADE_TAB_ID`, `POMADE_PROJECT_ID`) — only when it is
+ *  a command's: a backend's environment never names one, and one that does is ignored. */
+export function commandTabFromEnv(env: Readonly<Record<string, string | undefined>>): CommandTab | undefined {
+  if ((env[POMADE_ENV.role] ?? "command") !== "command") return undefined;
+  return commandTabOf({ tabId: env[POMADE_ENV.tabId], projectId: env[POMADE_ENV.projectId] });
+}
 
 /** What Pomade keeps in its home folder (`POMADE_HOME`; `~/.pomade` for the stable Pomade). */
 export const HOME_FILES = {

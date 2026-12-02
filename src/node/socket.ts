@@ -1,6 +1,7 @@
 // The Host API over Pomade's local socket (HOST-API §3 "Socket"): how an app's backend or command
 // connects. Same handshake, same typed client as a frame's `connect()`; only the channel and the
-// identity in `hello` differ.
+// identity in `hello` differ. A command run in one of Pomade's terminals also names its tab there
+// (`POMADE_TAB_ID`, `POMADE_PROJECT_ID`), so its notices belong to that tab's project (pomade:T-332).
 
 import { readFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
@@ -10,11 +11,14 @@ import {
   CLIENT_ROLES,
   HOST_API_VERSION,
   POMADE_ENV,
+  commandTabFromEnv,
   createLineDecoder,
   encodeLine,
   parseHostMessage,
   type ClientRole,
+  type CommandTab,
   type RejectReason,
+  type SocketClient,
 } from "../protocol/index.js";
 import { createClient, type HostClient } from "../sdk/client.js";
 import type { Transport } from "../sdk/transport.js";
@@ -32,7 +36,8 @@ export interface SocketConnectOptions {
   key?: string;
   /** Default: `POMADE_APP_KEY_FILE`. */
   keyFile?: string;
-  /** Default: `POMADE_CLIENT`, else `"command"`. */
+  /** Default: `POMADE_CLIENT`, else `"command"`. A command also presents its tab, `POMADE_TAB_ID` and
+   *  `POMADE_PROJECT_ID` from `env`, when set. */
   role?: ClientRole;
   /** Where the defaults are read. Default `process.env`. */
   env?: Env;
@@ -103,6 +108,7 @@ interface Resolved {
   appId: string;
   key: string;
   role: ClientRole;
+  tab: CommandTab | undefined;
 }
 
 function resolveOptions(options: SocketConnectOptions): Resolved {
@@ -118,7 +124,8 @@ function resolveOptions(options: SocketConnectOptions): Resolved {
     throw new Error(`pomade-kit: ${POMADE_ENV.role} must be one of ${CLIENT_ROLES.join(", ")} (got ${JSON.stringify(roleValue)})`);
   }
   const socketPath = options.socketPath || env[POMADE_ENV.socket] || readHostRecord(env)?.socket || null;
-  return { socketPath, appId, key, role: roleValue as ClientRole };
+  const role = roleValue as ClientRole;
+  return { socketPath, appId, key, role, tab: role === "command" ? commandTabFromEnv({ ...env, [POMADE_ENV.role]: role }) : undefined };
 }
 
 /**
@@ -127,7 +134,7 @@ function resolveOptions(options: SocketConnectOptions): Resolved {
  * when the caller's identity is not configured (no app id or key).
  */
 export function connectSocket(options: SocketConnectOptions = {}): Promise<SocketConnectResult> {
-  const { socketPath, appId, key, role } = resolveOptions(options);
+  const { socketPath, appId, key, role, tab } = resolveOptions(options);
   if (socketPath === null) return Promise.resolve({ status: "not-running", reason: "no Pomade socket is recorded" });
   return new Promise((resolve) => {
     const socket = createConnection(socketPath);
@@ -158,7 +165,8 @@ export function connectSocket(options: SocketConnectOptions = {}): Promise<Socke
           settle({ status: "connected", host: createClient(transport, { hostApi, pomadeVersion, appId: id, surface, route, project, theme }, () => socket.end()) });
         }
       });
-      transport.send({ channel: CHANNEL, type: "hello", hostApi: HOST_API_VERSION, client: { appId, key, role } });
+      const client: SocketClient = { appId, key, role, ...tab };
+      transport.send({ channel: CHANNEL, type: "hello", hostApi: HOST_API_VERSION, client });
     });
   });
 }

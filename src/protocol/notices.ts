@@ -4,6 +4,7 @@
 
 import { APP_ID_RE } from "./manifest.js";
 import { isPomadeFolderPath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
+import { commandTabOf } from "./socket.js";
 
 /** What clicking a notice does: open a file or a terminal tab, open the posting app's own tab at a
  *  route (exactly `tabs.openApp`), or nothing. `projectId` defaults to the active project. */
@@ -123,12 +124,15 @@ export function noticeActionCapability(action: NoticeAction | undefined): "tabs.
  *  (a dot-file first, then a rename); Pomade drains the folder on launch and watches it while running. */
 export const NOTICE_QUEUE_DIR = "notices/queue";
 
-/** One queued notice: a notice plus who posted it and when. */
+/** One queued notice: a notice plus who posted it and when — and, from a command run in one of
+ *  Pomade's terminals, its tab (`CommandTab`: `tabId`, `projectId`). */
 export interface QueuedNotice extends NoticeParams {
   /** The poster: an app id, or a platform command (`pomade-git`). */
   source: string;
   /** When it was posted (ISO 8601). */
   postedAt: string;
+  tabId?: string;
+  projectId?: string;
 }
 
 /** Validate a queue file's parsed JSON. */
@@ -142,7 +146,7 @@ export function parseQueuedNotice(value: unknown): { ok: true; notice: QueuedNot
   }
   const notice = checkNotice(value);
   if (!notice.ok) return { ok: false, message: notice.error.message };
-  return { ok: true, notice: { ...notice.value, source: value.source, postedAt: new Date(value.postedAt).toISOString() } };
+  return { ok: true, notice: { ...notice.value, source: value.source, postedAt: new Date(value.postedAt).toISOString(), ...commandTabOf(value) } };
 }
 
 /** A queue file's name for a notice posted at `at`: sortable by time, unique by `nonce`. */

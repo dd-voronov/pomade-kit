@@ -5,7 +5,9 @@
 // environment. With Pomade closed (or no identity configured) the notice lands in Pomade's
 // closed-Pomade queue: one small JSON file in `<userData>/notices/queue/`, written to a dot-file first
 // and renamed into place, so Pomade never reads half a notice; Pomade drains the folder when it starts
-// and watches it while it runs. The same call works either way.
+// and watches it while it runs. The same call works either way. A command run in one of Pomade's
+// terminals names its tab either way — in its `hello`, or in the queued file (`tabId`, `projectId`
+// from `env`) — so its notice belongs to that tab's project (pomade:T-332).
 //
 // A post over a connection is delivered when `notices.post` resolves, and refused when Pomade answers
 // with an error (`HostError`: the call reaches the caller, nothing is queued). Any other failure — the
@@ -26,6 +28,7 @@ import {
   type NoticeParams,
   type QueuedNotice,
   POMADE_ENV,
+  commandTabFromEnv,
 } from "../protocol/index.js";
 import { HostError, type HostClient } from "../sdk/client.js";
 import { connectSocket, type SocketConnectResult } from "./socket.js";
@@ -35,7 +38,7 @@ export interface PomadeTarget {
   stable?: boolean;
   /** Pomade's user-data folder, explicitly (tests). */
   userData?: string;
-  /** Where `POMADE_USER_DATA` is read; default `process.env`. */
+  /** Where `POMADE_USER_DATA` (and a command's `POMADE_TAB_ID` / `POMADE_PROJECT_ID`) is read; default `process.env`. */
   env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -67,7 +70,7 @@ export async function queueNotice(notice: NoticeParams, options: PostNoticeOptio
   const checked = checkNotice(notice);
   if (!checked.ok) throw new Error(`pomade-kit: ${checked.error.message}`);
   const at = (options.now ?? (() => new Date()))();
-  const queued: QueuedNotice = { ...checked.value, source: options.source, postedAt: at.toISOString() };
+  const queued: QueuedNotice = { ...checked.value, source: options.source, postedAt: at.toISOString(), ...commandTabFromEnv(options.env ?? process.env) };
   const dir = join(pomadeUserData(options), NOTICE_QUEUE_DIR);
   await mkdir(dir, { recursive: true });
   const name = queuedNoticeFileName(at, randomBytes(6).toString("hex"));

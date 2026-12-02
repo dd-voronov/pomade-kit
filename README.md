@@ -565,6 +565,11 @@ platform command's name); the target is the installed Pomade unless `stable: fal
 `POMADE_USER_DATA` overrides both (`pomadeUserData()`). The file format is `QueuedNotice`
 (`parseQueuedNotice`, `NOTICE_QUEUE_DIR`, `queuedNoticeFileName` in `pomade-kit/protocol`).
 
+A command run in one of Pomade's terminal tabs posts that tab's project's notice: its environment
+names the tab (`POMADE_TAB_ID`, `POMADE_PROJECT_ID`), and `postNotice` passes it along both ways — in
+the socket `hello` and as `tabId` / `projectId` in the queued file. A backend's, or a command's run
+anywhere else, is a Workspace notice.
+
 A post counts as delivered when `notices.post` resolves; an error Pomade answers with (`HostError`,
 for example `capability-denied`) is thrown and nothing is queued; any other failure of the post is a
 lost one and the notice is queued instead. Delivery is at least once: a post whose answer is lost
@@ -1358,6 +1363,10 @@ if (up.status === "connected") up.host;      // up.launched: this call started i
   `rejected`. It throws only when the identity is not configured — no app id, no key.
 - Options override the environment: `socketPath`, `appId`, `key` / `keyFile`, `role`
   (`"backend"` | `"command"`, default `POMADE_CLIENT`, else `"command"`), `env`, `timeoutMs`.
+- A command run in one of Pomade's terminals names its tab in `hello` — `client.tabId` and
+  `client.projectId`, from `POMADE_TAB_ID` and `POMADE_PROJECT_ID` — so the notices it posts belong to
+  that tab's project. A backend never names one. `commandTabFromEnv(env)` / `commandTabOf(value)`
+  (`CommandTab`, `pomade-kit/protocol`) read it; Pomade validates with the same.
 - Over the socket `files.pickFolder`, `files.pickFile`, `git.watch`, `overlay.open`, `overlay.resize`, `overlay.close` and `panel.show` are `capability-denied`
   (they need a frame); everything else is as for the app's frames, under its manifest.
 - `launchPomade()` connects when Pomade runs; otherwise it runs the launch Pomade recorded in

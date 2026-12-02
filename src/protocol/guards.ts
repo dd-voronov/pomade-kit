@@ -21,6 +21,7 @@ import { isJsonValue } from "./state.js";
 import { isGitRepoState } from "./git.js";
 import { AGENT_EXIT_REASONS, PROJECT_CHANGES, parseBusEventName, type AgentTabExitedPayload, type ProjectUpdatedPayload } from "./events.js";
 import { checkSessionRef } from "./attach.js";
+import { commandTabOf } from "./socket.js";
 import { isAgentTabChanged, pickAgentTabChanged } from "./agent-tabs.js";
 
 type Obj = Record<string, unknown>;
@@ -120,7 +121,7 @@ export function parseAppMessage(v: unknown): IncomingAppMessage | null {
       if (typeof m.hostApi !== "number" || !Number.isInteger(m.hostApi)) return null;
       const hello: HelloMessage = { channel: CHANNEL, type: "hello", hostApi: m.hostApi };
       // A malformed identity is dropped here; the socket host then refuses the hello as unauthorized.
-      if (isSocketClient(m.client)) hello.client = { appId: m.client.appId, key: m.client.key, role: m.client.role };
+      if (isSocketClient(m.client)) hello.client = { appId: m.client.appId, key: m.client.key, role: m.client.role, ...commandTabOf(m.client) };
       return hello;
     }
     case "call":

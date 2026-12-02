@@ -33,7 +33,7 @@ describe("postNotice", () => {
     const at = new Date("2026-11-10T08:30:00.000Z");
     const { path } = await postNotice(
       { title: "  Commit & push failed ", body: "Knowledge: conflict", action: { kind: "openFile", path: "Projects/x/./log.md" } },
-      { source: "pomade-git", userData, now: () => at },
+      { source: "pomade-git", userData, now: () => at, env: {} },
     );
     const dir = join(userData, "notices", "queue");
     const files = await readdir(dir);
@@ -51,6 +51,17 @@ describe("postNotice", () => {
         postedAt: "2026-11-10T08:30:00.000Z",
       },
     });
+  });
+
+  it("a command in one of Pomade's terminals names its tab in the queued file; a backend never does", async () => {
+    const tab = { POMADE_TAB_ID: "t1", POMADE_PROJECT_ID: "p1" };
+    const read = async (path: string | null): Promise<unknown> => JSON.parse(await readFile(path!, "utf8"));
+    const command = await postNotice({ title: "From a tab" }, { source: "pomade-git", userData, env: { ...tab, POMADE_CLIENT: "command" } });
+    expect(await read(command.path)).toMatchObject({ title: "From a tab", tabId: "t1", projectId: "p1" });
+    const backend = await postNotice({ title: "From a backend" }, { source: "pomade-runner", userData, env: { ...tab, POMADE_CLIENT: "backend" } });
+    expect(await read(backend.path)).not.toHaveProperty("tabId");
+    const outside = await postNotice({ title: "From Terminal.app" }, { source: "pomade-git", userData, env: {} });
+    expect(await read(outside.path)).not.toHaveProperty("tabId");
   });
 
   it("two notices in the same millisecond are two files, in posting order by name", async () => {

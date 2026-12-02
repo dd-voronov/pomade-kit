@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   SOCKET_PATH_MAX_BYTES,
+  commandTabFromEnv,
+  commandTabOf,
   createLineDecoder,
   encodeLine,
   parseHostRecord,
@@ -79,5 +81,34 @@ describe("parseHostRecord", () => {
     ]) {
       expect(parseHostRecord(bad)).toBeNull();
     }
+  });
+});
+
+describe("command tab", () => {
+  it("is the tab id and the project id", () => {
+    expect(commandTabOf({ tabId: "t1", projectId: "p1" })).toEqual({ tabId: "t1", projectId: "p1" });
+    expect(commandTabOf({ appId: "hello", key: "k", role: "command", tabId: "t1", projectId: "__workspace__" })).toEqual({
+      tabId: "t1",
+      projectId: "__workspace__",
+    });
+  });
+  it("keeps a tab id without a usable project id", () => {
+    expect(commandTabOf({ tabId: "t1" })).toEqual({ tabId: "t1" });
+    expect(commandTabOf({ tabId: "t1", projectId: "" })).toEqual({ tabId: "t1" });
+    expect(commandTabOf({ tabId: "t1", projectId: 7 })).toEqual({ tabId: "t1" });
+    expect(commandTabOf({ tabId: "t1", projectId: "p".repeat(201) })).toEqual({ tabId: "t1" });
+  });
+  it("is none without a usable tab id", () => {
+    for (const bad of [undefined, null, "t1", 1, [], { projectId: "p1" }, { tabId: "" }, { tabId: 42 }, { tabId: "x".repeat(201) }]) {
+      expect(commandTabOf(bad)).toBeUndefined();
+    }
+    expect(commandTabOf({ tabId: "x".repeat(200) })).toEqual({ tabId: "x".repeat(200) });
+  });
+  it("from an environment: a command's POMADE_TAB_ID and POMADE_PROJECT_ID; never a backend's", () => {
+    expect(commandTabFromEnv({ POMADE_TAB_ID: "t1", POMADE_PROJECT_ID: "p1" })).toEqual({ tabId: "t1", projectId: "p1" });
+    expect(commandTabFromEnv({ POMADE_CLIENT: "command", POMADE_TAB_ID: "t1" })).toEqual({ tabId: "t1" });
+    expect(commandTabFromEnv({ POMADE_CLIENT: "backend", POMADE_TAB_ID: "t1", POMADE_PROJECT_ID: "p1" })).toBeUndefined();
+    expect(commandTabFromEnv({ POMADE_PROJECT_ID: "p1" })).toBeUndefined();
+    expect(commandTabFromEnv({})).toBeUndefined();
   });
 });
