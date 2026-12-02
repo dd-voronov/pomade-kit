@@ -4,13 +4,12 @@
 keeper; the platform is the sibling repo `../Pomade`. Personal working rules come from the workspace
 `CLAUDE.md`, loaded automatically.
 
-**Every session, before anything else, read:**
+**No session of its own.** Pomade's orchestrating session runs this repo — its tickets, workers,
+merges and releases — so a session that is not Pomade's never works here; an app's need from the kit
+goes into `../Pomade/private/PLATFORM-INTAKE.md`. The rule: `../Pomade/private/WORKING-AGREEMENT.md`
+"The Pomade family".
 
-1. `../Pomade/private/WORKING-AGREEMENT.md` — how the Pomade family works, and which doc to read for
-   which task. Read nothing else up front; it tells you what the task at hand needs.
-2. `private/WORKING-AGREEMENT.md` — this repo's own part of it: what to read here for which task, and
-   its local rules.
-3. `private/SESSION-HANDOFF.md` — work left hanging by this repo's last session (often empty).
+**Pomade's orchestrating session, working here,** reads this repo's `private/WORKING-AGREEMENT.md`
+and `private/SESSION-HANDOFF.md` once it takes up a kit ticket.
 
-**A worker** — a sub-agent briefed by an orchestrating session — skips all three: read only what your
-brief names.
+**A worker** — a sub-agent briefed by an orchestrating session — reads only what your brief names.
