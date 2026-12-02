@@ -1470,6 +1470,17 @@ describe("events (pomade:E-031)", () => {
     expect(() => host.removeProject("pomade")).toThrow(/no project/);
   });
 
+  it("a platform event it does not know: the manifest drops it, subscribing succeeds, nothing arrives", () => {
+    const host = fake({ manifest: { ...manifest, events: { subscribe: ["project.purged", "project.renamed"] } }, activeProject: "pomade" });
+    expect(host.manifest.events).toEqual({ publish: [], subscribe: ["project.renamed"], unknown: ["project.purged"] });
+    const r = raw(host);
+    r.hello();
+    expect(r.call("events.subscribe", { name: "project.purged" }).ok).toBe(true);
+    host.updateProject("pomade", { name: "Pomade 2" });
+    expect(r.events().map((m) => m.name)).not.toContain("project.purged");
+    expect(r.errorOf("events.subscribe", { name: "workspace.switched" })).toBe("invalid-params");
+  });
+
   it("refuses undeclared and malformed names", () => {
     const r = raw(fake({ manifest }));
     r.hello();

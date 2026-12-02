@@ -8,6 +8,7 @@ import {
   EVENT_PAYLOAD_MAX_BYTES,
   isAppEventName,
   isBusEventName,
+  isUnknownPlatformEventName,
   parseBusEventName,
   PLATFORM_EVENTS,
   qualifiedEventName,
@@ -96,13 +97,60 @@ describe("manifest events", () => {
   it("reports every invalid entry by index, and repeats on the later one", () => {
     const r = parseManifest({
       ...BASE,
-      events: { publish: ["run.started", "Bad", "run.started"], subscribe: ["project.deleted", "pomade-agents:session.closed", 7] },
+      events: { publish: ["run.started", "Bad", "run.started"], subscribe: ["Project.Deleted", "pomade-agents:session.closed", 7] },
     });
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.errors.map((e) => e.field)).toEqual(["events.publish[1]", "events.publish[2]", "events.subscribe[0]", "events.subscribe[2]"]);
     expect(r.errors[1]!.message).toBe('"events.publish[2]" repeats "run.started"');
-    expect(r.errors[2]!.message).toContain('(got "project.deleted")');
+    expect(r.errors[2]!.message).toContain('(got "Project.Deleted")');
+  });
+
+  it("drops a platform event this kit does not know, with a warning", () => {
+    const r = parseManifest({
+      ...BASE,
+      events: { publish: ["run.started"], subscribe: ["project.purged", "pomade.ready", "workspace.switched", "pomade-agents:session.closed"] },
+    });
+    expect(r).toMatchObject({ ok: true, unsupportedKeys: [] });
+    expect(r.ok && r.manifest.events).toEqual({
+      publish: ["run.started"],
+      subscribe: ["pomade.ready", "pomade-agents:session.closed"],
+      unknown: ["project.purged", "workspace.switched"],
+    });
+  });
+
+  it("an only-unknown subscribe list subscribes to nothing; known events leave no unknown list", () => {
+    const r = parseManifest({ ...BASE, events: { subscribe: ["project.purged"] } });
+    expect(r.ok && r.manifest.events).toEqual({ publish: [], subscribe: [], unknown: ["project.purged"] });
+    const known = parseManifest({ ...BASE, events: DECLARED });
+    expect(known.ok && known.manifest.events).not.toHaveProperty("unknown");
+  });
+
+  it("an unknown platform event repeated is reported on the later entry", () => {
+    const r = parseManifest({ ...BASE, events: { subscribe: ["project.purged", "project.purged"] } });
+    expect(!r.ok && r.errors.map((e) => e.message)).toEqual(['"events.subscribe[1]" repeats "project.purged"']);
+  });
+
+  it("an app event keeps its check: malformed is an error, never dropped", () => {
+    for (const bad of ["Pomade-Agents:session.closed", "pomade-agents:Session", "pomade-agents:", ":session.closed", "a:b:c"]) {
+      const r = parseManifest({ ...BASE, events: { subscribe: [bad] } });
+      expect(!r.ok && r.errors.map((e) => e.field), bad).toEqual(["events.subscribe[0]"]);
+    }
+  });
+
+  it("publish never drops: an unknown platform-shaped name there is the app's own event", () => {
+    const r = parseManifest({ ...BASE, events: { publish: ["project.purged"] } });
+    expect(r.ok && r.manifest.events).toEqual({ publish: ["project.purged"], subscribe: [] });
+  });
+
+  it("names a platform event this kit does not know by shape", () => {
+    expect(isUnknownPlatformEventName("project.purged")).toBe(true);
+    expect(isUnknownPlatformEventName("session")).toBe(true);
+    expect(isUnknownPlatformEventName("project.removed")).toBe(false);
+    expect(isUnknownPlatformEventName("pomade-agents:session.closed")).toBe(false);
+    expect(isUnknownPlatformEventName("Project.Purged")).toBe(false);
+    expect(isUnknownPlatformEventName("a".repeat(65))).toBe(false);
+    expect(isUnknownPlatformEventName(7)).toBe(false);
   });
 
   it("rejects a non-object and non-array lists", () => {
@@ -132,7 +180,19 @@ describe("call checks", () => {
     expect(checkSubscribe(DECLARED, { name: "pomade-agents:session.closed" })).toEqual({ ok: true, name: "pomade-agents:session.closed" });
     expect(checkSubscribe(DECLARED, { name: "pomade.ready" })).toMatchObject({ ok: false, error: { code: "capability-denied" } });
     expect(checkSubscribe(DECLARED, { name: "session.closed" })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    expect(checkSubscribe(DECLARED, { name: "Session.Closed" })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    expect(checkSubscribe(DECLARED, { name: "pomade-agents:Bad" })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    expect(checkSubscribe(DECLARED, { name: "pomade-agents:session.opened" })).toMatchObject({ ok: false, error: { code: "capability-denied" } });
     expect(checkSubscribe(DECLARED, {})).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+  });
+
+  it("subscribe: a platform event this kit does not know is accepted when the manifest declared it", () => {
+    const withUnknown: ManifestEvents = { ...DECLARED, unknown: ["project.purged"] };
+    expect(checkSubscribe(withUnknown, { name: "project.purged" })).toEqual({ ok: true, name: "project.purged" });
+    expect(checkSubscribe(withUnknown, { name: "project.renamed" })).toEqual({ ok: true, name: "project.renamed" });
+    expect(checkSubscribe(withUnknown, { name: "workspace.switched" })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    expect(checkSubscribe(DECLARED, { name: "project.purged" })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    expect(checkSubscribe(undefined, { name: "project.purged" })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
   });
 
   it("unsubscribe: any string", () => {

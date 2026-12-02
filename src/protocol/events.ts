@@ -123,6 +123,13 @@ export function parseBusEventName(
   return APP_ID_RE.test(appId) && isAppEventName(event) ? { kind: "app", appId, event } : null;
 }
 
+/** True for a name shaped like a platform event (an unqualified event name) that is not one of
+ *  `PLATFORM_EVENTS`: an event a newer Pomade publishes. Subscribing to it is harmless — nothing
+ *  ever arrives. */
+export function isUnknownPlatformEventName(name: unknown): name is string {
+  return isAppEventName(name) && !isPlatformEventName(name);
+}
+
 /** True for any name the bus can carry: a platform event or a qualified app event. */
 export function isBusEventName(name: unknown): name is string {
   return parseBusEventName(name) !== null;
@@ -183,6 +190,10 @@ export interface ManifestEvents {
   publish: string[];
   /** Platform events and apps' events (`<appId>:<event>`, the app's own included), unique. */
   subscribe: string[];
+  /** The `subscribe` entries naming a platform event this host does not have (a newer Pomade's),
+   *  in manifest order — left out of `subscribe`: subscribing to one succeeds and nothing ever
+   *  arrives. Absent when there are none; a host warns about them at install. */
+  unknown?: string[];
 }
 
 /** One invalid field, as the manifest parser reports it. */
@@ -196,7 +207,9 @@ function received(v: unknown): string {
 }
 
 /** `events` (HOST-API §1): `{ publish?: string[], subscribe?: string[] }`. Errors name the entry by
- *  index (`"events.subscribe[1]"`); a repeated name is reported on the later entry. */
+ *  index (`"events.subscribe[1]"`); a repeated name is reported on the later entry. A `subscribe`
+ *  entry naming a platform event this kit does not know (`isUnknownPlatformEventName`) goes to
+ *  `unknown` instead — a warning, not an error. */
 export function parseManifestEvents(raw: unknown, errors: FieldError[]): ManifestEvents {
   const out: ManifestEvents = { publish: [], subscribe: [] };
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -204,7 +217,7 @@ export function parseManifestEvents(raw: unknown, errors: FieldError[]): Manifes
     return out;
   }
   const o = raw as Record<string, unknown>;
-  const list = (key: "publish" | "subscribe", valid: (v: unknown) => boolean, rule: string): void => {
+  const list = (key: "publish" | "subscribe", valid: (v: unknown) => boolean, rule: string, dropped: string[] | null): void => {
     const value = o[key];
     if (value === undefined) return;
     if (!Array.isArray(value)) {
@@ -213,17 +226,20 @@ export function parseManifestEvents(raw: unknown, errors: FieldError[]): Manifes
     }
     (value as unknown[]).forEach((item, i) => {
       const at = `events.${key}[${i}]`;
-      if (!valid(item)) {
+      const drop = dropped !== null && isUnknownPlatformEventName(item);
+      if (!drop && !valid(item)) {
         errors.push({ field: at, message: `"${at}" ${rule} ${received(item)}` });
-      } else if (out[key].includes(item as string)) {
+      } else if ((drop ? dropped : out[key]).includes(item as string)) {
         errors.push({ field: at, message: `"${at}" repeats ${JSON.stringify(item)}` });
       } else {
-        out[key].push(item as string);
+        (drop ? dropped : out[key]).push(item as string);
       }
     });
   };
-  list("publish", isAppEventName, `must be an event name matching ${EVENT_NAME_RE.source} (at most ${EVENT_NAME_MAX_LENGTH} characters)`);
-  list("subscribe", isBusEventName, `must be a platform event (${PLATFORM_EVENTS.join(", ")}) or "<appId>:<event>"`);
+  list("publish", isAppEventName, `must be an event name matching ${EVENT_NAME_RE.source} (at most ${EVENT_NAME_MAX_LENGTH} characters)`, null);
+  const unknown: string[] = [];
+  list("subscribe", isBusEventName, `must be a platform event (${PLATFORM_EVENTS.join(", ")}) or "<appId>:<event>"`, unknown);
+  if (unknown.length > 0) out.unknown = unknown;
   return out;
 }
 
@@ -253,12 +269,15 @@ export function checkPublish(
   return { ok: true, name, payload: payload as JsonValue };
 }
 
-/** Check `events.subscribe` params: a bus event name the manifest's `events.subscribe` declares. */
+/** Check `events.subscribe` params: a bus event name the manifest's `events.subscribe` declares,
+ *  or a platform event this kit does not know that the manifest declared (`unknown`) — accepted,
+ *  and nothing is ever published under it. */
 export function checkSubscribe(
   declared: ManifestEvents | undefined,
   params: Record<string, unknown>,
 ): { ok: true; name: string } | { ok: false; error: EventCallError } {
   const name = params.name;
+  if (typeof name === "string" && declared?.unknown?.includes(name)) return { ok: true, name };
   if (!isBusEventName(name)) {
     return {
       ok: false,

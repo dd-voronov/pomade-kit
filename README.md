@@ -486,7 +486,10 @@ The command's exit code is `GIT_RUN_EXIT_OK` (0: every repo done or skipped), `G
 
 The event bus (`pomade:E-031`). Pomade and apps publish; apps subscribe; a publisher can ask whether
 anyone listens. Declare both sides in the manifest — a call on an undeclared name is
-`capability-denied`, a malformed one `invalid-params`:
+`capability-denied`, a malformed one `invalid-params`. A platform event the host does not know (one
+a newer Pomade publishes) is harmless: the manifest check moves it from `subscribe` to `unknown`
+with a warning (below), `subscribe` on it resolves, and nothing ever arrives — so subscribing to a
+new platform event never raises the Pomade an app needs:
 
 ```jsonc
 "events": {
@@ -791,6 +794,12 @@ const r = parseManifest(JSON.parse(text));
 if (r.ok) r.manifest.strip;                     // StripIcon[] | undefined; routes defaulted to ""
 else r.errors;                                  // every invalid field: [{ field: "strip[1].action", message }]
 ```
+
+A valid result also carries what to warn about: `unsupportedKeys`, the top-level keys this Host API
+does not know, and `manifest.events.unknown`, the `events.subscribe` entries naming a platform event
+this kit does not know — shaped like one (`isUnknownPlatformEventName`: an unqualified event name),
+moved out of `subscribe`; absent when there are none. A malformed name, or a malformed
+`<appId>:<event>`, is still an error.
 
 A failed result lists every invalid field in `errors` (`field` is a path: `"id"`, `"strip"`,
 `"strip[1].action"`; `""` when the manifest is not an object); its `field` and `message` are the
