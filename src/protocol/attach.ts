@@ -92,6 +92,9 @@ export const SESSION_ACTION_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 /** At most this many header actions per session. */
 export const SESSION_ACTIONS_MAX = 4;
 
+/** The longest session status (`SessionInfo.status`). */
+export const SESSION_STATUS_MAX_LENGTH = 40;
+
 /** What a keeper says about a session (`list`, `attach`, `info`). */
 export interface SessionInfo {
   id: string;
@@ -111,6 +114,10 @@ export interface SessionInfo {
   /** Clients attached now. */
   clients: number;
   actions: SessionAction[];
+  /** The owner's short word on how the session stands ("Waiting for you"), shown on attached tabs in
+   *  place of the generic "Running"; `null` when the owner set none, and always once it ended. A keeper
+   *  older than this field leaves it out: read it as `null`. */
+  status?: string | null;
 }
 
 /** `spawn` — a new session (the owner only). */
@@ -134,6 +141,8 @@ export interface SpawnSpec {
   /** Also append the raw output to this file (absolute). It is complete when the `exit` arrives. */
   log?: string;
   actions?: SessionAction[];
+  /** The session's status from its start (`SessionInfo.status`). */
+  status?: string;
 }
 
 /** Bounds for a terminal size. */
@@ -160,7 +169,7 @@ export type KeeperRequest =
   | KeeperHello
   | { type: "list"; rid: string }
   /** The owner only: answered with the sessions, as `list`; from then on this connection gets every
-   *  session's `info` (it started, or its title or actions changed) and `exit`, without its output. */
+   *  session's `info` (it started, or its title, actions or status changed) and `exit`, without its output. */
   | { type: "watch"; rid: string }
   | { type: "spawn"; rid: string; spec: SpawnSpec }
   | {
@@ -190,7 +199,8 @@ export type KeeperRequest =
       /** Milliseconds between SIGTERM and SIGKILL; default 3000. */
       graceMs?: number;
     }
-  | { type: "update"; rid: string; session: string; title?: string; actions?: SessionAction[] }
+  /** `status: null` clears the status. */
+  | { type: "update"; rid: string; session: string; title?: string; actions?: SessionAction[]; status?: string | null }
   | { type: "forget"; rid: string; session: string }
   | { type: "upgrade"; rid: string; entry: string; args?: string[] };
 
@@ -239,7 +249,7 @@ export type KeeperMessage =
   | { type: "resized"; session: string; cols: number; rows: number }
   /** It ended; sent once its `log` file (`SpawnSpec.log`) holds every byte the program printed. */
   | { type: "exit"; session: string; exit: SessionExit }
-  /** To attached clients: the owner changed its title or actions. To watchers also: it started. */
+  /** To attached clients: the owner changed its title, actions or status. To watchers also: it started. */
   | { type: "info"; session: string; info: SessionInfo }
   | { type: "keeper-restarting"; reconnectAfterMs: number };
 
@@ -271,6 +281,14 @@ export function checkActions(raw: unknown, field = "actions"): Check<SessionActi
 
 function checkTitle(v: unknown, field: string): Check<string> {
   if (typeof v !== "string" || v.trim() === "" || v.length > 200) return { ok: false, message: `"${field}" must be 1–200 characters` };
+  return { ok: true, value: v.trim() };
+}
+
+/** A session status: one line, trimmed, 1–40 characters. */
+export function checkStatus(v: unknown, field = "status"): Check<string> {
+  if (typeof v !== "string" || /[\r\n]/.test(v) || v.trim() === "" || v.trim().length > SESSION_STATUS_MAX_LENGTH) {
+    return { ok: false, message: `"${field}" must be one line of 1–${SESSION_STATUS_MAX_LENGTH} characters` };
+  }
   return { ok: true, value: v.trim() };
 }
 
@@ -325,6 +343,11 @@ export function checkSpawnSpec(raw: unknown): Check<SpawnSpec> {
     const actions = checkActions(raw.actions);
     if (!actions.ok) return actions;
     spec.actions = actions.value;
+  }
+  if (raw.status !== undefined) {
+    const status = checkStatus(raw.status);
+    if (!status.ok) return status;
+    spec.status = status.value;
   }
   return { ok: true, value: spec };
 }
@@ -434,6 +457,14 @@ export function parseKeeperRequest(raw: unknown): { ok: true; value: KeeperReque
         if (!a.ok) return bad(a.message);
         m.actions = a.value;
       }
+      if (raw.status !== undefined) {
+        if (raw.status === null) m.status = null;
+        else {
+          const st = checkStatus(raw.status);
+          if (!st.ok) return bad(st.message);
+          m.status = st.value;
+        }
+      }
       return { ok: true, value: m };
     }
     case "forget": {
@@ -483,7 +514,8 @@ function isInfo(v: unknown): v is SessionInfo {
     (v.state === "running" || v.state === "exited") &&
     (v.exit === null || isExit(v.exit)) &&
     typeof v.clients === "number" &&
-    Array.isArray(v.actions)
+    Array.isArray(v.actions) &&
+    (v.status === undefined || v.status === null || typeof v.status === "string")
   );
 }
 

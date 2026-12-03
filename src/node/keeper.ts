@@ -58,7 +58,7 @@ export interface KeeperClient {
   readonly keeper: { version: string; pid: number };
   list(): Promise<SessionInfo[]>;
   /** The owner only: the sessions now, and from then on every session's `info` (it started, or
-   *  its title or actions changed) and `exit` as events — without its output. Lasts as long as
+   *  its title, actions or status changed) and `exit` as events — without its output. Lasts as long as
    *  this connection; after a keeper update, watch again on the new connection. */
   watch(): Promise<SessionInfo[]>;
   /** The owner only. */
@@ -74,8 +74,8 @@ export interface KeeperClient {
   resize(session: string, cols: number, rows: number): void;
   detach(session: string): void;
   stop(session: string, options?: { reason?: "stopped" | "stopped-by-you" | "time-limit"; graceMs?: number }): Promise<void>;
-  /** The owner only. */
-  update(session: string, patch: { title?: string; actions?: SessionAction[] }): Promise<SessionInfo>;
+  /** The owner only. `status: null` clears the status; an ended session's status stays cleared. */
+  update(session: string, patch: { title?: string; actions?: SessionAction[]; status?: string | null }): Promise<SessionInfo>;
   /** The owner only: drop an ended session. */
   forget(session: string): Promise<void>;
   /** The owner only: hand the sessions to a new keeper running `entry` (absolute) with Pomade's

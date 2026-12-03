@@ -1,8 +1,9 @@
 // Hello's always-on backend: keeps the app's keeper running with a demo service in it — a ticker
 // that prints a line a second and echoes what is typed — so an attached tab in Pomade shows it,
 // with Pomade open or closed. The ticker's Restart header action reaches this backend as the
-// `attachedTab.action` event. It serves the app's API (`status`): the UI's "Ask the backend" goes
-// through Pomade's broker to here and back.
+// `attachedTab.action` event. It serves the app's API: `status` (the UI's "Ask the backend" goes
+// through Pomade's broker to here and back) and `tickerStatus` (sets or clears the ticker's status,
+// which its attached tab's header shows in place of "Running").
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -74,6 +75,15 @@ stayConnected(
     async onConnect(host) {
       await host.api.serve({
         status: async () => ({ pid: process.pid, ticker: await tickerState() }),
+        tickerStatus: async ({ status }) => {
+          const k = await owner();
+          try {
+            await k.update(SESSION, { status: status ?? null });
+            return {};
+          } finally {
+            k.close();
+          }
+        },
       });
       await host.events.subscribe("attachedTab.action", (payload) => {
         if (payload.session.app === appId && payload.session.session === SESSION && payload.action === "restart") {

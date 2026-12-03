@@ -20,6 +20,11 @@ describe("checkNotice", () => {
     [{ title: "x", action: { kind: "openTerminal", cwd: "", title: " " } }, '"action.title"'],
     [{ title: "x", action: { kind: "openApp", route: 3 } }, '"action.route"'],
     [{ title: "x", action: { kind: "openApp", projectId: 3 } }, '"action.projectId"'],
+    [{ title: "x", action: { kind: "openAttached" } }, '"action.session" must be an object'],
+    [{ title: "x", action: { kind: "openAttached", session: { app: "Bad", session: "s" } } }, '"action.session.app"'],
+    [{ title: "x", action: { kind: "openAttached", session: { app: "runner", session: "a b" } } }, '"action.session.session"'],
+    [{ title: "x", action: { kind: "openAttached", session: { app: "runner", session: "s" }, title: " " } }, '"action.title"'],
+    [{ title: "x", action: { kind: "openAttached", session: { app: "runner", session: "s" }, projectId: 1 } }, '"action.projectId"'],
     [null, "params"],
   ])("refuses %j", (params, message) => {
     const r = checkNotice(params);
@@ -39,6 +44,9 @@ describe("checkNotice", () => {
       ok: true,
       value: { title: "x", action: { kind: "openTerminal", cwd: "", command: "npm test", title: "Tests" } },
     });
+    expect(
+      checkNotice({ title: "x", action: { kind: "openAttached", session: { app: "runner", session: "run:7", extra: 1 }, title: " Nightly ", projectId: "p" } }),
+    ).toEqual({ ok: true, value: { title: "x", action: { kind: "openAttached", session: { app: "runner", session: "run:7" }, title: "Nightly", projectId: "p" } } });
     expect(checkNotice({ title: "x", action: { kind: "openApp" } })).toEqual({ ok: true, value: { title: "x", action: { kind: "openApp", route: "" } } });
     expect(checkNotice({ title: "x", action: { kind: "openFile", path: "/etc/hosts" } })).toMatchObject({ ok: false, error: { code: "outside-workspace" } });
     expect(checkNotice({ title: "x", action: { kind: "openFile", path: ".pomade/workspace.json" } })).toMatchObject({
@@ -47,9 +55,10 @@ describe("checkNotice", () => {
     });
   });
 
-  it("opening a file or a terminal needs tabs.open; the app's own tab needs nothing", () => {
+  it("opening a file, a terminal or an attached terminal needs tabs.open; the app's own tab needs nothing", () => {
     expect(noticeActionCapability({ kind: "openFile", path: "a" })).toBe("tabs.open");
     expect(noticeActionCapability({ kind: "openTerminal", cwd: "" })).toBe("tabs.open");
+    expect(noticeActionCapability({ kind: "openAttached", session: { app: "runner", session: "s" } })).toBe("tabs.open");
     expect(noticeActionCapability({ kind: "openApp", route: "" })).toBeNull();
     expect(noticeActionCapability(undefined)).toBeNull();
   });

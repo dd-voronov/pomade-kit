@@ -132,6 +132,8 @@ interface Session {
   spawnedWithin: [number, number] | null;
   startedAt: number;
   actions: SessionAction[];
+  /** The owner's status; cleared when the session ends. */
+  status: string | null;
   exit: SessionExit | null;
   /** Its program ended and its log is flushing: the exit, reported once the log is complete. */
   ending: SessionExit | null;
@@ -163,6 +165,8 @@ interface HandoffSession {
   cols: number;
   rows: number;
   actions: SessionAction[];
+  /** The owner's status; absent in a record of an older keeper. */
+  status?: string | null;
   exit: SessionExit | null;
   seq: number;
   ring: string;
@@ -183,6 +187,8 @@ interface SessionRecord {
   spawnedWithin: [number, number] | null;
   startedAt: number;
   actions: SessionAction[];
+  /** The owner's status; absent in a record of an older keeper. */
+  status?: string | null;
   exit: SessionExit | null;
 }
 
@@ -355,6 +361,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       spawnedWithin: s.spawnedWithin,
       startedAt: s.startedAt,
       actions: s.actions,
+      status: s.status,
       exit: s.exit,
     };
     const file = recordFile(s.id);
@@ -398,6 +405,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     exit: s.exit,
     clients: s.viewers.size,
     actions: s.actions,
+    status: s.exit ? null : s.status,
   });
 
   const sendOutput = (c: Client, s: Session, att: Attachment, data: string, seq: number): void => {
@@ -464,7 +472,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
 
   // ── session lifecycle ───────────────────────────────────────────────────────
   const newSession = (
-    fields: Pick<Session, "id" | "title" | "command" | "cwd" | "pid" | "spawnedWithin" | "startedAt" | "actions" | "exit" | "log">,
+    fields: Pick<Session, "id" | "title" | "command" | "cwd" | "pid" | "spawnedWithin" | "startedAt" | "actions" | "status" | "exit" | "log">,
     cols: number,
     rows: number,
     hold: PtyHold | null,
@@ -543,6 +551,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       if (s.exit) return;
       s.ending = null;
       s.exit = exit;
+      s.status = null;
       log(`session ${s.id} ended: ${exit.reason} (code ${exit.code}, signal ${exit.signal}); PTYs open: ${openPtyCount()}`);
       // A session replaced meanwhile (its id spawned again) keeps the new session's record.
       if (sessions.get(s.id) === s) writeRecord(s);
@@ -587,6 +596,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
         spawnedWithin,
         startedAt,
         actions: spec.actions ?? [],
+        status: spec.status ?? null,
         exit: null,
         log: spec.log ?? null,
       },
@@ -616,6 +626,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
         spawnedWithin: rec.spawnedWithin ?? null,
         startedAt: rec.startedAt,
         actions: rec.actions,
+        status: rec.exit ? null : (rec.status ?? null),
         exit: rec.exit,
         log: rec.log,
       },
@@ -790,6 +801,8 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
         if (!s) return fail(c, m.rid, "unknown-session", `no session ${m.session}`);
         if (m.title !== undefined) s.title = m.title;
         if (m.actions !== undefined) s.actions = m.actions;
+        // An ended session has no status: the next spawn of its id brings its own.
+        if (m.status !== undefined && !s.exit) s.status = m.status;
         writeRecord(s);
         broadcastInfo(s);
         return send(c, { type: "result", rid: m.rid, value: info(s) });
@@ -900,6 +913,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
         cols: s.screen.cols,
         rows: s.screen.rows,
         actions: s.actions,
+        status: s.status,
         exit: s.exit ?? s.ending ?? (ended ? exitOf(s, ended.code, ended.signal) : null),
         seq: s.seq,
         ring: ringText(s),
@@ -992,13 +1006,13 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
         continue;
       }
       if (basename(name, ".json") !== rec.id) continue;
-      if (rec.exit) sessions.set(rec.id, newSession({ ...rec, spawnedWithin: rec.spawnedWithin ?? null, log: null }, 80, 24, null));
+      if (rec.exit) sessions.set(rec.id, newSession({ ...rec, spawnedWithin: rec.spawnedWithin ?? null, status: null, log: null }, 80, 24, null));
       else lost.push(rec);
     }
     const stamps = processStamps(lost.flatMap((r) => (r.pid ? [r.pid] : [])));
     for (const rec of lost) {
       const killed = rec.pid !== null && stamps.has(rec.pid) && killLeftover(rec, stamps.get(rec.pid));
-      const s = newSession({ ...rec, spawnedWithin: rec.spawnedWithin ?? null, log: null }, 80, 24, null);
+      const s = newSession({ ...rec, spawnedWithin: rec.spawnedWithin ?? null, status: null, log: null }, 80, 24, null);
       s.exit = { code: readStatus(rec.id), signal: killed ? "SIGKILL" : null, reason: "lost-in-keeper-crash", at: Date.now() };
       writeRecord(s);
       log(`session ${rec.id} was lost when the previous keeper ended`);

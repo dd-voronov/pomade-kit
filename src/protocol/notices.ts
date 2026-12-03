@@ -2,18 +2,21 @@
 // rules every host checks, and the closed-Pomade queue's file format — shared by Pomade, the fake
 // host and `pomade-kit/node`'s `postNotice`.
 
+import { checkSessionRef, type SessionRef } from "./attach.js";
 import { APP_ID_RE } from "./manifest.js";
 import { isPomadeFolderPath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
 import { commandTabOf } from "./socket.js";
 
-/** What clicking a notice does: open a file or a terminal tab, open the posting app's own tab at a
- *  route (exactly `tabs.openApp`), or nothing. `projectId` defaults to the active project. */
+/** What clicking a notice does: open a file or a terminal tab, open a terminal tab attached to a
+ *  keeper's session (exactly `tabs.openAttached`), open the posting app's own tab at a route (exactly
+ *  `tabs.openApp`), or nothing. `projectId` defaults to the project the notice was posted in. */
 export type NoticeAction =
   | { kind: "openFile"; path: string; projectId?: string }
   | { kind: "openTerminal"; cwd: string; command?: string; title?: string; projectId?: string }
+  | { kind: "openAttached"; session: SessionRef; title?: string; projectId?: string }
   | { kind: "openApp"; route?: string; projectId?: string };
 
-export const NOTICE_ACTION_KINDS: readonly NoticeAction["kind"][] = ["openFile", "openTerminal", "openApp"];
+export const NOTICE_ACTION_KINDS: readonly NoticeAction["kind"][] = ["openFile", "openTerminal", "openAttached", "openApp"];
 
 /** `notices.post` — one notice. */
 export interface NoticeParams {
@@ -80,6 +83,16 @@ function checkAction(raw: unknown): Checked<NoticeAction> {
       }
       return { ok: true, value: out };
     }
+    case "openAttached": {
+      const ref = checkSessionRef(raw.session);
+      if (!ref.ok) return invalid(ref.message.replace('"session', '"action.session'));
+      const out: NoticeAction = { kind: "openAttached", session: ref.value, ...project };
+      if (raw.title !== undefined) {
+        if (typeof raw.title !== "string" || raw.title.trim() === "") return invalid('"action.title" must be a non-empty string');
+        out.title = raw.title.trim();
+      }
+      return { ok: true, value: out };
+    }
     case "openApp": {
       if (raw.route !== undefined && typeof raw.route !== "string") return invalid('"action.route" must be a string');
       return { ok: true, value: { kind: "openApp", route: (raw.route as string | undefined) ?? "", ...project } };
@@ -112,8 +125,9 @@ export function checkNotice(params: unknown): Checked<NoticeParams> {
   return { ok: true, value: notice };
 }
 
-/** The capability a notice's action needs from the posting app, or `null`: opening a file or a
- *  terminal is `tabs.open` (as `tabs.openFile` / `tabs.openTerminal`); the app's own tab needs none. */
+/** The capability a notice's action needs from the posting app, or `null`: opening a file, a
+ *  terminal or an attached terminal is `tabs.open` (as `tabs.openFile` / `tabs.openTerminal` /
+ *  `tabs.openAttached`); the app's own tab needs none. */
 export function noticeActionCapability(action: NoticeAction | undefined): "tabs.open" | null {
   return action && action.kind !== "openApp" ? "tabs.open" : null;
 }

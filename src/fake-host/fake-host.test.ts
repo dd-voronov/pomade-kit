@@ -1607,9 +1607,14 @@ describe("notices (pomade:E-032)", () => {
     r.call("notices.post", { title: "Today", action: { kind: "openApp", route: "today" } });
     host.clickNotice();
     expect(host.openedTabs.at(-1)).toEqual({ kind: "app", projectId: "kit", route: "today" });
+    r.call("notices.post", { title: "Waiting for you", action: { kind: "openAttached", session: { app: "pomade-runner", session: "run:7" }, title: "Nightly" } });
+    host.setActiveProject("pomade");
+    host.clickNotice();
+    expect(host.openedTabs.at(-1)).toEqual({ kind: "attached", projectId: "kit", session: { app: "pomade-runner", session: "run:7" }, title: "Nightly" });
+    expect(host.activeProject.id).toBe("kit");
     r.call("notices.post", { title: "Just news" });
     host.clickNotice();
-    expect(host.openedTabs).toHaveLength(2);
+    expect(host.openedTabs).toHaveLength(3);
   });
 
   it("refuses an invalid notice; a tab-opening action needs tabs.open", () => {
@@ -1619,6 +1624,8 @@ describe("notices (pomade:E-032)", () => {
     expect(r.errorOf("notices.post", { title: "" })).toBe("invalid-params");
     expect(r.errorOf("notices.post", { title: "x", action: { kind: "openFile", path: "../x" } })).toBe("outside-workspace");
     expect(r.errorOf("notices.post", { title: "x", action: { kind: "openTerminal", cwd: "" } })).toBe("capability-denied");
+    expect(r.errorOf("notices.post", { title: "x", action: { kind: "openAttached", session: { app: "planner", session: "s" } } })).toBe("capability-denied");
+    expect(r.errorOf("notices.post", { title: "x", action: { kind: "openAttached", session: { app: "planner" } } })).toBe("invalid-params");
     expect(r.errorOf("notices.post", { title: "x", action: { kind: "openApp", route: "today" } })).toBeNull();
     expect(host.notices).toHaveLength(1);
   });

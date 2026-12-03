@@ -313,6 +313,32 @@ describe("who may do what", () => {
     await waitFor(() => viewer.events.find((e) => e.type === "info"), "the info event");
     expect(viewer.events.find((e) => e.type === "info")).toMatchObject({ info: { title: "Coda web (dev)", actions: [] } });
   });
+
+  it("the owner sets and clears a session's status; attached clients hear it; it clears when the session ends", async () => {
+    const { socketPath, dir, stateDir } = await keeperInProcess();
+    const owner = await connect(socketPath);
+    const s = await owner.k.spawn({ id: "run", title: "Run", command: "read line", cwd: dir, status: "Starting" });
+    expect(s.status).toBe("Starting");
+    const viewer = await connect(socketPath, "viewer");
+    await viewer.k.attach(s.id);
+    const lastInfo = (): SessionInfo | undefined => viewer.events.flatMap((e) => (e.type === "info" ? [e.info] : [])).at(-1);
+
+    expect(await owner.k.update(s.id, { status: "Waiting for you" })).toMatchObject({ status: "Waiting for you", title: "Run" });
+    await waitFor(() => (lastInfo()?.status === "Waiting for you" ? true : undefined), "the status");
+    expect(JSON.parse(readFileSync(join(stateDir, "sessions", "run.json"), "utf8"))).toMatchObject({ status: "Waiting for you" });
+    // A title change leaves the status as it is.
+    expect(await owner.k.update(s.id, { title: "Run 2" })).toMatchObject({ status: "Waiting for you" });
+    expect(await owner.k.update(s.id, { status: null })).toMatchObject({ status: null });
+    await waitFor(() => (lastInfo()?.status === null ? true : undefined), "the cleared status");
+
+    await owner.k.update(s.id, { status: "Waiting for you" });
+    viewer.k.input(s.id, "\r");
+    await waitFor(() => viewer.exitOf(s.id), "the exit");
+    expect((await viewer.k.list()).find((x) => x.id === "run")).toMatchObject({ state: "exited", status: null });
+    // An ended session takes no status; the next spawn of its id brings its own.
+    expect(await owner.k.update(s.id, { status: "Late" })).toMatchObject({ status: null });
+    expect(await owner.k.spawn({ id: "run", title: "Run", command: "sleep 30", cwd: dir })).toMatchObject({ status: null });
+  });
 });
 
 describe("terminal queries and screen fidelity", () => {

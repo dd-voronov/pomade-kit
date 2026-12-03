@@ -535,7 +535,7 @@ is the bookkeeping Pomade and the fake host share; `checkPublish` / `checkSubscr
 ## Notices
 
 `pomade:E-032`. A notice shows as a toast in Pomade and stays in its Notices list; a click runs its
-action. No capability, except that an action opening a file or a terminal needs `tabs.open`.
+action. No capability, except that an action opening a file, a terminal or an attached terminal needs `tabs.open`.
 
 ```ts
 await host.notices.post({
@@ -545,6 +545,7 @@ await host.notices.post({
 });
 // action kinds: { kind: "openApp", route?, projectId? } — your own tab, exactly tabs.openApp
 //               { kind: "openFile", path, projectId? } · { kind: "openTerminal", cwd, command?, title?, projectId? }
+//               { kind: "openAttached", session: { app, session }, title?, projectId? } — exactly tabs.openAttached
 ```
 
 Pomade coalesces a burst from one app into one toast ("4 more from Runner"), and the user can mute
@@ -1438,12 +1439,14 @@ if (r.status === "connected") {
     log: "/…/app-state/pomade-runner/output/run-17.log",   // optional: every output byte, appended; complete when `exit` comes
     background: false,                         // true: macOS background priority (taskpolicy -b)
     actions: [{ id: "restart", title: "Restart" }],        // header actions on attached tabs
+    status: "Starting",                        // optional: the attached tab's status, in place of "Running"
   });
-  await k.list();                              // SessionInfo[]: id, title, command, cwd, pid, state, exit, clients, actions
+  await k.list();                              // SessionInfo[]: id, title, command, cwd, pid, state, exit, clients, actions, status
   const now = await k.watch();                 // the same list, then every session's `info` and `exit` as events, no output
   k.onEvent((e) => { if (e.type === "exit") { /* e.session ended: e.exit.reason */ } });
   await k.stop("svc:coda-web", { reason: "time-limit", graceMs: 3000 });   // SIGTERM, then SIGKILL
   await k.update("svc:coda-web", { title: "Coda web (dev)" });
+  await k.update("svc:coda-web", { status: "Waiting for you" });   // null clears it; it clears when the session ends
   await k.forget("svc:coda-web");              // drop an ended session
 }
 
@@ -1475,23 +1478,30 @@ socket — the Host API socket's framing (`encodeLine`, `createLineDecoder`). Re
 |---|---|
 | `hello { protocol, client: { app, role: "owner" \| "viewer", key? } }` | `welcome { protocol, app, keeper: { version, pid } }` or `reject { code: "unauthorized" \| "version-mismatch" }` — the owner must be the keeper's app with its key |
 | `list` | `SessionInfo[]` |
-| `watch` *(owner)* | `SessionInfo[]`, as `list`; from then on the connection gets every session's `info` (it started, or its title or actions changed) and `exit` — never its output. It lasts as long as the connection: after `keeper-restarting`, watch again |
+| `watch` *(owner)* | `SessionInfo[]`, as `list`; from then on the connection gets every session's `info` (it started, or its title, actions or status changed) and `exit` — never its output. It lasts as long as the connection: after `keeper-restarting`, watch again |
 | `spawn { spec }` *(owner)* | `SessionInfo`; an id held by an ended session is reused (its clients stay attached and get the new session's screen); a running id is `session-running` |
 | `attach { session, cols?, rows?, since?, scrollback? }` | a `snapshot` (or a `delta` when `since: { startedAt, seq }` is still in the keeper's ring), then the session's events |
 | `input { session, data }` · `paste { session, text }` · `resize { session, cols, rows }` · `detach { session }` | — (paste is bracketed when the program asked for it) |
 | `stop { session, reason?, graceMs? }` | a viewer's stop ends as `stopped-by-you`; the owner names `stopped` (default), `stopped-by-you` or `time-limit` |
-| `update { session, title?, actions? }` · `forget { session }` · `upgrade { entry, args? }` *(owner)* | |
+| `update { session, title?, actions?, status? }` · `forget { session }` · `upgrade { entry, args? }` *(owner)* | `status: null` clears the status |
 
 | Keeper → client | |
 |---|---|
 | `snapshot { session, info, data, seq, resync }` | the screen serialized: drawn into an empty terminal it reproduces scrollback (up to 1000 lines), the screen (normal or alternate), colours, cursor, modes, scroll region, mouse encoding, cursor visibility and, last, the window title the program set (`OSC 2`, absent when it set none) — so a client reading the title, an agent scanner, learns it with the screen; never a replay of recorded bytes, so it asks the terminal nothing |
 | `delta { session, info, data, seq }` · `output { session, data, seq }` | `seq` counts output characters since the session started; a client keeps the last one to resume |
-| `resized { session, cols, rows }` · `exit { session, exit }` · `info { session, info }` | another client resized it (last active client wins) · it ended — sent once the session's `log` file holds every byte it printed · the owner changed its title or actions (to a watcher also: it started). A client attached to a session it also watches gets each once |
+| `resized { session, cols, rows }` · `exit { session, exit }` · `info { session, info }` | another client resized it (last active client wins) · it ended — sent once the session's `log` file holds every byte it printed · the owner changed its title, actions or status (to a watcher also: it started). A client attached to a session it also watches gets each once |
 | `keeper-restarting { reconnectAfterMs }` | an update: reconnect and attach again with `since` |
 
 **Exit reasons** (`SessionExit.reason`): `exited` (status 0) · `crashed` (any other status, or a
 signal) · `stopped` (the owner) · `stopped-by-you` (an interrupt typed through a client within 5 s
 of the exit, or a viewer's Stop) · `time-limit` · `lost-in-keeper-crash`.
+
+**Status.** The owner's short word on how a session stands — `SessionInfo.status`, one line of 1–40
+characters (`checkStatus`, `SESSION_STATUS_MAX_LENGTH`), set by `spawn { spec: { status } }` or
+`update { status }`, cleared by `update { status: null }` — say "Waiting for you" while Pomade's
+attached tab would otherwise say "Running". The keeper clears it when the session ends (an ended
+session reports `null` and takes none; the next `spawn` of its id brings its own) and keeps it across
+an update. A keeper older than the field leaves it out: read it as `null`.
 
 **Rules a client follows.** The keeper's headless terminal is the terminal of record and answers
 the program's terminal queries (cursor position, device attributes, colours); a client never sends
@@ -1576,7 +1586,10 @@ its roadmap tab in the project the notice is about. "Open Scraper output" / "Ope
 from the panel or tab (`overlay.open`); "New scratch file" / "Trash scratch files" make files in the
 project's `scratch/` folder and move them all to the Trash in one `files.delete`. Its always-on backend (`backend/`) keeps the app's keeper running with a
 demo ticker in it; "Open the ticker" opens that session in an attached tab, and the tab's Restart
-action reaches the backend as `attachedTab.action`. "Ask the backend" calls the app's own API
+action reaches the backend as `attachedTab.action`. "Ticker waits for you" has the backend set the
+ticker's status (`tickerStatus`, the keeper's `update`) — the attached tab's header says "Waiting for
+you" — and posts a notice whose click opens the ticker's tab (`openAttached`); "Clear the ticker's
+status" puts "Running" back. "Ask the backend" calls the app's own API
 (`status`: the backend's pid and the ticker's state), which the backend serves through Pomade's
 broker. `npm run hello:build` (`examples/hello/build.ts`) writes the installable folder
 `examples/hello/dist/`: `index.html`, `manifest.json` and assets, the backend's entries bundled with

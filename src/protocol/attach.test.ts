@@ -7,6 +7,7 @@ import {
   checkActions,
   checkSessionRef,
   checkSpawnSpec,
+  checkStatus,
   keeperSocketPath,
   keeperSocketProblem,
   parseHostMessage,
@@ -28,6 +29,7 @@ const info: SessionInfo = {
   exit: null,
   clients: 0,
   actions: [],
+  status: null,
 };
 
 describe("where keepers live", () => {
@@ -84,6 +86,7 @@ describe("spawn specs", () => {
     [{ ...base, background: "yes" }, '"background"'],
     [{ ...base, log: "x.log" }, '"log"'],
     [{ ...base, actions: [{ id: "Restart", title: "R" }] }, '"actions[0].id"'],
+    [{ ...base, status: "" }, '"status"'],
     [null, '"spec"'],
   ])("refuses %j", (raw, problem) => {
     const r = checkSpawnSpec(raw);
@@ -95,6 +98,14 @@ describe("spawn specs", () => {
     expect(checkActions([{ id: "a", title: "x" }, { id: "a", title: "y" }])).toMatchObject({ ok: false, message: expect.stringContaining("repeats") as string });
     expect(checkActions([{ id: "a", title: "x".repeat(41) }])).toMatchObject({ ok: false });
     expect(checkActions("x")).toMatchObject({ ok: false });
+  });
+  it("a status: one line, trimmed, 1–40 characters; a spawn may carry one", () => {
+    expect(checkStatus(" Waiting for you ")).toEqual({ ok: true, value: "Waiting for you" });
+    expect(checkStatus("x".repeat(40))).toEqual({ ok: true, value: "x".repeat(40) });
+    for (const bad of ["", "   ", "x".repeat(41), "a\nb", "a\rb", null, 3]) {
+      expect(checkStatus(bad)).toMatchObject({ ok: false, message: expect.stringContaining("1–40") as string });
+    }
+    expect(checkSpawnSpec({ ...base, status: " Starting " })).toEqual({ ok: true, value: { title: "Web", command: "npm run dev", cwd: "/w", status: "Starting" } });
   });
 });
 
@@ -127,6 +138,10 @@ describe("client → keeper requests", () => {
     [{ type: "stop", rid: "1", session: "s", reason: "exited" }, false],
     [{ type: "update", rid: "1", session: "s", title: "t", actions: [] }, true],
     [{ type: "update", rid: "1", session: "s", title: "" }, false],
+    [{ type: "update", rid: "1", session: "s", status: "Waiting for you" }, true],
+    [{ type: "update", rid: "1", session: "s", status: null }, true],
+    [{ type: "update", rid: "1", session: "s", status: "" }, false],
+    [{ type: "update", rid: "1", session: "s", status: 1 }, false],
     [{ type: "forget", rid: "1", session: "s" }, true],
     [{ type: "upgrade", rid: "1", entry: "/k.mjs", args: ["v2"] }, true],
     [{ type: "upgrade", rid: "1", entry: "k.mjs" }, false],
@@ -134,6 +149,14 @@ describe("client → keeper requests", () => {
     ["hello", false],
   ])("%j → %s", (raw, ok) => {
     expect(parseKeeperRequest(raw).ok).toBe(ok);
+  });
+  it("an update's status is trimmed; null clears it; absent leaves it", () => {
+    expect(parseKeeperRequest({ type: "update", rid: "1", session: "s", status: " Waiting " })).toEqual({
+      ok: true,
+      value: { type: "update", rid: "1", session: "s", status: "Waiting" },
+    });
+    expect(parseKeeperRequest({ type: "update", rid: "1", session: "s", status: null })).toEqual({ ok: true, value: { type: "update", rid: "1", session: "s", status: null } });
+    expect(parseKeeperRequest({ type: "update", rid: "1", session: "s", title: "t" })).toEqual({ ok: true, value: { type: "update", rid: "1", session: "s", title: "t" } });
   });
   it("names the rid of a bad request so the keeper can answer it", () => {
     expect(parseKeeperRequest({ type: "attach", rid: "7", session: "a b" })).toEqual({ ok: false, rid: "7", message: '"session" must be a session id' });
@@ -158,6 +181,10 @@ describe("keeper → client messages", () => {
     [{ type: "exit", session: "s", exit: { code: 130, signal: "SIGINT", reason: "stopped-by-you", at: 1 } }, true],
     [{ type: "exit", session: "s", exit: { code: 1, signal: null, reason: "oops", at: 1 } }, false],
     [{ type: "info", session: "s", info }, true],
+    [{ type: "info", session: "s", info: { ...info, status: "Waiting for you" } }, true],
+    // An older keeper leaves the status out.
+    [{ type: "info", session: "s", info: { ...info, status: undefined } }, true],
+    [{ type: "info", session: "s", info: { ...info, status: 3 } }, false],
     [{ type: "keeper-restarting", reconnectAfterMs: 100 }, true],
     [{ type: "other" }, false],
   ])("%j → %s", (raw, ok) => {

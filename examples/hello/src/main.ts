@@ -211,6 +211,22 @@ function startApp(host: HostClient): void {
   // The ticker is a session the backend's keeper runs, with or without Pomade: open it attached.
   el("open-ticker").addEventListener("click", () => void host.tabs.openAttached({ session: { app: host.welcome.appId, session: "ticker" } }));
   el("ask-backend").addEventListener("click", () => void askBackend(host));
+  // The backend sets the ticker's status in its keeper (the attached tab's header shows it), then a
+  // notice whose click opens the ticker's tab directly.
+  const ticker = { app: host.welcome.appId, session: "ticker" };
+  el("ticker-waits").addEventListener("click", () => {
+    void (async () => {
+      await host.apps.call(host.welcome.appId, "tickerStatus", { status: "Waiting for you" }, { timeoutMs: 3000 });
+      await host.notices.post({ title: "The ticker is waiting for you", action: { kind: "openAttached", session: ticker } });
+    })().catch((err: unknown) => (el("backend-status").textContent = `Backend: ${err instanceof HostError ? err.code : String(err)}`));
+  });
+  el("ticker-clear").addEventListener(
+    "click",
+    () =>
+      void host.apps
+        .call(host.welcome.appId, "tickerStatus", { status: null }, { timeoutMs: 3000 })
+        .catch((err: unknown) => (el("backend-status").textContent = `Backend: ${err instanceof HostError ? err.code : String(err)}`)),
+  );
   // The notice belongs to the project it is about: its click opens the roadmap there, whichever
   // project is in front by then.
   el("notify").addEventListener("click", () => {

@@ -730,7 +730,8 @@ export class FakeHost {
     const action = notice.action;
     if (!action) return;
     const { kind, ...params } = action;
-    const method = kind === "openFile" ? "tabs.openFile" : kind === "openTerminal" ? "tabs.openTerminal" : "tabs.openApp";
+    const methods = { openFile: "tabs.openFile", openTerminal: "tabs.openTerminal", openAttached: "tabs.openAttached", openApp: "tabs.openApp" } as const;
+    const method = methods[kind];
     dispatchTabs(this.data, method, { projectId: this.noticeProjects[index], ...params } as Record<string, unknown>);
   }
 

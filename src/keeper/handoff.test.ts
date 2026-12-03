@@ -130,6 +130,7 @@ describe("keeper update (fd hand-off)", { timeout: 30_000 }, () => {
     await spawn("ctrlc", "sleep 60");
     await spawn("killed", "echo $$ > killed.pid; exec sleep 60");
     await spawn("clean", "read l; exit 0");
+    await owner.k.update("echo", { status: "Waiting for you" });
     await sleep(500);
     const oldPid = owner.k.keeper.pid;
     await upgradeTo(socketPath, stateDir, "v2");
@@ -138,6 +139,7 @@ describe("keeper update (fd hand-off)", { timeout: 30_000 }, () => {
     const c = await connect(socketPath, "viewer");
     const listed = await c.k.list();
     expect(listed.map((x) => x.state)).toEqual(["running", "running", "running", "running", "running"]);
+    expect(listed.map((x) => x.status)).toEqual(["Waiting for you", null, null, null, null]);
     for (const id of ["echo", "winch", "ctrlc", "killed", "clean"]) await c.k.attach(id);
     const snap = c.events.find((e) => e.type === "snapshot" && e.session === "echo");
     expect(snap && "data" in snap ? snap.data : "").toContain("before-update");
