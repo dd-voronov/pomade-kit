@@ -261,7 +261,19 @@ describe("calls — errors", () => {
 describe("host.info and project.getActive", () => {
   it("host.info", async () => {
     const host = await client(fake({ pomadeVersion: "0.3.0" }));
-    expect(await host.info()).toEqual({ pomadeVersion: "0.3.0", hostApi: 0, appId: "fake-app", surface: "tab", route: "", skills: [] });
+    expect(await host.info()).toEqual({ pomadeVersion: "0.3.0", hostApi: 0, appId: "fake-app", startId: "fake-start", surface: "tab", route: "", skills: [] });
+  });
+
+  it("one start id for host.info and pomade.ready, set by the startId option", async () => {
+    const manifest = { id: "pomade-runner", name: "Runner", version: "0.1.0", hostApi: 0, capabilities: [], events: { subscribe: ["pomade.ready"] } };
+    const fakeHost = fake({ manifest, startId: "launch-2" });
+    const host = await client(fakeHost);
+    expect((await host.info()).startId).toBe("launch-2");
+    fakeHost.ready();
+    const ready: unknown[] = [];
+    await host.events.subscribe("pomade.ready", (p) => ready.push(p));
+    await flush();
+    expect(ready).toEqual([{ startId: "launch-2" }]);
   });
 
   it("host.info says where each shipped skill is", async () => {
@@ -1500,7 +1512,7 @@ describe("events (pomade:E-031)", () => {
     r.call("events.subscribe", { name: "pomade.ready" });
     expect(evs(r, "pomade.ready")).toEqual([]);
     await flush();
-    expect(evs(r, "pomade.ready")).toEqual([{}]);
+    expect(evs(r, "pomade.ready")).toEqual([{ startId: "fake-start" }]);
   });
 
   it("publish reaches the other subscribed frames, is recorded, and other apps' events arrive by emitEvent", () => {
@@ -1588,7 +1600,7 @@ describe("events (pomade:E-031)", () => {
     const ready: unknown[] = [];
     await b.events.subscribe("pomade.ready", (p) => ready.push(p));
     await flush();
-    expect(ready).toEqual([{}]);
+    expect(ready).toEqual([{ startId: "fake-start" }]);
   });
 });
 

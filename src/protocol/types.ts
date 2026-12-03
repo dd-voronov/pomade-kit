@@ -5,6 +5,7 @@ import type {
   AgentTabExitedPayload,
   HasSubscribersParams,
   HasSubscribersResult,
+  PomadeReadyPayload,
   ProjectRenamedPayload,
   ProjectUpdatedPayload,
   PublishParams,
@@ -193,6 +194,8 @@ export interface HostInfo extends FrameTarget {
   pomadeVersion: string;
   hostApi: number;
   appId: string;
+  /** This launch of Pomade: new at every start, the same over every reconnect within it (`pomade.ready` carries it too). */
+  startId: string;
   /** Each manifest `skills` folder: its name and the absolute path of the folder in the installed
    *  (or dev-linked) build; `path: null` for a dev-server link (no local folder). `[]` when none. */
   skills: SkillLocation[];
@@ -805,7 +808,7 @@ export interface HostEvents {
   "route.changed": RouteChangedPayload;
   "git.changed": GitChangedPayload;
   // The event bus (pomade:E-031): platform events a frame subscribed to, and the publisher's news.
-  "pomade.ready": Record<string, never>;
+  "pomade.ready": PomadeReadyPayload;
   "project.created": ProjectRef;
   "project.renamed": ProjectRenamedPayload;
   "project.removed": ProjectRef;

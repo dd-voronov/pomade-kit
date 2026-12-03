@@ -180,7 +180,7 @@ describe("handshake", () => {
     });
     const command = await client(server, "command");
     expect(command.welcome.surface).toBe("command");
-    expect(await backend.info()).toEqual({ pomadeVersion: "0.0.0-fake", hostApi: 0, appId: "agents", surface: "backend", route: "", skills: [] });
+    expect(await backend.info()).toEqual({ pomadeVersion: "0.0.0-fake", hostApi: 0, appId: "agents", startId: "fake-start", surface: "backend", route: "", skills: [] });
     expect(server.clients()).toEqual([{ role: "backend" }, { role: "command" }]);
     command.close();
     await until(() => server.clients().length === 1, "the command to go");
@@ -356,13 +356,14 @@ describe("lifetime", () => {
       { onConnect: (host) => void connects.push(host.welcome.surface), onDisconnect: () => disconnects++ },
     );
     cleanups.push(() => keeper.stop());
-    await until(() => server.clients().length === 1, "the backend");
+    // The client's onConnect runs once its welcome arrives, after the server counts it: wait for both.
+    await until(() => server.clients().length === 1 && connects.length === 1, "the backend");
     await server.close();
     expect(existsSync(server.socketPath)).toBe(false);
     await until(() => disconnects === 1, "the disconnect");
     const again = await serveFakeHost(fake, { userData });
     cleanups.push(() => again.close());
-    await until(() => again.clients().length === 1, "the reconnect");
+    await until(() => again.clients().length === 1 && connects.length === 2, "the reconnect");
     expect(connects).toEqual(["backend", "backend"]);
   });
 });

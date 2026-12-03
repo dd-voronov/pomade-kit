@@ -47,7 +47,7 @@ else if (result.status === "rejected") {
   const host = result.host;
   host.welcome.project;                         // the project the frame was opened in
   const { surface, icon, route, key, kind } = host.welcome; // what the frame was opened for — render `route`
-  await host.info();                            // { pomadeVersion, hostApi, appId, surface, icon?, route, key?, kind?, skills }
+  await host.info();                            // { pomadeVersion, hostApi, appId, startId, surface, icon?, route, key?, kind?, skills }
   await host.project.getActive();               // ProjectRef; the Workspace scope when none
   const off = host.project.onChange((project) => { /* switch */ });
 
@@ -513,7 +513,7 @@ host.events.onSubscribersChange((name, subscribed) => { /* first subscriber came
 
 | Event | Payload | When |
 |---|---|---|
-| `pomade.ready` | `{}` | Pomade restored the workspace's tabs. Sticky: a later subscription gets it at once |
+| `pomade.ready` | `{ startId }` | Pomade restored the workspace's tabs. Sticky: a later subscription gets it at once. `startId` names this launch of Pomade: new at every start, the same over reconnects and workspace switches within it; `host.info()` answers it too |
 | `project.created` | `ProjectRef` | a project was added |
 | `project.renamed` | `{ project, previous }` (`ProjectRef`s) | a project's name or folder changed |
 | `project.removed` | `ProjectRef` — the project as it was | a project left the workspace (the user removed it); its id is never used again — drop what you keep for it |
@@ -621,7 +621,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.updateProject(id, { name?, root?, group?, visibleAgents? })` | `project.renamed` to its subscribers when the name or folder changed, `project.updated` when the group or the visible agents changed, and `project.changed` when it is the active project and its name or folder changed (the id stays) |
 | `fake.removeProject(id)` | `project.removed` (the project as it was) to its subscribers, then `project.changed` to the Workspace scope when it was the active project; its group, agents and settings go with it |
 | `fake.clickNotice(index?)` | — (the user clicks a notice the app posted, default the last: its action runs as in Pomade, landing in `openedTabs`). `fake.notices` lists every `notices.post`, normalized |
-| `fake.ready()` | `pomade.ready` (sticky: later subscriptions get it at once) |
+| `fake.ready()` | `pomade.ready` with the `startId` option, default `"fake-start"` (sticky: later subscriptions get it at once) |
 | `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |
 | `fake.subscribeAs(appId, name, heard?)` | — (another app subscribes to this app's event `name`: `hasSubscribers` turns true and `events.subscribersChanged` fires; what it hears is pushed to `heard`; returns its unsubscribe). `fake.published` lists every `events.publish` (`{ name, payload }`), `fake.subscriptions` the names the frames subscribe to |

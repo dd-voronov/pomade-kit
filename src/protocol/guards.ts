@@ -279,7 +279,9 @@ function parseBusEvent(name: unknown, payload: unknown): HostToAppMessage | null
   }
   switch (bus.name) {
     case "pomade.ready":
-      return isObj(payload) ? { channel: CHANNEL, type: "event", name: bus.name, payload: {} } : null;
+      return isObj(payload) && typeof payload.startId === "string"
+        ? { channel: CHANNEL, type: "event", name: bus.name, payload: { startId: payload.startId } }
+        : null;
     case "project.created":
     case "project.removed":
     case "project.opened":

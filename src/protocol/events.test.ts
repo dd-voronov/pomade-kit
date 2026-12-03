@@ -212,7 +212,9 @@ describe("bus events on the wire", () => {
   const project = { id: "p1", kind: "project", name: "Alpha", root: "Projects/alpha" };
 
   it("parses platform events by shape", () => {
-    expect(ev("pomade.ready", {})).toMatchObject({ name: "pomade.ready", payload: {} });
+    expect(ev("pomade.ready", { startId: "s1", extra: 1 })).toEqual({ channel: "pomade", type: "event", name: "pomade.ready", payload: { startId: "s1" } });
+    expect(ev("pomade.ready", {})).toBeNull();
+    expect(ev("pomade.ready", { startId: 7 })).toBeNull();
     expect(ev("project.created", project)).toMatchObject({ name: "project.created", payload: project });
     expect(ev("project.opened", project)).toMatchObject({ name: "project.opened" });
     expect(ev("project.removed", project)).toEqual({ channel: "pomade", type: "event", name: "project.removed", payload: project });

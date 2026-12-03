@@ -124,6 +124,8 @@ export interface FakeHostOptions {
   manifest?: unknown;
   /** Default "0.0.0-fake". */
   pomadeVersion?: string;
+  /** This launch's id (`host.info`, `pomade.ready`). Default "fake-start". */
+  startId?: string;
   /** Pomade's theme at start (`welcome.theme`). Default "light". */
   theme?: Theme;
   /** The Host API version this host speaks. Default `HOST_API_VERSION`. */
@@ -303,6 +305,7 @@ function isMethod(name: string): name is MethodName {
 export class FakeHost {
   readonly manifest: Manifest;
   readonly pomadeVersion: string;
+  readonly startId: string;
   readonly hostApi: number;
   /** Every `key` message received, in order. */
   readonly keys: KeyMessage[] = [];
@@ -373,6 +376,7 @@ export class FakeHost {
     this.strip = parsed.manifest.strip ?? [];
     this.shortcuts = parsed.manifest.shortcuts ?? [];
     this.pomadeVersion = options.pomadeVersion ?? "0.0.0-fake";
+    this.startId = options.startId ?? "fake-start";
     this.themeNow = options.theme ?? "light";
     this.hostApi = options.hostApi ?? HOST_API_VERSION;
     this.workspace = new Workspace(options.files ?? {}, options.ignore ?? DEFAULT_IGNORE, options.now ?? Date.now);
@@ -697,7 +701,7 @@ export class FakeHost {
 
   /** Pomade finished restoring its tabs: raise the sticky `pomade.ready` (later subscriptions get it at once). */
   ready(): void {
-    this.bus.publishSticky("pomade.ready", {});
+    this.bus.publishSticky("pomade.ready", { startId: this.startId });
   }
 
   /** Deliver a bus event to the frames subscribed to it — a platform event (`project.created`, `agentTab.exited`, …)
@@ -1007,6 +1011,7 @@ export class FakeHost {
           pomadeVersion: this.pomadeVersion,
           hostApi: this.hostApi,
           appId: this.manifest.id,
+          startId: this.startId,
           ...frame.target,
           skills: (this.manifest.skills ?? []).map((k) => ({ name: k.name, path: `${this.appFolder}/${k.path}` })),
         };

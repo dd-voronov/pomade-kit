@@ -32,6 +32,12 @@ export type AgentExitReason = "exit" | "crash" | "tab-closed" | "quit";
 
 export const AGENT_EXIT_REASONS: readonly AgentExitReason[] = ["exit", "crash", "tab-closed", "quit"];
 
+/** `pomade.ready` — Pomade restored the workspace's tabs. */
+export interface PomadeReadyPayload {
+  /** This launch of Pomade: new at every start, the same over every reconnect and workspace load within it (`host.info` answers it too). */
+  startId: string;
+}
+
 /** `project.renamed` — a project's name or folder changed; its id stays. */
 export interface ProjectRenamedPayload {
   project: ProjectRef;
@@ -70,7 +76,7 @@ export interface AgentTabExitedPayload {
 /** Platform event name → payload. */
 export interface PlatformEvents {
   /** Pomade finished restoring the workspace's tabs. Sticky: a subscription made later gets it at once. */
-  "pomade.ready": Record<string, never>;
+  "pomade.ready": PomadeReadyPayload;
   "project.created": ProjectRef;
   "project.renamed": ProjectRenamedPayload;
   /** A project left the workspace (the user removed it): the project as it was; its id is gone for good. */
