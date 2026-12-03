@@ -1505,7 +1505,7 @@ its own channel (Pomade publishes `attachedTab.action` to the owner), never over
   a terminal's environment (`TERM=xterm-256color`, `TERM_PROGRAM=Apple_Terminal`, `LANG` when unset —
   as in Pomade's own terminals) without the keeper's runtime switch and the app's identity and state folder
   (`sessionEnv`); a `command` runs in the user's login shell, which brings the user's `PATH`.
-- A headless xterm per session parses every byte — the same xterm line (5.5) and Unicode 11 width
+- A headless xterm per session parses every byte — the same xterm line (6) and Unicode 11 width
   tables as Pomade's renderer, so both agree on every cell.
 - A client's `input` and `paste` reach the program once that terminal has parsed everything the
   program printed before them, so the answers to its queries always come before a key typed after
