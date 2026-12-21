@@ -13,9 +13,11 @@ import {
   type AgentTabChange,
   type AgentTabChangedPayload,
   type AgentTabInfo,
+  type AgentTabSendRefusal,
   type AgentTabSessionCause,
   type AgentTabState,
   type AgentTabsMethod,
+  type AgentTabsSendTextParams,
   type ProjectRef,
   type RosterAgent,
 } from "../protocol/index.js";
@@ -47,6 +49,12 @@ export interface FakeOpenedAgentTab {
   sessionId?: string;
   /** Present when the app asked for it: the tab did not come to the front. */
   background?: true;
+}
+
+/** A text the app submitted to an agent (`agentTabs.sendText`). */
+export interface FakeSentAgentText {
+  tabId: string;
+  text: string;
 }
 
 /** What the agent tabs need from the fake host. */
@@ -86,6 +94,9 @@ export class FakeAgentTabs {
   readonly opened: FakeOpenedAgentTab[] = [];
   /** Every tab the app focused (`agentTabs.focus`, and `resume` of a bound session), in order. */
   readonly focused: string[] = [];
+  /** Every text the app submitted to an agent (`agentTabs.sendText`), in order. */
+  readonly sent: FakeSentAgentText[] = [];
+  private readonly drafts = new Set<string>();
   private readonly tabs: AgentTabInfo[] = [];
   private nextId = 1;
 
@@ -233,7 +244,22 @@ export class FakeAgentTabs {
         if (!known) throw new CallError("not-found", `No session ${JSON.stringify(p.sessionId)} of ${JSON.stringify(p.agentId)} in ${JSON.stringify(cwd)}`);
         return { tabId: this.open({ projectId: project.id, agentId: p.agentId, cwd, mode: DEFAULT_AGENT_MODE, sessionId: p.sessionId, ...(p.background ? { background: true } : {}) }) };
       }
+      case "agentTabs.sendText": {
+        const p = parsed.params as AgentTabsSendTextParams;
+        const reason = this.refusal(this.find(p.tabId), p.sessionId);
+        if (reason !== null) return { sent: false, reason };
+        this.sent.push({ tabId: p.tabId, text: p.text });
+        return { sent: true };
+      }
     }
+  }
+
+  /** Why a text cannot go into `tab` now, in Pomade's order; `null`: it can. */
+  private refusal(tab: AgentTabInfo, sessionId: string | undefined): AgentTabSendRefusal | null {
+    if (tab.state === "exited") return "exited";
+    if (sessionId !== undefined && tab.sessionId !== sessionId) return "other-session";
+    if (tab.state === "needs-you") return "needs-you";
+    return this.drafts.has(tab.tabId) ? "draft" : null;
   }
 
   // ── Test controls ──────────────────────────────────────────────────────────
@@ -250,6 +276,13 @@ export class FakeAgentTabs {
     cause?: AgentTabSessionCause,
   ): void {
     this.change(this.require(tabId), patch, cause);
+  }
+
+  /** The person has unsent text in the agent's input box, or it is gone again. */
+  setDraft(tabId: string, draft: boolean): void {
+    const tab = this.require(tabId);
+    if (draft) this.drafts.add(tab.tabId);
+    else this.drafts.delete(tab.tabId);
   }
 
   /** The tab closes (or its agent hands the shell back): it leaves the list. */

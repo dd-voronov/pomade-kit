@@ -59,6 +59,15 @@ function coalesce(chunks: [number, string][], windowMs: number): [number, string
   return out;
 }
 
+/** The input box as "empty" / "typed" with its stash, or "none", once everything pushed is parsed. */
+async function boxOf(scanner: AgentStateScanner): Promise<string> {
+  const settled = scanner.settled();
+  await vi.advanceTimersByTimeAsync(20);
+  await settled;
+  const box = scanner.inputBox();
+  return box === null ? "none" : `${box.typed ? "typed" : "empty"} ${box.stash}`;
+}
+
 const kinds = (events: string[]): string[] => events.map((e) => e.split(" ")[1] ?? "");
 /** Without a repeat of the state before it (a wait reported again as its rows show). */
 const changes = (labels: string[]): string[] => labels.filter((l, i) => l !== labels[i - 1]);
@@ -148,6 +157,12 @@ const REAL: { name: string; agent: AgentKind; timeline: string[] }[] = [
     // No input: the run stopped at the screen. claude draws it before any title.
     timeline: ["0 waiting:consent"],
   },
+  {
+    name: "claude-message-draft",
+    agent: "claude",
+    // input: Down 434, Enter 736 (trust), a draft from 1869, the message 3276, one more 4781, Esc 8678 (no)
+    timeline: ["119 waiting:trust", "743 unknown", "1359 idle", "3309 working", "6868 waiting:permission", "9255 idle"],
+  },
 ];
 
 describe("AgentStateScanner — real captures", () => {
@@ -177,6 +192,70 @@ describe("AgentStateScanner — real captures", () => {
       const fx = fixture(name);
       expect(changes(kinds(await replay(agent, { ...fx, chunks: coalesce(fx.chunks, 50) })))).toEqual(changes(kinds(timeline)));
     }
+  });
+});
+
+describe("AgentStateScanner — the input box", () => {
+  const row = (n: number, text: string): string => `\x1b[${n};1H\x1b[2K${text}`;
+  const RULE = "─".repeat(60);
+  const screen = async (agent: AgentKind, ...writes: string[]): Promise<string> => {
+    const scanner = new AgentStateScanner({ agent, cols: 60, rows: 12 }, () => {});
+    for (const w of writes) scanner.push(w);
+    const box = await boxOf(scanner);
+    scanner.dispose();
+    return box;
+  };
+  const composer = (text: string, footer = ""): string => row(8, footer) + row(9, RULE) + row(10, `❯ ${text}`) + row(11, RULE);
+
+  it("claude, a real session: none at the trust and permission dialogs; empty at the placeholder and while working; a draft typed, set aside, back after the message", async () => {
+    const fx = fixture("claude-message-draft");
+    const scanner = new AgentStateScanner({ agent: "claude", cols: fx.cols, rows: fx.rows }, () => {});
+    const at = [430, 1860, 2270, 2670, 2970, 4470, 4780, 5180, 7770, 8270, 10_180];
+    const seen: string[] = [];
+    let i = 0;
+    for (const t of at) {
+      for (let c = fx.chunks[i]; c && c[0] <= t; c = fx.chunks[++i]) scanner.push(c[1]);
+      seen.push(await boxOf(scanner));
+    }
+    scanner.dispose();
+    expect(seen).toEqual(["none", "empty free", "typed free", "empty taken", "typed taken", "typed free", "empty free", "empty free", "none", "none", "empty free"]);
+  });
+
+  it("needs no title and no idle: what the screen shows counts, at once", async () => {
+    expect(await screen("claude", composer(""))).toBe("empty free");
+    expect(await screen("claude", composer("") + "\x1b]0;◐ x\x07")).toBe("empty free");
+    expect(await screen("claude", composer("hello") + "\x1b]0;◐ x\x07")).toBe("typed free");
+  });
+
+  it("none before anything is drawn, and over a menu or a dialog no rule names", async () => {
+    expect(await screen("claude")).toBe("none");
+    expect(await screen("claude", row(5, RULE) + row(6, " Select model") + row(8, " ❯ 1. Default") + row(11, " enter to save · esc to cancel"))).toBe("none");
+  });
+
+  it("claude: a composer beside a permission dialog takes no message: its Enter answers the dialog", async () => {
+    const beside = row(5, "   1. Yes") + row(7, "  Send or clear your message to answer · ctrl+s to stash") + row(9, RULE) + row(10, "❯ hello") + row(11, RULE);
+    expect(await screen("claude", beside)).toBe("none");
+  });
+
+  it("claude: hints are faint or gray, in true color or the palette; typed text is in the terminal's own color, or a colored one", async () => {
+    for (const hint of ["\x1b[2m", "\x1b[38;2;95;95;95m", "\x1b[38;5;241m", "\x1b[38;5;59m", "\x1b[90m"]) {
+      expect(await screen("claude", composer(`${hint}Try "fix lint errors"\x1b[0m`))).toBe("empty free");
+    }
+    for (const typed of ["", "\x1b[38;2;87;105;247m", "\x1b[38;5;153m", "\x1b[34m", "\x1b[38;2;255;255;255m", "\x1b[38;2;0;0;0m"]) {
+      expect(await screen("claude", composer(`${typed}/help\x1b[0m`))).toBe("typed free");
+    }
+  });
+
+  it("claude: the stash is taken while its notice stands at the end of a row", async () => {
+    expect(await screen("claude", composer("", "        limits · draft stashed"))).toBe("empty taken");
+    expect(await screen("claude", composer("", "        draft restored"))).toBe("empty free");
+  });
+
+  it("codex: empty at its placeholder, typed with text, none at its approval; it has no stash", async () => {
+    const codex = (text: string): string => row(10, `› ${text}`) + row(12, "  gpt-5 medium · ~/repo");
+    expect(await screen("codex", codex("\x1b[2mAsk Codex to do anything\x1b[22m"))).toBe("empty none");
+    expect(await screen("codex", codex("make it so"))).toBe("typed none");
+    expect(await screen("codex", row(3, "› 1. Yes, proceed (y)") + row(4, "  Press enter to confirm or esc to cancel"))).toBe("none");
   });
 });
 
@@ -473,6 +552,17 @@ describe("AgentStateScanner — claude", () => {
   it("reports the folder-trust dialog", async () => {
     const trust = at(3, " ❯ No, exit") + at(4, "   Yes, I trust this folder") + at(6, " Enter to confirm · Esc to cancel");
     expect(await run("claude", [trust])).toEqual(["waiting:trust"]);
+  });
+
+  it("reads the footers of claude 2.1.354: lower case, the permission's last after other hints", async () => {
+    const scanner = new AgentStateScanner({ agent: "claude", cols: 80, rows: 12 }, () => {});
+    scanner.push(at(1, " Do you want to proceed?") + at(2, " ❯ 1. Yes") + at(3, "   2. No") + at(5, " tab to amend · esc to cancel"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(label(scanner.state)).toBe("waiting:permission");
+    scanner.push("\x1b[2J" + at(1, " Trust this folder?") + at(3, " ❯ No, exit") + at(4, "   Yes, I trust this folder") + at(6, " enter to confirm · esc to cancel"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(label(scanner.state)).toBe("waiting:trust");
+    scanner.dispose();
   });
 
   it("requires the question row above the options for a permission dialog", async () => {

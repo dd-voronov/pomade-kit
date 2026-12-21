@@ -7,6 +7,7 @@
 export { AttentionScanner, MarkerScanner, type MarkerEvent } from "./pty-scanners.js";
 export {
   AgentStateScanner,
+  type AgentInputBox,
   type AgentKind,
   type AgentPrompt,
   type AgentState,

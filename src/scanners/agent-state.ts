@@ -13,10 +13,11 @@
 //            with ✳. Background work goes while the footer (the last non-blank row) counts it:
 //            "⏵⏵ bypass permissions on · 1 shell · ← for agents · ↓ to manage".
 //            The empty prompt — the composer: a "❯" row with nothing typed in it, alone between
-//            two rules "────…".
+//            two rules "────…"; its placeholder is faint, or gray (2.1.354).
 //            waiting — a dialog on screen: "Do you want to …" / "❯ 1. Yes" / "Esc to cancel"
 //            (permission), "Yes, I trust this folder" / "Enter to confirm · Esc to cancel"
-//            (trust), "Background work is running" / "❯ 1. …" / "Enter to confirm · Esc to
+//            (trust; claude 2.1.354 writes both footers in lower case, the permission's after other
+//            hints: "tab to amend · … · esc to cancel"), "Background work is running" / "❯ 1. …" / "Enter to confirm · Esc to
 //            cancel" (background: an exit asked while background work goes), or the question
 //            form of its AskUserQuestion tool: "☐ <header>" / "❯ 1. …" / "Enter to select · ↑/↓
 //            to navigate · Esc to cancel" (question), or the consent screen of Bypass Permissions
@@ -64,11 +65,15 @@
 // footer's count 11 ms later).
 // Working and waiting are reported at once.
 //
-// Probe evidence (claude 2.1.321, 2.1.331 and 2.1.332, codex-cli 0.153.2, and a pomade-runner pty
+// `inputBox()` answers another question, for a consumer that submits a message: is the input box on
+// screen now, whatever the agent does (a working claude takes a message too), and does it hold a
+// draft. It reads the screen when asked, so it needs no title and holds nothing back.
+//
+// Probe evidence (claude 2.1.321, 2.1.331, 2.1.332 and 2.1.354, codex-cli 0.153.2, and a pomade-runner pty
 // log of the consent screen) is in ./fixtures; the provenance of each capture is recorded in the
 // fixture itself.
 
-import { Terminal } from "./xterm-headless.js";
+import { Terminal, type IBufferCell } from "./xterm-headless.js";
 
 export type AgentKind = "claude" | "codex";
 
@@ -97,6 +102,15 @@ export type AgentState =
 
 /** How many of the screen's last rows a wait at prompt `unknown` carries. */
 export const UNKNOWN_ROWS = 12;
+
+/** The agent's input box as the screen shows it now. `typed`: it holds text that has not been sent.
+ *  `stash`: whether the agent can set that text aside with Ctrl+S and bring it back by itself after
+ *  the next message — `free`; `taken`: a text is set aside already, and the one place it has would
+ *  be overwritten; `none`: the agent has no such key. */
+export interface AgentInputBox {
+  typed: boolean;
+  stash: "free" | "taken" | "none";
+}
 
 export interface AgentStateScannerOptions {
   agent: AgentKind;
@@ -128,11 +142,15 @@ type PromptOnScreen = "empty" | "typed" | null;
 interface AgentRules {
   dialogs: readonly Dialog[];
   /** Where the agent's prompt is on screen and whether text is typed in it. `rows` trimmed;
-   *  `solid(y)`: row `y` trimmed with its faint (dim) cells blanked — a placeholder is drawn faint. */
+   *  `solid(y)`: row `y` trimmed with its hint cells blanked — a placeholder is drawn faint or gray. */
   prompt(rows: string[], solid: (y: number) => string): PromptOnScreen;
   /** `sawWorking`: a working title has been seen in this session. An idle state it gives is
    *  without background work; the screen's `background` decides. */
   fromTitle(title: string, sawWorking: boolean): AgentState | null;
+  /** Whether the agent can set a draft aside, from its rows (trimmed). */
+  stash(rows: string[]): AgentInputBox["stash"];
+  /** A row shown while a prompt waits for the person although the input box is on screen. */
+  besideInput?: RegExp;
   /** The footer (the last non-blank row, trimmed) says background work is going. */
   background(footer: string): boolean;
 }
@@ -153,6 +171,11 @@ const NUMBERED_OPTION = /^(?:[❯›]\s*)?\d+\.\s/;
 const HIGHLIGHTED_OPTION = /^[❯›]\s*\d+\.\s+(.*)$/;
 /** The consent screen's highlighted option, numbered or not: its text in group 1. */
 const HIGHLIGHTED_CONSENT = /^❯\s*(?:\d+\.\s+)?(.+)$/;
+
+/** claude's notice over its composer, at the right end of the row, while a draft is set aside. */
+const CLAUDE_STASHED = /(?:^|\s)draft stashed$/;
+/** claude's hint while a permission dialog waits and a message is typed next to it. */
+const CLAUDE_ANSWER_HINT = /^Send or clear your message to answer\b/;
 
 /** claude's composer: the last "❯" row right under a rule, with the rows down to the next rule
  *  (a prompt of several lines). Empty: that row alone, nothing but faint text after the "❯". */
@@ -181,8 +204,8 @@ function codexPrompt(rows: string[], solid: (y: number) => string): PromptOnScre
 const RULES: Record<AgentKind, AgentRules> = {
   claude: {
     dialogs: [
-      { prompt: "permission", footer: /^Esc to cancel\b/, option: /^(?:❯\s*)?1\.\s+Yes\b/, question: /^(?:Do you want|Would you like)\b/, top: CLAUDE_RULE },
-      { prompt: "trust", footer: /^Enter to confirm · Esc to cancel$/, option: /^(?:❯\s*)?Yes, I trust this folder$/, top: CLAUDE_RULE },
+      { prompt: "permission", footer: /(?:^|· )esc to cancel\b/i, option: /^(?:❯\s*)?1\.\s+Yes\b/, question: /^(?:Do you want|Would you like)\b/, top: CLAUDE_RULE },
+      { prompt: "trust", footer: /^enter to confirm · esc to cancel$/i, option: /^(?:❯\s*)?Yes, I trust this folder$/, top: CLAUDE_RULE },
       {
         prompt: "background",
         footer: /^Enter to confirm · Esc to cancel$/,
@@ -215,6 +238,8 @@ const RULES: Record<AgentKind, AgentRules> = {
       if (first === CLAUDE_IDLE) return { kind: "idle", background: false };
       return null;
     },
+    stash: (rows) => (rows.some((row) => CLAUDE_STASHED.test(row)) ? "taken" : "free"),
+    besideInput: CLAUDE_ANSWER_HINT,
     background: (footer) => CLAUDE_BACKGROUND.test(footer),
   },
   codex: {
@@ -235,9 +260,23 @@ const RULES: Record<AgentKind, AgentRules> = {
       if (first >= 0x2800 && first <= 0x28ff) return { kind: "working" };
       return sawWorking ? { kind: "idle", background: false } : null;
     },
+    stash: () => "none",
     background: () => false,
   },
 };
+
+/** A cell drawn as a hint, not as typed text: faint, or in a gray of its own (claude's placeholder is
+ *  either, by version). Typed text has the terminal's own color, black and white included. */
+function isHint(cell: IBufferCell): boolean {
+  if (cell.isDim() !== 0) return true;
+  const color = cell.getFgColor();
+  if (cell.isFgRGB()) {
+    const [r, g, b] = [(color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff];
+    return r === g && g === b && r > 0 && r < 255;
+  }
+  // The palette's grays: bright black, the gray ramp, and the color cube's own.
+  return cell.isFgPalette() && (color === 8 || (color >= 232 && color <= 255) || [59, 102, 145, 188].includes(color));
+}
 
 /** A question form's rows above its options: what it asks. */
 function asked(lines: string[]): string {
@@ -312,6 +351,19 @@ export class AgentStateScanner {
   /** The last reported state. */
   get state(): AgentState {
     return this.current;
+  }
+
+  /** The agent's input box on screen now — what has been pushed and parsed, before any state is
+   *  reported (`settled()` first, to read all of it). `null`: the screen shows none that takes a
+   *  message — a dialog or a menu is up, or nothing is drawn yet. */
+  inputBox(): AgentInputBox | null {
+    const shown = this.screen();
+    if (this.dialogOn(shown)) return null;
+    const rows = shown.map((row) => row.trim());
+    const { besideInput } = this.rules;
+    if (besideInput && rows.some((row) => besideInput.test(row))) return null;
+    const prompt = this.rules.prompt(rows, (y) => this.solid(y));
+    return prompt === null ? null : { typed: prompt === "typed", stash: this.rules.stash(rows) };
   }
 
   push(data: string): void {
@@ -411,7 +463,7 @@ export class AgentStateScanner {
     this.onState(state);
   }
 
-  /** Screen row `y`, trimmed, its faint (dim) cells blanked. */
+  /** Screen row `y`, trimmed, its hint cells (`isHint`) blanked. */
   private solid(y: number): string {
     const buffer = this.term.buffer.active;
     const line = buffer.getLine(buffer.baseY + y);
@@ -420,7 +472,7 @@ export class AgentStateScanner {
     for (let x = 0; x < line.length; x++) {
       const cell = line.getCell(x);
       if (cell === undefined || cell.getWidth() === 0) continue;
-      text += cell.isDim() !== 0 ? " " : cell.getChars() || " ";
+      text += isHint(cell) ? " " : cell.getChars() || " ";
     }
     return text.trim();
   }

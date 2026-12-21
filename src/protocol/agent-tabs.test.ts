@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AGENT_PROMPT_MAX,
   AGENT_TAB_SESSION_CAUSES,
   checkAgentTabTitle,
   checkRosterList,
@@ -108,6 +109,27 @@ describe("agentTabs params", () => {
     expect(METHOD_CAPABILITY["agentTabs.focus"]).toBe("tabs.open");
     expect(METHOD_CAPABILITY["agentTabs.launch"]).toBe("tabs.open");
     expect(METHOD_CAPABILITY["agentTabs.resume"]).toBe("tabs.open");
+    expect(METHOD_CAPABILITY["agentTabs.sendText"]).toBe("agentTabs.write");
+  });
+});
+
+describe("agentTabs.sendText params", () => {
+  const parse = (params: unknown) => parseAgentTabsParams("agentTabs.sendText", params);
+
+  it("keeps the text exactly as given; the session is optional; unknown keys are dropped", () => {
+    const text = "  First line\n\nlast line \n";
+    expect(parse({ tabId: "t1", text, x: 1 })).toEqual({ ok: true, params: { tabId: "t1", text } });
+    expect(parse({ tabId: "t1", text: "Go", sessionId: "1111-aa" })).toEqual({ ok: true, params: { tabId: "t1", text: "Go", sessionId: "1111-aa" } });
+  });
+
+  it("takes up to AGENT_PROMPT_MAX characters", () => {
+    expect(parse({ tabId: "t1", text: "x".repeat(AGENT_PROMPT_MAX) }).ok).toBe(true);
+    expect(parse({ tabId: "t1", text: "x".repeat(AGENT_PROMPT_MAX + 1) })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+  });
+
+  it("refuses a missing tab, a blank text (control characters do not count) and a malformed session", () => {
+    const bads = [undefined, {}, { text: "Go" }, { tabId: "t1" }, { tabId: 1, text: "Go" }, { tabId: "t1", text: 3 }, { tabId: "t1", text: " \n\t " }, { tabId: "t1", text: "\x1b\r\x07" }, { tabId: "t1", text: "Go", sessionId: "" }, { tabId: "t1", text: "Go", sessionId: null }, { tabId: "t1", text: "Go", sessionId: "a b" }];
+    for (const bad of bads) expect(parse(bad)).toMatchObject({ ok: false, error: { code: "invalid-params" } });
   });
 });
 

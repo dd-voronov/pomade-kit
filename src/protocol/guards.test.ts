@@ -340,6 +340,7 @@ describe("METHOD_CAPABILITY", () => {
       "agentTabs.focus": "tabs.open",
       "agentTabs.launch": "tabs.open",
       "agentTabs.resume": "tabs.open",
+      "agentTabs.sendText": "agentTabs.write",
     });
     expect(METHOD_NAMES).toEqual(Object.keys(METHOD_CAPABILITY));
   });

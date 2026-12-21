@@ -24,6 +24,8 @@ import type {
   AgentTabsListResult,
   AgentTabsOpenResult,
   AgentTabsResumeParams,
+  AgentTabsSendTextParams,
+  AgentTabsSendTextResult,
   AgentTabsSetTitleParams,
 } from "./agent-tabs.js";
 
@@ -709,6 +711,7 @@ export interface HostMethods {
   "agentTabs.focus": { params: AgentTabsFocusParams; result: Record<string, never> };
   "agentTabs.launch": { params: AgentTabsLaunchParams; result: AgentTabsOpenResult };
   "agentTabs.resume": { params: AgentTabsResumeParams; result: AgentTabsOpenResult };
+  "agentTabs.sendText": { params: AgentTabsSendTextParams; result: AgentTabsSendTextResult };
 }
 export type MethodName = keyof HostMethods;
 export type MethodParams<M extends MethodName> = HostMethods[M]["params"];
@@ -777,6 +780,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "agentTabs.focus": "tabs.open",
   "agentTabs.launch": "tabs.open",
   "agentTabs.resume": "tabs.open",
+  "agentTabs.sendText": "agentTabs.write",
 };
 
 export const METHOD_NAMES = Object.keys(METHOD_CAPABILITY) as MethodName[];

@@ -68,6 +68,8 @@ import {
   type AgentTabsListParams,
   type AgentTabsOpenResult,
   type AgentTabsResumeParams,
+  type AgentTabsSendTextParams,
+  type AgentTabsSendTextResult,
 } from "../protocol/index.js";
 import type { Transport } from "./transport.js";
 
@@ -284,6 +286,10 @@ export interface HostClient {
     /** Resume a session in a new tab, or focus the tab it is bound to (`tabs.open`); with
      *  `background: true` nothing comes to the front. Resolves with the tab's id. */
     resume(params: AgentTabsResumeParams): Promise<AgentTabsOpenResult>;
+    /** Submit a text to the agent running in a tab as one message, without showing the tab
+     *  (`agentTabs.write`). `sent: false` says why nothing was typed: keep the text, and try again on
+     *  `agentTab.changed`. Rejects with `not-found` for a tab that is closed or unknown. */
+    sendText(params: AgentTabsSendTextParams): Promise<AgentTabsSendTextResult>;
   };
   readonly api: {
     /** Serve this app's API (the manifest's `api` methods) from this client; resolves with the
@@ -648,6 +654,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       },
       launch: (params) => call("agentTabs.launch", params),
       resume: (params) => call("agentTabs.resume", params),
+      sendText: (params) => call("agentTabs.sendText", params),
     },
     api: {
       serve(handlers) {

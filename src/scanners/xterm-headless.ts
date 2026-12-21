@@ -4,9 +4,10 @@
 // prefers `module` over `main` (Vite, Rollup) fails on the bare name. The same import resolves in
 // Node and in bundlers.
 
-import type { Terminal as HeadlessTerminal } from "@xterm/headless";
+import type { IBufferCell, Terminal as HeadlessTerminal } from "@xterm/headless";
 // @ts-expect-error -- the package's typings cover its name only; the file is the same module.
 import headless from "@xterm/headless/lib-headless/xterm-headless.js";
 
 export const Terminal = (headless as { Terminal: typeof HeadlessTerminal }).Terminal;
 export type Terminal = HeadlessTerminal;
+export type { IBufferCell };

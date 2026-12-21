@@ -409,6 +409,22 @@ session is known when `agentTab.changed` says so. `cwd` may be a git worktree Po
 workspace's own `.pomade/worktrees` (`isPomadeWorktreePath`), or a folder inside one; any other path under
 `.pomade` is `capability-denied`.
 
+**`sendText`** submits a text to an agent that runs (pomade:T-382, `agentTabs.write`), in any project,
+without showing its tab:
+
+```ts
+const r = await host.agentTabs.sendText({ tabId, text: "Approved.\nOne change: …", sessionId });
+if (!r.sent) keepForLater(r.reason);   // "needs-you" | "exited" | "other-session" | "draft": nothing was typed
+```
+
+Several lines arrive as one message; an agent on a turn takes it as its next one. A refusal is a
+result, not an error — keep the text and try again on `agentTab.changed` of that tab: `needs-you`
+(the agent waits at a permission, folder-trust or question prompt, where an Enter would answer it),
+`exited` (no agent runs in the tab), `other-session` (the tab is not known to be on `sessionId`: a
+`null` binding counts), `draft` (the person's unsent text is in the way; no event says it is gone).
+A closed or unknown tab rejects with `not-found`. In the fake host `updateAgentTab` sets the state and
+the session, `setAgentDraft` a draft, and `sentAgentTexts` lists what was sent.
+
 A change that includes `session` also says why (`session`, absent otherwise): `{ cause, previousSessionId }`
 — `cause` is `"first"` (the first session of an agent launched in the tab, no resume), `"clear"` (a
 new, empty session: claude `/clear`, `/reset` or `/new`, codex `/clear` or `/new`), `"fork"` (a copy
@@ -653,6 +669,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.clickNotice(index?)` | — (the user clicks a notice the app posted, default the last: its action runs as in Pomade, landing in `openedTabs`). `fake.notices` lists the notices posted, normalized: a key once, a withdrawn one gone |
 | `fake.ready()` | `pomade.ready` with the `startId` option, default `"fake-start"` (sticky: later subscriptions get it at once) |
 | `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened (a tab opened with `background: true` has `background: true` there and does not switch the active project). A folder under `.pomade/worktrees` counts as a worktree when it, or a folder above it, holds a `.git` file |
+| `fake.setAgentDraft(tabId, draft)` | — (the person has unsent text in the agent's input box, or it is gone: `agentTabs.sendText` answers `draft` meanwhile). `fake.sentAgentTexts` lists every text sent, `{ tabId, text }` |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |
 | `fake.subscribeAs(appId, name, heard?)` | — (another app subscribes to this app's event `name`: `hasSubscribers` turns true and `events.subscribersChanged` fires; what it hears is pushed to `heard`; returns its unsubscribe). `fake.published` lists every `events.publish` (`{ name, payload }`), `fake.subscriptions` the names the frames subscribe to |
 | `fake.readFile(path)` | — (returns the file's text: what the app's writes left) |
@@ -1262,8 +1279,8 @@ pty.onExit(() => agent.dispose());
 | working | title starts with ◐ ◓ ◑ ◒ | title starts with a braille spinner |
 | idle | title starts with ✳, and the empty prompt on screen: the composer "❯" row with nothing typed in it, alone between two rules "────…" | any other title, once a spinner has been seen, and the empty prompt on screen: the last "›" row, at most its footer under it, nothing but its faint placeholder after the "›" |
 | idle with `background: true` | idle, and the footer (the last non-blank row) counts background shells: "⏵⏵ bypass permissions on · 1 shell · ← for agents · ↓ to manage" | never |
-| waiting: permission | dialog "Do you want to …" · "❯ 1. Yes" · "Esc to cancel" | title "[ ! ] Action Required" or dialog "› 1. Yes, proceed" · "Press enter to confirm or esc to cancel" |
-| waiting: trust | "Yes, I trust this folder" · "Enter to confirm · Esc to cancel" | "› 1. Yes, continue" · "Press enter to continue" |
+| waiting: permission | dialog "Do you want to …" · "❯ 1. Yes" · "Esc to cancel", or "… · esc to cancel" | title "[ ! ] Action Required" or dialog "› 1. Yes, proceed" · "Press enter to confirm or esc to cancel" |
+| waiting: trust | "Yes, I trust this folder" · "Enter to confirm · Esc to cancel" in either case | "› 1. Yes, continue" · "Press enter to continue" |
 | waiting: background | "Background work is running" · "❯ 1. Exit and stop tasks" · "Enter to confirm · Esc to cancel" | never |
 | waiting: question | the AskUserQuestion form: "☐ <header>" (several questions: a tab row "←  ☐ … ✔ Submit  →") · "❯ 1. …" · "Enter to select · ↑/↓ to navigate · Esc to cancel" | never |
 | waiting: consent | the Bypass Permissions consent screen, at start of a profile that never accepted it, before any title: "WARNING: Claude Code running in Bypass Permissions mode" · "❯ No, exit" / "Yes, I accept" · "Enter to confirm · Esc to cancel" | never |
@@ -1276,8 +1293,15 @@ pty.onExit(() => agent.dispose());
   A consumer that acts on `idle` by typing a command and Enter therefore never types into a
   dialog, where the Enter would pick the highlighted option. Text typed into the prompt — the
   person's, or the consumer's own command on its way — keeps an `idle` already reported; before
-  one, the prompt with text in it is `unknown` too. Faint text in the prompt is a placeholder:
-  the prompt is empty.
+  one, the prompt with text in it is `unknown` too. Faint or gray text in the prompt is a
+  placeholder: the prompt is empty.
+- **`agent.inputBox()` — may a message be typed now?** `{ typed, stash } | null`, read from the screen
+  when asked (`await agent.settled()` first), whatever the title says: a working agent takes a
+  message too. `null`: no input box that takes one — a dialog or a menu is up, or claude shows its
+  composer beside a permission dialog. `typed`: it holds text that has not been sent, which the next
+  Enter would send along. `stash`: whether Ctrl+S sets that text aside until after the next message
+  (claude) — `"free"`, `"taken"` (one is set aside already and would be overwritten), or `"none"`
+  (codex has no such key).
 - **`waiting.highlighted`** (prompts `question` and `consent`): the option the screen highlights —
   the one Enter picks — as its row shows it, without the "❯" and the number ("Yes, append
   (Recommended)", "No, exit"). A moved highlight updates `agent.state` without a new event; the
@@ -1330,7 +1354,8 @@ pty.onExit(() => agent.dispose());
   `[tui].terminal_title` without the spinner (the scanner never guesses idle).
 - Create the scanner when the agent starts and dispose it when it exits; after an exit the
   screen still holds whatever the CLI left there.
-- Evidence: real captures of claude 2.1.321 and codex-cli 0.153.2 answering permission prompts,
+- Evidence: real captures of claude 2.1.354 taking messages over a draft (`claude-message-draft`), of
+  claude 2.1.321 and codex-cli 0.153.2 answering permission prompts,
   of claude 2.1.331 ending turns with a background shell — asked to exit, staying with Esc,
   going on by itself when the shell ends — of claude 2.1.332 asking with its question form, and
   Runner's pty log of claude's consent screen (`src/scanners/fixtures/`, provenance in each

@@ -124,6 +124,26 @@ export interface AgentTabsResumeParams {
   background?: boolean;
 }
 
+/** `agentTabs.sendText` — submit a text to the agent running in a tab, as one message. */
+export interface AgentTabsSendTextParams {
+  tabId: string;
+  /** The message, several lines allowed: at most `AGENT_PROMPT_MAX` characters, not blank. */
+  text: string;
+  /** Only while the tab is bound to this session. */
+  sessionId?: string;
+}
+
+/** Why a text was not sent; nothing of it was typed. `needs-you`: the agent waits for the person (a
+ *  permission, folder-trust or question prompt, or any screen without its input box); `exited`: no
+ *  agent runs in the tab; `other-session`: the tab is not known to be on the session the call names;
+ *  `draft`: the agent's input box holds text the person has not sent, which cannot be set aside. */
+export type AgentTabSendRefusal = "needs-you" | "exited" | "other-session" | "draft";
+
+export const AGENT_TAB_SEND_REFUSALS: readonly AgentTabSendRefusal[] = ["needs-you", "exited", "other-session", "draft"];
+
+/** `sent`: the text and its Enter were typed into the agent. */
+export type AgentTabsSendTextResult = { sent: true } | { sent: false; reason: AgentTabSendRefusal };
+
 export interface AgentTabsOpenResult {
   /** The tab the agent runs in. */
   tabId: string;
@@ -131,7 +151,7 @@ export interface AgentTabsOpenResult {
 
 /** A tab title's longest length. */
 export const AGENT_TAB_TITLE_MAX = 200;
-/** A launch prompt's longest length, in characters. */
+/** The longest launch prompt, and the longest text `agentTabs.sendText` takes, in characters. */
 export const AGENT_PROMPT_MAX = 16_384;
 /** The mode every agent has: the agent's own settings. */
 export const DEFAULT_AGENT_MODE = "normal";
@@ -140,7 +160,7 @@ const ID_RE = /^[^\s/\\][^/\\\r\n]{0,127}$/;
 /** A session id as agent CLIs write them (uuids, codex rollout ids). */
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
-export type AgentTabsMethod = "agentTabs.list" | "agentTabs.setTitle" | "agentTabs.focus" | "agentTabs.launch" | "agentTabs.resume";
+export type AgentTabsMethod = "agentTabs.list" | "agentTabs.setTitle" | "agentTabs.focus" | "agentTabs.launch" | "agentTabs.resume" | "agentTabs.sendText";
 
 export interface AgentTabsParamsMap {
   "agentTabs.list": AgentTabsListParams;
@@ -148,6 +168,7 @@ export interface AgentTabsParamsMap {
   "agentTabs.focus": AgentTabsFocusParams;
   "agentTabs.launch": AgentTabsLaunchParams;
   "agentTabs.resume": AgentTabsResumeParams;
+  "agentTabs.sendText": AgentTabsSendTextParams;
 }
 
 type Checked<M extends AgentTabsMethod> = { ok: true; params: AgentTabsParamsMap[M] } | { ok: false; error: ErrorPayload };
@@ -198,6 +219,20 @@ function background(o: Record<string, unknown>): { background?: true } {
   return o.background === true ? { background: true } : {};
 }
 
+function session(o: Record<string, unknown>): string {
+  const sessionId = str(o, "sessionId");
+  if (!SESSION_ID_RE.test(sessionId)) fail("invalid-params", '"sessionId" must be a session id (letters, digits, ".", "_", ":", "-")');
+  return sessionId;
+}
+
+/** A text an agent gets, as given: not blank (control characters do not count), at most `AGENT_PROMPT_MAX` characters. */
+function agentText(o: Record<string, unknown>, key: string): string {
+  const text = str(o, key);
+  if (text.replace(/\p{Cc}/gu, "").trim() === "") fail("invalid-params", `"${key}" must not be empty`);
+  if (text.length > AGENT_PROMPT_MAX) fail("invalid-params", `"${key}" must be at most ${AGENT_PROMPT_MAX} characters`);
+  return text;
+}
+
 /** A title to set: trimmed, one line, 1–`AGENT_TAB_TITLE_MAX` characters; or `null`. A problem as a message. */
 export function checkAgentTabTitle(v: unknown): { ok: true; title: string | null } | { ok: false; message: string } {
   if (v === null) return { ok: true, title: null };
@@ -234,19 +269,15 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
         case "agentTabs.launch": {
           const agentId = id(o, "agentId");
           const mode = o.mode === undefined ? {} : { mode: id(o, "mode") };
-          const prompt = optionalStr(o, "prompt");
-          if (prompt !== undefined) {
-            if (prompt.trim() === "") fail("invalid-params", '"prompt" must not be empty');
-            if (prompt.length > AGENT_PROMPT_MAX) fail("invalid-params", `"prompt" must be at most ${AGENT_PROMPT_MAX} characters`);
-          }
-          return { agentId, ...project(o), ...folder(o), ...mode, ...(prompt !== undefined ? { prompt } : {}), ...background(o) };
+          const prompt = o.prompt === undefined ? {} : { prompt: agentText(o, "prompt") };
+          return { agentId, ...project(o), ...folder(o), ...mode, ...prompt, ...background(o) };
         }
         case "agentTabs.resume": {
           const agentId = id(o, "agentId");
-          const sessionId = str(o, "sessionId");
-          if (!SESSION_ID_RE.test(sessionId)) fail("invalid-params", '"sessionId" must be a session id (letters, digits, ".", "_", ":", "-")');
-          return { agentId, sessionId, ...project(o), ...folder(o), ...background(o) };
+          return { agentId, sessionId: session(o), ...project(o), ...folder(o), ...background(o) };
         }
+        case "agentTabs.sendText":
+          return { tabId: str(o, "tabId"), text: agentText(o, "text"), ...(o.sessionId !== undefined ? { sessionId: session(o) } : {}) };
       }
     })();
     return { ok: true, params: out as AgentTabsParamsMap[M] };

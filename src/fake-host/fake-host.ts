@@ -88,7 +88,7 @@ import {
   type FakeWriteFailure,
 } from "./data.js";
 import { repoAt, reposInScope, scriptedRepos, type FakeGitReveal, type GitWatchState } from "./git.js";
-import { DEFAULT_FAKE_ROSTER, FakeAgentTabs, type FakeAgentTabSeed, type FakeOpenedAgentTab, type FakeSession } from "./agent-tabs.js";
+import { DEFAULT_FAKE_ROSTER, FakeAgentTabs, type FakeAgentTabSeed, type FakeOpenedAgentTab, type FakeSentAgentText, type FakeSession } from "./agent-tabs.js";
 import { booleanParam, CallError, paramsObject, requestPath, requireAllowedTarget, stringParam } from "./params.js";
 import { controlPath, Workspace } from "./workspace.js";
 
@@ -804,6 +804,17 @@ export class FakeHost {
     return [...this.agentTabModel.focused];
   }
 
+  /** Every text `agentTabs.sendText` submitted to an agent, in order: `{ tabId, text }`. */
+  get sentAgentTexts(): FakeSentAgentText[] {
+    return structuredClone(this.agentTabModel.sent);
+  }
+
+  /** The person has unsent text in the agent's input box that cannot be set aside (`true`), or it is
+   *  gone again: `agentTabs.sendText` answers `draft` meanwhile. No event, as in Pomade. */
+  setAgentDraft(tabId: string, draft: boolean): void {
+    this.agentTabModel.setDraft(tabId, draft);
+  }
+
   /** The user renames an agent tab: `agentTab.changed` with `titleSource: "user"`. */
   renameAgentTab(tabId: string, title: string): void {
     this.agentTabModel.rename(tabId, title);
@@ -1290,6 +1301,7 @@ export class FakeHost {
       case "agentTabs.focus":
       case "agentTabs.launch":
       case "agentTabs.resume":
+      case "agentTabs.sendText":
         return this.agentTabModel.dispatch(method, scoped);
       case "api.serve": {
         const methods = this.manifest.api ?? [];

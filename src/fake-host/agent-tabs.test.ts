@@ -195,10 +195,39 @@ describe("agent tabs in the fake host", () => {
     ]);
   });
 
+  it("sendText records the message; the tab in front and the active project stay", async () => {
+    const { host, fake } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s1", state: "working" }] });
+    expect(await host.agentTabs.sendText({ tabId: "t1", text: "One\nTwo" })).toEqual({ sent: true });
+    expect(await host.agentTabs.sendText({ tabId: "t1", text: "Three", sessionId: "s1" })).toEqual({ sent: true });
+    expect(fake.sentAgentTexts).toEqual([{ tabId: "t1", text: "One\nTwo" }, { tabId: "t1", text: "Three" }]);
+    expect(fake.focusedAgentTabs).toEqual([]);
+    expect(fake.activeProject.id).toBe("p-alpha");
+  });
+
+  it("sendText says why nothing was sent: exited, other-session (also when the session is not known), needs-you, draft; a closed tab is not-found", async () => {
+    const { host, fake } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude" }] });
+    const send = (sessionId?: string) => host.agentTabs.sendText({ tabId: "t1", text: "Go", ...(sessionId ? { sessionId } : {}) });
+    expect(await send("s1")).toEqual({ sent: false, reason: "other-session" });
+    fake.updateAgentTab("t1", { sessionId: "s2", state: "needs-you" });
+    expect(await send("s1")).toEqual({ sent: false, reason: "other-session" });
+    expect(await send("s2")).toEqual({ sent: false, reason: "needs-you" });
+    fake.updateAgentTab("t1", { state: "idle" });
+    fake.setAgentDraft("t1", true);
+    expect(await send()).toEqual({ sent: false, reason: "draft" });
+    fake.setAgentDraft("t1", false);
+    fake.updateAgentTab("t1", { state: "exited" });
+    expect(await send("s1")).toEqual({ sent: false, reason: "exited" });
+    fake.closeAgentTab("t1");
+    expect(await codeOf(send())).toBe("not-found");
+    expect(await codeOf(host.agentTabs.sendText({ tabId: "t1", text: " " }))).toBe("invalid-params");
+    expect(fake.sentAgentTexts).toEqual([]);
+  });
+
   it("needs its capabilities", async () => {
     const { host } = await client({}, { ...MANIFEST, capabilities: [] });
     expect(await codeOf(host.agentTabs.list())).toBe("capability-denied");
     expect(await codeOf(host.agentTabs.setTitle("t", "x"))).toBe("capability-denied");
+    expect(await codeOf(host.agentTabs.sendText({ tabId: "t", text: "x" }))).toBe("capability-denied");
     expect(await codeOf(host.agentTabs.launch({ agentId: "claude" }))).toBe("capability-denied");
   });
 });
