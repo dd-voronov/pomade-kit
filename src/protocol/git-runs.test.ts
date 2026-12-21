@@ -5,11 +5,16 @@ import {
   GIT_RUN_EXIT_FAILED,
   GIT_RUN_EXIT_OK,
   GIT_RUN_EXIT_USAGE,
+  GIT_BRANCH_OPS,
+  GIT_RUN_OPS,
+  isGitBranchOutput,
+  isGitBranchResult,
   isGitRunOutput,
   isGitRunResult,
   JOB_NAME_MAX_LENGTH,
   REPO_JOBS_APP_ID,
   REPO_JOBS_METHOD,
+  type GitBranchResult,
   type GitRunResult,
 } from "./index.js";
 
@@ -68,6 +73,72 @@ describe("pomade-git --json output", () => {
     expect(isGitRunOutput({ op: "commit-push", job: null, at: "x", results: [{ ...result, op: "merge" }] })).toBe(false);
     expect(isGitRunOutput({ op: "commit-push", job: 3, at: "x", results: [] })).toBe(false);
     expect(isGitRunOutput({ op: "commit-push", job: null, results: [] })).toBe(false);
+  });
+});
+
+describe("pomade-git branches and worktrees", () => {
+  const merged: GitBranchResult = {
+    repo: "QuizLab",
+    path: "/ws/QuizLab",
+    op: "merge",
+    status: "done",
+    reason: null,
+    steps: [
+      { step: "agents", outcome: "done", detail: "no agent working here" },
+      { step: "merge", outcome: "done", detail: "landed on main as 1 commit" },
+    ],
+    commit: "a".repeat(40),
+    branch: "fix",
+    worktree: "/ws/QuizLab/.pomade/worktrees/QuizLab/fix",
+    conflicts: [],
+    list: null,
+  };
+  const entry = { branch: "fix", tip: "b".repeat(40), worktree: null, current: false, ahead: 1, behind: 0, uncommitted: 0, landed: false, agents: ["claude"] };
+  const list = { main: "main", checkout: { branch: "main", uncommitted: 0, agents: [] as string[] }, branches: [entry, { ...entry, branch: null }] };
+  const listed = { ...merged, op: "list", steps: [], commit: null, branch: null, worktree: null, list };
+
+  it("a scheduler's operations stay the whole-repo ones", () => {
+    expect(GIT_RUN_OPS).toEqual(["commit-push", "pull", "push", "fetch"]);
+    expect(GIT_RUN_OPS.filter((op) => (GIT_BRANCH_OPS as readonly string[]).includes(op))).toEqual([]);
+  });
+
+  it("accepts well-formed results and outputs", () => {
+    expect(isGitBranchResult(merged)).toBe(true);
+    expect(isGitBranchResult({ ...merged, status: "failed", reason: "conflict", commit: null, conflicts: ["notes.md"] })).toBe(true);
+    expect(isGitBranchResult(listed)).toBe(true);
+    expect(isGitBranchOutput({ op: "merge", job: null, at: "2026-11-09T13:00:00Z", results: [merged] })).toBe(true);
+    expect(isGitBranchOutput({ op: "list", job: null, at: "2026-11-09T13:00:00Z", results: [listed] })).toBe(true);
+  });
+
+  it.each([
+    [null],
+    [{ ...merged, op: "pull" }],
+    [{ ...merged, status: "ok" }],
+    [{ ...merged, reason: undefined }],
+    [{ ...merged, steps: [{ step: "push", outcome: "done", detail: "" }] }],
+    [{ ...merged, steps: [{ step: "merge", outcome: "done" }] }],
+    [{ ...merged, commit: undefined }],
+    [{ ...merged, branch: 1 }],
+    [{ ...merged, worktree: undefined }],
+    [{ ...merged, conflicts: [1] }],
+    [{ ...merged, conflicts: undefined }],
+    [{ ...merged, list: undefined }],
+    [{ ...listed, list: { ...list, main: undefined } }],
+    [{ ...listed, list: { ...list, checkout: { branch: "main", uncommitted: -1, agents: [] } } }],
+    [{ ...listed, list: { ...list, checkout: { branch: "main", uncommitted: 0 } } }],
+    [{ ...listed, list: { ...list, branches: [{ ...entry, ahead: 1.5 }] } }],
+    [{ ...listed, list: { ...list, branches: [{ ...entry, landed: "yes" }] } }],
+    [{ ...listed, list: { ...list, branches: [{ ...entry, agents: undefined }] } }],
+  ])("refuses a malformed result: %j", (r) => {
+    expect(isGitBranchResult(r)).toBe(false);
+  });
+
+  it("the two families never pass for each other", () => {
+    expect(isGitRunResult(merged)).toBe(false);
+    expect(isGitBranchResult(result)).toBe(false);
+    expect(isGitBranchOutput({ op: "pull", job: null, at: "x", results: [] })).toBe(false);
+    expect(isGitBranchOutput({ op: "merge", job: null, at: "x", results: [result] })).toBe(false);
+    expect(isGitBranchOutput({ op: "merge", job: 3, at: "x", results: [] })).toBe(false);
   });
 });
 

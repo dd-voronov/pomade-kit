@@ -506,6 +506,15 @@ path } }` → `{ jobs: RepoJob[] }` (`{ id, name, operation, schedule, nextRun, 
 Pomade's repo row reads it through the broker, `checkRepoJobs` drops a malformed job, and no
 answer means no row.
 
+Its operations on branches and worktrees (`GIT_BRANCH_OPS`: `worktree`, `rebase`, `merge`, `remove`,
+`list`) print `GitBranchOutput` instead (`{ op, job, at, results: GitBranchResult[] }`). A result has the
+same `repo, path, op, status, reason, steps, commit`, and always `branch`, `worktree` (the folder made,
+removed, or holding the branch; `null` = none), `conflicts` (the files that conflicted, `[]` otherwise) and
+`list` (`null` but for `list`: `{ main, checkout: { branch, uncommitted, agents }, branches:
+GitBranchEntry[] }`, each entry `{ branch, tip, worktree, current, ahead, behind, uncommitted, landed,
+agents }`). `isGitBranchOutput` / `isGitBranchResult` check one. `GIT_RUN_OPS` stays the list a scheduler
+can target.
+
 A job name given to `pomade-git --job` is one line, at most `JOB_NAME_MAX_LENGTH` (100) characters.
 The command's exit code is `GIT_RUN_EXIT_OK` (0: every repo done or skipped), `GIT_RUN_EXIT_FAILED`
 (1: a repo failed) or `GIT_RUN_EXIT_USAGE` (2: the command line was wrong, nothing ran).

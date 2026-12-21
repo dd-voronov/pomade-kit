@@ -3,7 +3,8 @@
 // `pomade-runner` for a repo row (`jobs.forRepo`, PLATFORM rule 7: no answer, no row). Shared by
 // Pomade, Runner and test stand-ins.
 
-/** The operations `pomade-git` runs. */
+/** The operations `pomade-git` runs on a whole repo — what a scheduler can target. The operations on
+ *  branches and worktrees are `GitBranchOp`. */
 export type GitRunOp = "commit-push" | "pull" | "push" | "fetch";
 
 export const GIT_RUN_OPS: readonly GitRunOp[] = ["commit-push", "pull", "push", "fetch"];
@@ -101,6 +102,162 @@ export function isGitRunOutput(o: unknown): o is GitRunOutput {
     typeof o.at === "string" &&
     Array.isArray(o.results) &&
     o.results.every(isGitRunResult)
+  );
+}
+
+// ── Branches and worktrees ────────────────────────────────────────────────────
+
+/** The operations `pomade-git` runs on branches and worktrees (pomade:T-386): `worktree` checks a
+ *  branch out in a new folder, `rebase` puts a branch on top of main, `merge` lands it on main,
+ *  `remove` deletes a landed branch with its worktree, `list` reads them all. */
+export type GitBranchOp = "worktree" | "rebase" | "merge" | "remove" | "list";
+
+export const GIT_BRANCH_OPS: readonly GitBranchOp[] = ["worktree", "rebase", "merge", "remove", "list"];
+
+export type GitBranchStepName = "agents" | "worktree" | "rebase" | "merge" | "branch" | "list";
+
+export const GIT_BRANCH_STEP_NAMES: readonly GitBranchStepName[] = ["agents", "worktree", "rebase", "merge", "branch", "list"];
+
+export interface GitBranchStep {
+  step: GitBranchStepName;
+  outcome: GitRunStatus;
+  /** What happened, in words. */
+  detail: string;
+}
+
+/** One local branch, or a worktree on a detached HEAD, as `list` reports it. */
+export interface GitBranchEntry {
+  /** Null for a worktree on a detached HEAD. */
+  branch: string | null;
+  /** Its newest commit (full hash). */
+  tip: string;
+  /** Its worktree's folder (absolute); null when no worktree holds it. */
+  worktree: string | null;
+  /** The repo's own checkout is on it. */
+  current: boolean;
+  /** Commits it has that main does not. */
+  ahead: number;
+  /** Commits main has that it does not. */
+  behind: number;
+  /** Uncommitted changes in the checkout that holds it, untracked files included (0 with none). */
+  uncommitted: number;
+  /** Its work is in main by a verified landing: `remove` takes it. True also for a branch that has
+   *  no commit of its own yet. */
+  landed: boolean;
+  /** Ids of the agents that hold it now, not counting the one that asked: `merge`, `rebase` and
+   *  `remove` wait for them. */
+  agents: string[];
+}
+
+/** What `list` found in one repo. */
+export interface GitBranchList {
+  /** The branch work lands on: `main`, else `master`; null when the repo has neither. */
+  main: string | null;
+  /** The repo's own checkout, where `merge` lands: its branch (null = detached), its uncommitted
+   *  changes and the ids of the agents working in it, not counting the one that asked. */
+  checkout: { branch: string | null; uncommitted: number; agents: string[] };
+  /** Every local branch but main, and every worktree on a detached HEAD, most recent first. */
+  branches: GitBranchEntry[];
+}
+
+/** One repo's result of a `GitBranchOp`. */
+export interface GitBranchResult {
+  /** The repo's name (its own checkout's folder name, also when a worktree of it was named). */
+  repo: string;
+  /** Its own checkout's absolute path (the real path); "" when the argument is no repo. */
+  path: string;
+  op: GitBranchOp;
+  status: GitRunStatus;
+  /** Why it was skipped or failed, in words; null when done. */
+  reason: string | null;
+  steps: GitBranchStep[];
+  /** `merge`: the commit that landed the branch on main (full hash). Null otherwise. */
+  commit: string | null;
+  /** The local branch the run was for; null for `list`. */
+  branch: string | null;
+  /** The branch's worktree folder: the one `worktree` made, the one `remove` removed, the one that
+   *  holds the branch for `merge` and `rebase`. Null when there is none. */
+  worktree: string | null;
+  /** The files that conflicted (relative to the repo's root), when that is why it failed. */
+  conflicts: string[];
+  /** What `list` found; null for the others, and when it failed. */
+  list: GitBranchList | null;
+}
+
+/** What `pomade-git <GitBranchOp> … --json` prints: one result (`list`: one per repo argument). */
+export interface GitBranchOutput {
+  op: GitBranchOp;
+  job: string | null;
+  /** When the run started (ISO 8601). */
+  at: string;
+  results: GitBranchResult[];
+}
+
+const isText = (v: unknown): v is string => typeof v === "string";
+const isTextOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
+const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText);
+const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+
+function isBranchStep(s: unknown): s is GitBranchStep {
+  return isObj(s) && has(GIT_BRANCH_STEP_NAMES, s.step) && has(GIT_RUN_STATUSES, s.outcome) && isText(s.detail);
+}
+
+function isBranchEntry(b: unknown): b is GitBranchEntry {
+  return (
+    isObj(b) &&
+    isTextOrNull(b.branch) &&
+    isText(b.tip) &&
+    isTextOrNull(b.worktree) &&
+    typeof b.current === "boolean" &&
+    isCount(b.ahead) &&
+    isCount(b.behind) &&
+    isCount(b.uncommitted) &&
+    typeof b.landed === "boolean" &&
+    isTexts(b.agents)
+  );
+}
+
+function isBranchList(l: unknown): l is GitBranchList {
+  return (
+    isObj(l) &&
+    isTextOrNull(l.main) &&
+    isObj(l.checkout) &&
+    isTextOrNull(l.checkout.branch) &&
+    isCount(l.checkout.uncommitted) &&
+    isTexts(l.checkout.agents) &&
+    Array.isArray(l.branches) &&
+    l.branches.every(isBranchEntry)
+  );
+}
+
+/** True for a well-formed `GitBranchResult`. */
+export function isGitBranchResult(r: unknown): r is GitBranchResult {
+  return (
+    isObj(r) &&
+    isText(r.repo) &&
+    isText(r.path) &&
+    has(GIT_BRANCH_OPS, r.op) &&
+    has(GIT_RUN_STATUSES, r.status) &&
+    isTextOrNull(r.reason) &&
+    Array.isArray(r.steps) &&
+    r.steps.every(isBranchStep) &&
+    isTextOrNull(r.commit) &&
+    isTextOrNull(r.branch) &&
+    isTextOrNull(r.worktree) &&
+    isTexts(r.conflicts) &&
+    (r.list === null || isBranchList(r.list))
+  );
+}
+
+/** True for a well-formed `--json` output of a `GitBranchOp`. */
+export function isGitBranchOutput(o: unknown): o is GitBranchOutput {
+  return (
+    isObj(o) &&
+    has(GIT_BRANCH_OPS, o.op) &&
+    isTextOrNull(o.job) &&
+    isText(o.at) &&
+    Array.isArray(o.results) &&
+    o.results.every(isGitBranchResult)
   );
 }
 
