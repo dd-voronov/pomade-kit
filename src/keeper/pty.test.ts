@@ -67,7 +67,10 @@ describe("the keeper's PTYs", { timeout: 30_000 }, () => {
     const { socketPath, dir } = await keeperInProcess();
     const owner = await connect(socketPath);
     const base = ptys();
-    await owner.k.spawn({ id: "nohup", title: "nohup", command: "(trap '' HUP; exec sleep 30) & echo $! > bg.pid; echo started", cwd: dir });
+    // The child ignores the hang-up from its first instruction on: the shell ignores it before the
+    // fork, and an ignored signal stays ignored in the child and across its exec. A child that set
+    // the trap itself could be hung up before it ran it, when the program ends first.
+    await owner.k.spawn({ id: "nohup", title: "nohup", command: "trap '' HUP; sleep 30 & echo $! > bg.pid; echo started", cwd: dir });
     await waitFor(async () => (await owner.k.list())[0]?.state === "exited", "the program to end");
     const child = Number(readFileSync(join(dir, "bg.pid"), "utf8").trim());
     onCleanup(() => {
