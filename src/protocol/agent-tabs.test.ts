@@ -63,6 +63,35 @@ describe("agentTabs params", () => {
     }
   });
 
+  it("background: true is kept, false is the default and dropped, anything else is refused — on launch and resume", () => {
+    const resume = { agentId: "claude", sessionId: "s1" };
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", background: true })).toEqual({ ok: true, params: { agentId: "claude", background: true } });
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, background: true })).toEqual({ ok: true, params: { ...resume, background: true } });
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", background: false })).toEqual({ ok: true, params: { agentId: "claude" } });
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, background: false })).toEqual({ ok: true, params: resume });
+    for (const background of ["true", 1, null, {}]) {
+      expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", background })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+      expect(parseAgentTabsParams("agentTabs.resume", { ...resume, background })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    }
+  });
+
+  it("cwd: a worktree folder under .pomade is accepted, any other path there is refused", () => {
+    const calls = (cwd: string) => [
+      parseAgentTabsParams("agentTabs.launch", { agentId: "claude", cwd }),
+      parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "s1", cwd }),
+    ];
+    for (const { cwd, path } of [
+      { cwd: ".pomade/worktrees/quizlab/new-quiz", path: ".pomade/worktrees/quizlab/new-quiz" },
+      { cwd: "./.pomade/worktrees/libs/core/new-quiz/src/", path: ".pomade/worktrees/libs/core/new-quiz/src" },
+      { cwd: "Projects/quizlab/.pomade/worktrees/quizlab/new-quiz", path: "Projects/quizlab/.pomade/worktrees/quizlab/new-quiz" },
+    ]) {
+      for (const r of calls(cwd)) expect(r).toMatchObject({ ok: true, params: { cwd: path } });
+    }
+    for (const cwd of [".pomade", ".pomade/state", ".pomade/worktrees", ".pomade/worktrees/quizlab", ".pomade/worktrees/a/../../state/x", ".pomade/worktrees-old/a/b", ".POMADE/worktrees/a/b"]) {
+      for (const r of calls(cwd)) expect(r).toMatchObject({ ok: false, error: { code: "capability-denied" } });
+    }
+  });
+
   it("resume: agent and session ids", () => {
     expect(parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "1111-aa", cwd: "" })).toEqual({
       ok: true,

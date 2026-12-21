@@ -56,6 +56,21 @@ export function isPomadeFolderPath(path: string): boolean {
   return first.toLowerCase() === POMADE_FOLDER;
 }
 
+/** Where Pomade puts the Workspace project's git worktrees: `<repo>/<branch>` folders below it. */
+export const POMADE_WORKTREES_FOLDER = `${POMADE_FOLDER}/worktrees`;
+
+/**
+ * True when a normalized workspace-relative path can be a git worktree Pomade made for the Workspace
+ * project, or lie inside one: `.pomade/worktrees/<repo>/<branch>`, spelled exactly so. The one part of
+ * the `.pomade` folder an agent may be started in (`agentTabs.launch` / `resume` `cwd`); whether a
+ * worktree is really there is the host's check. Other projects' worktrees are not under the
+ * workspace's own `.pomade` folder, so no rule stops them.
+ */
+export function isPomadeWorktreePath(path: string): boolean {
+  if (!path.startsWith(`${POMADE_WORKTREES_FOLDER}/`)) return false;
+  return path.slice(POMADE_WORKTREES_FOLDER.length + 1).split("/").length >= 2;
+}
+
 /** The refusal message for a path inside the workspace's `.pomade` folder. */
 export function pomadeFolderMessage(path: string): string {
   return `${JSON.stringify(path)} is inside the workspace's ${POMADE_FOLDER} folder, which apps cannot use`;

@@ -278,9 +278,11 @@ export interface HostClient {
     setTitle(tabId: string, title: string | null): Promise<void>;
     /** Bring a tab to the front; its project becomes active (`tabs.open`). */
     focus(tabId: string): Promise<void>;
-    /** Start an agent in a new tab (`tabs.open`); resolves with the tab's id. */
+    /** Start an agent in a new tab (`tabs.open`), with `background: true` without bringing it to the front;
+     *  resolves with the tab's id. */
     launch(params: AgentTabsLaunchParams): Promise<AgentTabsOpenResult>;
-    /** Resume a session in a new tab, or focus the tab it is bound to (`tabs.open`); resolves with the tab's id. */
+    /** Resume a session in a new tab, or focus the tab it is bound to (`tabs.open`); with
+     *  `background: true` nothing comes to the front. Resolves with the tab's id. */
     resume(params: AgentTabsResumeParams): Promise<AgentTabsOpenResult>;
   };
   readonly api: {

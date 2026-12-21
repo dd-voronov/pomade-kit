@@ -5,7 +5,10 @@
 
 import {
   DEFAULT_AGENT_MODE,
+  isPomadeFolderPath,
+  parentPath,
   parseAgentTabsParams,
+  pomadeFolderMessage,
   providerModes,
   type AgentTabChange,
   type AgentTabChangedPayload,
@@ -42,6 +45,8 @@ export interface FakeOpenedAgentTab {
   prompt?: string;
   /** Resume only. */
   sessionId?: string;
+  /** Present when the app asked for it: the tab did not come to the front. */
+  background?: true;
 }
 
 /** What the agent tabs need from the fake host. */
@@ -146,11 +151,20 @@ export class FakeAgentTabs {
     return rel === "" ? this.ctx.workspaceRoot : `${this.ctx.workspaceRoot}/${rel}`;
   }
 
+  /** True when `rel` is, or lies inside, a git worktree: a folder holding a `.git` file. */
+  private inWorktree(rel: string): boolean {
+    for (let at = rel; at !== ""; at = parentPath(at)) {
+      if (this.ctx.workspace.kindOf(`${at}/.git`) === "file") return true;
+    }
+    return false;
+  }
+
   private folder(cwd: string | undefined, project: ProjectRef): string {
     const rel = cwd ?? project.root;
     const kind = this.ctx.workspace.kindOf(rel);
     if (rel !== "" && kind === null) throw new CallError("not-found", `${JSON.stringify(rel)} does not exist`);
     if (rel !== "" && kind !== "dir") throw new CallError("io-error", `${JSON.stringify(rel)} is not a folder`);
+    if (isPomadeFolderPath(rel) && !this.inWorktree(rel)) throw new CallError("capability-denied", pomadeFolderMessage(rel));
     return rel;
   }
 
@@ -159,7 +173,7 @@ export class FakeAgentTabs {
     const tab = { ...this.fresh(record.agentId, record.projectId, tabId, this.absolute(record.cwd)), sessionId: record.sessionId ?? null };
     this.tabs.push(tab);
     this.opened.push({ kind: "agent", tabId, ...record });
-    this.ctx.activate(record.projectId);
+    if (!record.background) this.ctx.activate(record.projectId);
     this.ctx.publish({ tab: { ...tab }, changes: ["opened"] });
     return tabId;
   }
@@ -191,7 +205,7 @@ export class FakeAgentTabs {
         return {};
       }
       case "agentTabs.launch": {
-        const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; prompt?: string };
+        const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; prompt?: string; background?: true };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
         const mode = p.mode ?? DEFAULT_AGENT_MODE;
@@ -200,22 +214,24 @@ export class FakeAgentTabs {
         }
         const project = this.ctx.project(p.projectId);
         const cwd = this.folder(p.cwd, project);
-        return { tabId: this.open({ projectId: project.id, agentId: agent.id, cwd, mode, ...(p.prompt !== undefined ? { prompt: p.prompt } : {}) }) };
+        return { tabId: this.open({ projectId: project.id, agentId: agent.id, cwd, mode, ...(p.prompt !== undefined ? { prompt: p.prompt } : {}), ...(p.background ? { background: true } : {}) }) };
       }
       case "agentTabs.resume": {
-        const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string };
+        const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string; background?: true };
         if (!this.roster.some((a) => a.id === p.agentId)) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
         const project = this.ctx.project(p.projectId);
         const cwd = this.folder(p.cwd, project);
         const bound = this.tabs.find((t) => t.agentId === p.agentId && t.sessionId === p.sessionId && t.state !== "exited");
         if (bound) {
-          this.ctx.activate(bound.projectId);
-          this.focused.push(bound.tabId);
+          if (!p.background) {
+            this.ctx.activate(bound.projectId);
+            this.focused.push(bound.tabId);
+          }
           return { tabId: bound.tabId };
         }
         const known = this.sessions.some((s) => s.agentId === p.agentId && s.sessionId === p.sessionId && (s.cwd === undefined || s.cwd === cwd));
         if (!known) throw new CallError("not-found", `No session ${JSON.stringify(p.sessionId)} of ${JSON.stringify(p.agentId)} in ${JSON.stringify(cwd)}`);
-        return { tabId: this.open({ projectId: project.id, agentId: p.agentId, cwd, mode: DEFAULT_AGENT_MODE, sessionId: p.sessionId }) };
+        return { tabId: this.open({ projectId: project.id, agentId: p.agentId, cwd, mode: DEFAULT_AGENT_MODE, sessionId: p.sessionId, ...(p.background ? { background: true } : {}) }) };
       }
     }
   }

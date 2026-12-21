@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseName, isInside, isPomadeFolderPath, joinPath, normalizeWorkspacePath, parentPath } from "./paths.js";
+import { baseName, isInside, isPomadeFolderPath, isPomadeWorktreePath, joinPath, normalizeWorkspacePath, parentPath } from "./paths.js";
 
 describe("normalizeWorkspacePath", () => {
   it.each([
@@ -64,4 +64,16 @@ describe("isPomadeFolderPath", () => {
     const n = normalizeWorkspacePath("Projects/../.pomade/workspace.json");
     expect(n.ok && isPomadeFolderPath(n.path)).toBe(true);
   });
+});
+
+describe("isPomadeWorktreePath", () => {
+  it.each([".pomade/worktrees/quizlab/new-quiz", ".pomade/worktrees/libs/core/new-quiz", ".pomade/worktrees/quizlab/new-quiz/src"])("%j can be one", (path) => {
+    expect(isPomadeWorktreePath(path)).toBe(true);
+  });
+  it.each(["", ".pomade", ".pomade/worktrees", ".pomade/worktrees/quizlab", ".pomade/worktrees-old/a/b", ".POMADE/worktrees/a/b", ".pomade/state/a/b", "Projects/quizlab/.pomade/worktrees/a/b"])(
+    "%j is not one",
+    (path) => {
+      expect(isPomadeWorktreePath(path)).toBe(false);
+    },
+  );
 });

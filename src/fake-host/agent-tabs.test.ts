@@ -121,6 +121,44 @@ describe("agent tabs in the fake host", () => {
     expect(await codeOf(host.agentTabs.resume({ agentId: "claude", sessionId: "s-none" }))).toBe("not-found");
   });
 
+  it("background: launch and resume open the tab, or return the bound one, and nothing comes to the front", async () => {
+    const { host, fake } = await client({
+      sessions: [{ agentId: "claude", sessionId: "s-old" }],
+      agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s-live", state: "idle" }],
+    });
+    const front = fake.activeProject.id;
+    const heard = await changes(host);
+    const a = await host.agentTabs.launch({ agentId: "claude", projectId: "p-beta", prompt: "Go", background: true });
+    const b = await host.agentTabs.resume({ agentId: "claude", sessionId: "s-old", projectId: "p-beta", background: true });
+    expect(await host.agentTabs.resume({ agentId: "claude", sessionId: "s-live", background: true })).toEqual({ tabId: "t1" });
+    await tick();
+    expect(front).not.toBe("p-beta");
+    expect(fake.activeProject.id).toBe(front);
+    expect(fake.focusedAgentTabs).toEqual([]);
+    expect(fake.openedAgentTabs).toEqual([
+      { kind: "agent", tabId: a.tabId, projectId: "p-beta", agentId: "claude", cwd: "Projects/beta", mode: "normal", prompt: "Go", background: true },
+      { kind: "agent", tabId: b.tabId, projectId: "p-beta", agentId: "claude", cwd: "Projects/beta", mode: "normal", sessionId: "s-old", background: true },
+    ]);
+    expect(heard.map((h) => [h.tab.tabId, h.changes])).toEqual([
+      [a.tabId, ["opened"]],
+      [b.tabId, ["opened"]],
+    ]);
+  });
+
+  it("cwd may be a worktree under .pomade: a folder there without a .git file is refused, a missing one is not found", async () => {
+    const { host, fake } = await client();
+    fake.writeFile(".pomade/worktrees/quizlab/new-quiz/.git", "gitdir: /fake/workspace/quizlab/.git/worktrees/new-quiz");
+    fake.writeFile(".pomade/worktrees/quizlab/new-quiz/src/main.ts", "");
+    fake.writeFile(".pomade/worktrees/quizlab/plain/notes.md", "");
+    for (const cwd of [".pomade/worktrees/quizlab/new-quiz", ".pomade/worktrees/quizlab/new-quiz/src"]) {
+      await host.agentTabs.launch({ agentId: "claude", cwd });
+      expect(fake.openedAgentTabs.at(-1)?.cwd).toBe(cwd);
+    }
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", cwd: ".pomade/worktrees/quizlab/plain" }))).toBe("capability-denied");
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", cwd: ".pomade/worktrees/quizlab/gone" }))).toBe("not-found");
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", cwd: ".pomade/state" }))).toBe("capability-denied");
+  });
+
   it("focus switches to the tab's project; updates and closes are heard with what changed", async () => {
     const { host, fake } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude" }] });
     const heard = await changes(host);

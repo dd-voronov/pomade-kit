@@ -3,7 +3,7 @@
 // or resume a session in a tab. Also the roster an agents app serves to Pomade (`roster.list`,
 // PLATFORM rule 7: Pomade falls back to its own folder scan). Shared by Pomade and the fake host.
 
-import { isPomadeFolderPath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
+import { isPomadeFolderPath, isPomadeWorktreePath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
 import type { ErrorPayload } from "./types.js";
 
 /** What the agent in a tab is doing. `working`: on a turn; `needs-you`: waiting at a permission or
@@ -99,23 +99,29 @@ export interface AgentTabsFocusParams {
 export interface AgentTabsLaunchParams {
   /** The roster id. */
   agentId: string;
-  /** The project whose tab strip gets the tab; default the active project. Pomade switches to it. */
+  /** The project whose tab strip gets the tab; default the active project. Pomade switches to it, unless `background`. */
   projectId?: string;
-  /** A folder, workspace-relative; default the project's folder (the workspace root for the Workspace scope). */
+  /** A folder, workspace-relative; default the project's folder (the workspace root for the Workspace
+   *  scope). A git worktree Pomade made under the workspace's `.pomade/worktrees` is accepted too. */
   cwd?: string;
   /** A mode the roster lists for the agent; default `"normal"`. */
   mode?: string;
   /** The first prompt, submitted once the agent is ready. */
   prompt?: string;
+  /** `true`: the tab opens without coming to the front — the active project, the active tab and the
+   *  keyboard focus stay as they are. Default `false`. */
+  background?: boolean;
 }
 
-/** `agentTabs.resume` — resume a session in a new tab, or focus the tab it is already bound to. */
+/** `agentTabs.resume` — resume a session in a new tab, or focus the tab it is already bound to (`background`: only return it). */
 export interface AgentTabsResumeParams {
   agentId: string;
   sessionId: string;
   projectId?: string;
-  /** The folder the session ran in, workspace-relative; default the project's folder. */
+  /** The folder the session ran in, workspace-relative; default the project's folder. As for `launch`. */
   cwd?: string;
+  /** `true`: as for `launch`; a tab already bound to the session is returned without being focused. */
+  background?: boolean;
 }
 
 export interface AgentTabsOpenResult {
@@ -178,13 +184,18 @@ function folder(o: Record<string, unknown>): { cwd?: string } {
   if (raw.includes("\0")) fail("invalid-params", '"cwd" must not contain NUL');
   const n = normalizeWorkspacePath(raw);
   if (!n.ok) fail("outside-workspace", `${JSON.stringify(raw)} is outside the workspace`);
-  if (isPomadeFolderPath(n.path)) fail("capability-denied", pomadeFolderMessage(raw));
+  if (isPomadeFolderPath(n.path) && !isPomadeWorktreePath(n.path)) fail("capability-denied", pomadeFolderMessage(raw));
   return { cwd: n.path };
 }
 
 function project(o: Record<string, unknown>): { projectId?: string } {
   const projectId = optionalStr(o, "projectId");
   return projectId === undefined ? {} : { projectId };
+}
+
+function background(o: Record<string, unknown>): { background?: true } {
+  if (o.background !== undefined && typeof o.background !== "boolean") fail("invalid-params", '"background" must be a boolean');
+  return o.background === true ? { background: true } : {};
 }
 
 /** A title to set: trimmed, one line, 1–`AGENT_TAB_TITLE_MAX` characters; or `null`. A problem as a message. */
@@ -228,13 +239,13 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
             if (prompt.trim() === "") fail("invalid-params", '"prompt" must not be empty');
             if (prompt.length > AGENT_PROMPT_MAX) fail("invalid-params", `"prompt" must be at most ${AGENT_PROMPT_MAX} characters`);
           }
-          return { agentId, ...project(o), ...folder(o), ...mode, ...(prompt !== undefined ? { prompt } : {}) };
+          return { agentId, ...project(o), ...folder(o), ...mode, ...(prompt !== undefined ? { prompt } : {}), ...background(o) };
         }
         case "agentTabs.resume": {
           const agentId = id(o, "agentId");
           const sessionId = str(o, "sessionId");
           if (!SESSION_ID_RE.test(sessionId)) fail("invalid-params", '"sessionId" must be a session id (letters, digits, ".", "_", ":", "-")');
-          return { agentId, sessionId, ...project(o), ...folder(o) };
+          return { agentId, sessionId, ...project(o), ...folder(o), ...background(o) };
         }
       }
     })();
