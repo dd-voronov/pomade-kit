@@ -23,6 +23,7 @@
   "exclude": [
     "src/**/*.test.ts",
     "src/**/test-helpers.ts",
-    "src/fake-host/node/**"
+    "src/fake-host/node/**",
+    "src/cards/node/**"
   ]
 }

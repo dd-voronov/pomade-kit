@@ -1,9 +1,29 @@
-import { LIVE_ATTACHMENT_LABEL_MAX } from "../../shared/cards.js";
+import {
+  ALLOWANCE_READER_COMMAND_MAX,
+  allowanceReaderCommandSchema,
+  readerSheetItem,
+} from "../../shared/allowanceReader.js";
+import type { CardFile } from "../../shared/cardFiles.js";
+import { type AgentEffect, type CardPicture, LIVE_ATTACHMENT_LABEL_MAX } from "../../shared/cards.js";
 import { servedNumber } from "../../shared/i18n/format.js";
-import { PLAN_PART_GOAL_MAX } from "../../shared/planParts.js";
-import { type RequiredAction } from "../../shared/requiredActions.js";
+import { integrationSignIn, isIntegrationSignIn } from "../../../local/shared/integrations.js";
+import type { SqlViewName } from "../../shared/personal/contracts.js";
+import { PANEL_READ_NAMES } from "../../shared/personal/manifest.js";
+import { PLAN_PART_GOAL_MAX, type PlanPart } from "../../shared/planParts.js";
+import type { PutOffUntil } from "../../shared/putOff.js";
+import { copiedRequiredActionsSchema, type RequiredAction } from "../../shared/requiredActions.js";
+import {
+  RISK_DIMENSIONS,
+  RISK_WHY_MAX,
+  type RiskDeclaration,
+  riskDeclarationSchema,
+} from "../../shared/risk.js";
+import { settingsPlaceRefusal } from "../../../local/shared/settingsPlaces.js";
+import { isPublishedView, SQL_VIEWS } from "../../shared/sql.js";
 import { TASK_BROWSER_REQUEST_MAX } from "../../shared/taskBrowser.js";
 import { SHORT_TITLE_MAX, SHORT_TITLE_WORDS, TASK_TITLE_MAX } from "../../shared/taskTitle.js";
+import { cutText } from "../../shared/textCut.js";
+import { zodRefusal } from "../../shared/zodRefusal.js";
 import { type Static, type TSchema, Type } from "typebox";
 import { type AppToolWordsMode, appTool } from "../../../local/core/axi/appToolWords.js";
 import { browserCommand } from "../browser/commandWords.js";
@@ -14,7 +34,7 @@ import {
   STEP_TERMINAL_FIELD,
   STEP_WAITS,
 } from "../prompts/requiredActionWords.js";
-import { stringEnum } from "../session/tools.js";
+import { CardRefusedError, type DeclaredAction, type EmittedAction, stringEnum } from "../session/tools.js";
 
 /**
  * The card surface (decision D-9): a custom Pi tool through which an agent
@@ -30,6 +50,138 @@ import { stringEnum } from "../session/tools.js";
  */
 
 export const EMIT_CARD_TOOL_NAME = "emit_card";
+
+const STABLE_CARD_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const STABLE_CARD_ID_MAX = 64;
+
+/**
+ * A declared card action as the tools carry it: `default` is WI-10's
+ * decision shape, `effect` and `danger` P1's effect vocabulary
+ * (`src/shared/cards.ts`). One type for the Pi and Claude tools and the
+ * supervisor's input.
+ */
+export type { EmittedAction } from "../session/tools.js";
+
+/**
+ * The effect parameter as the model passes it, for both tool runtimes:
+ * a flat shape with `confirm` as a plain boolean, normalized to the wire's
+ * `AgentEffect` (settle | open; the host kind is not offered).
+ */
+export type EffectParam =
+  | { kind: "settle"; mode: "discard"; confirm?: boolean; proceed_with_open?: boolean }
+  | {
+      kind: "merge";
+      after: "close" | "continue";
+      review?: string;
+      asks_first?: string;
+      proceed_with_open?: boolean;
+    }
+  | { kind: "request_write"; ask: string }
+  | {
+      kind: "open";
+      target: "settings" | "subscriptions" | "projects" | "browser" | "wrapped";
+      sign_in?: string;
+      folder?: boolean;
+      reader_account?: string;
+      reader_command?: string;
+      section?: string;
+      item?: string;
+    };
+
+/**
+ * An open effect's `sign_in` as Integrations starts it: a host, a kind and
+ * host (`github-enterprise:code.example.com`) or a kind that signs in by its
+ * name, with GitHub's kind name sent as github.com (`integrationSignIn`).
+ * Anything else would reach Integrations as an address and open a key form
+ * for it, so the model hears why instead.
+ */
+function signInOf(signIn: string): string {
+  const named = integrationSignIn(signIn.trim().toLowerCase());
+  if (!isIntegrationSignIn(named))
+    throw new Error(
+      `sign_in "${signIn}" names no sign-in: give a host such as github.com or gitlab.example.com, a kind and host such as github-enterprise:code.example.com, or gitlab, bitbucket, github-enterprise or google.`,
+    );
+  return named;
+}
+
+/**
+ * A crewmate's reader for an account's allowance reader sheet (docs/quota.md,
+ * "Offering a reader"): the button opens Settings -> Intelligence on that
+ * sheet with the command filled in, and only the captain's Save sets it.
+ */
+function readerFill(effect: Extract<EffectParam, { kind: "open" }>): {
+  item?: string;
+  readerCommand?: string;
+} {
+  const account = effect.reader_account?.trim();
+  const command = effect.reader_command;
+  if (!account && command === undefined) return {};
+  if (!account || command === undefined || effect.target !== "subscriptions")
+    throw new Error(
+      "reader_account and reader_command go together, with target subscriptions: they open that account's allowance reader sheet filled in.",
+    );
+  const parsed = allowanceReaderCommandSchema.safeParse(command);
+  if (!parsed.success)
+    throw new Error(
+      `reader_command must be one command line of at most ${ALLOWANCE_READER_COMMAND_MAX} characters.`,
+    );
+  return { item: readerSheetItem(account), readerCommand: parsed.data };
+}
+
+/**
+ * The Settings row a button opens (docs/card-authoring.md, "Actions and
+ * effects"): a section and one row there, from the shared list of places,
+ * so the model hears which names pass rather than a button that opens
+ * Settings somewhere else.
+ */
+function settingsPlace(effect: Extract<EffectParam, { kind: "open" }>): {
+  section?: string;
+  item?: string;
+} {
+  const section = effect.section?.trim();
+  const item = effect.item?.trim();
+  if (!section && !item) return {};
+  if (!section || effect.target !== "settings")
+    throw new Error(
+      "section and item go with target settings: section names the Settings section, and item one row there.",
+    );
+  const refusal = settingsPlaceRefusal(section, item);
+  if (refusal) throw new Error(refusal);
+  return { section, ...(item ? { item } : {}) };
+}
+
+export function agentEffect(effect: EffectParam): AgentEffect {
+  if (effect.kind === "open") {
+    if (effect.folder && effect.target !== "projects")
+      throw new Error("folder true goes with target projects: it makes a Choose folder button.");
+    return {
+      kind: "open",
+      target: effect.target,
+      ...(effect.sign_in ? { signIn: signInOf(effect.sign_in) } : {}),
+      ...(effect.folder ? { folder: true as const } : {}),
+      ...readerFill(effect),
+      ...settingsPlace(effect),
+    };
+  }
+  if (effect.kind === "merge") {
+    return {
+      kind: "merge",
+      after: effect.after,
+      ...(effect.review ? { review: effect.review } : {}),
+      ...(effect.asks_first?.trim() ? { asksFirst: cutText(effect.asks_first.trim(), 400) } : {}),
+      ...(effect.proceed_with_open ? { proceedWithOpen: true } : {}),
+    };
+  }
+  if (effect.kind === "request_write") {
+    return { kind: "request_write", ask: effect.ask };
+  }
+  return {
+    kind: "settle",
+    mode: effect.mode,
+    ...(effect.confirm ? { confirm: true } : {}),
+    ...(effect.proceed_with_open ? { proceedWithOpen: true } : {}),
+  };
+}
 
 /**
  * A put-off as the model passes it ("Not until…", INF-3846 piece 3): flat,
@@ -47,6 +199,192 @@ export type UntilParam = {
   event?: string;
   filter?: Record<string, string>;
 };
+
+export function putOffUntil(until: UntilParam): PutOffUntil {
+  if (until.kind === "close") return { kind: "close", task: until.task?.trim() ?? "" };
+  if (until.kind === "date") return { kind: "date", at: Date.parse(until.at ?? "") };
+  if (until.kind === "event")
+    return {
+      kind: "event",
+      integration: until.integration?.trim() ?? "",
+      event: until.event?.trim() ?? "",
+      ...(until.filter ? { filter: until.filter } : {}),
+    };
+  return { kind: "word" };
+}
+
+/**
+ * The emit_card action parameter's own fields, shared by the Pi and Claude
+ * tools. A crewmate's action may come without a label (`DeclaredAction`).
+ */
+export function emittedAction(action: {
+  id: string;
+  label?: string;
+  default?: boolean;
+  effect?: EffectParam;
+  danger?: boolean;
+  declines?: boolean;
+  until?: UntilParam;
+}): DeclaredAction {
+  return {
+    id: action.id,
+    ...(action.label !== undefined ? { label: action.label } : {}),
+    ...(action.default ? { default: true } : {}),
+    ...(action.effect ? { effect: agentEffect(action.effect) } : {}),
+    ...(action.danger ? { danger: true } : {}),
+    ...(action.declines ? { declines: true } : {}),
+    ...(action.until ? { until: putOffUntil(action.until) } : {}),
+  };
+}
+
+/** One card shape (ruling D1 a): the emitter declares no kind. */
+export type EmittedCard = {
+  title: string;
+  body: string;
+  /** A completion from the current saved change story; resolved by the home before any card lint. */
+  presentationRevision?: number;
+  /** The crewmate's summary of what changed since the captain's last merge card (`since_seen`). */
+  sinceSeen?: string;
+  actions: EmittedAction[];
+  id?: string;
+  /**
+   * The task the card is about (task-system P1, attach first): an answer
+   * about existing work, or a decision gating it - a settle effect needs
+   * it. Consumed at the tool boundary; it does not ride into the rendered
+   * card. Only the Firstmate's schema carries it.
+   */
+  taskId?: string;
+  /** The independent review whose findings the first mate relays; host validates reviewOf. */
+  reviewTaskId?: string;
+  /**
+   * The tasks the card mentions, by id or key (INF-2714): the host links
+   * each one's record to the card's own record as related. The card stays
+   * the first mate's own. Only the Firstmate's schema carries it.
+   */
+  relatedTaskIds?: string[];
+  /**
+   * The pictures the host verified in the body and copied under the task
+   * (card pictures, phase 2): written on the card row, never the bytes.
+   */
+  pictures?: CardPicture[];
+  /**
+   * The files for the captain the host kept where the crewmate runs
+   * (`files`, docs/card-authoring.md "Files for the captain"): references,
+   * never the bytes.
+   */
+  files?: CardFile[];
+  /**
+   * The author's width hint (`width` on the tool): it can only widen what
+   * the body's facts already ask for (`decidedCardWidth`).
+   */
+  width?: "wide" | "full";
+  /** Replies stay shown and arrivals come forward; every choice still closes. */
+  holdsPlace?: boolean;
+  /** The short answer to the captain's reply in this card's thread, posted beside a revision. */
+  reply?: string;
+  /**
+   * The label of the button that opens the crewmate's task browser
+   * (`browser_button`, only on a task that has one): the host resolves it
+   * into the card's live attachment, or refuses the card.
+   */
+  browserButton?: string;
+  /**
+   * The HTML file in the crewmate's task's project that its browser button
+   * opens (`browser_page`, only beside `browser_button`): the host checks it
+   * and turns the button into the card's page from the project, or refuses
+   * the card.
+   */
+  browserPage?: string;
+  /**
+   * The live reads and views a crewmate's card body may use while the card
+   * is open (`reads`, `sql`; docs/ui-plugins.md "A card's reads"), checked
+   * against the panels' list (`cardReadsOf`).
+   */
+  reads?: string[];
+  sql?: SqlViewName[];
+  /**
+   * A request that the captain take over the crewmate's task browser
+   * (`browser_handoff`, only on a task that has one): the host pauses the
+   * browser before the card goes up, or refuses the card; `signIn`
+   * (`browser_sign_in`) asks for a sign-in, which the computer keeps.
+   */
+  browserHandoff?: {
+    site: string;
+    reason: string;
+    after: string;
+    savedFailed?: true;
+    signIn?: true;
+  };
+  /** Bind the shown ordinary action to a recorded validation request. */
+  validationDecision?: { request: string; action: string; gaps?: string[] };
+  /** The ordinary action whose click the app keeps as the captain's yes, and what it covers (`allows`). */
+  allows?: { action: string; covers: string; gate?: string };
+  /** The standing yes a kept write's card offers beside its send, and the direction's words (`standing`). */
+  standing?: { covers: string };
+  /**
+   * The crewmate's risk assessment of its change (`risk`, only on its
+   * merge card; docs/card-authoring.md "The risk chart"): the host
+   * measures the change beside it and draws both as the card's radar.
+   */
+  riskDeclaration?: RiskDeclaration;
+  requiredActions?: RequiredAction[];
+  /** A plan card's parts and what each needs (`parts`; docs/task-graph.md, "An approved plan's chain"). */
+  planParts?: PlanPart[];
+  /** Declared: this card still asks a question and is not the ready plan. */
+  asking?: boolean;
+  /** Declared: this offer is design-only. Not inferred from its sentences. */
+  designOnly?: boolean;
+  /** Declared: the captain's choice on it is not the task's answer (INF-1226). */
+  continues?: boolean;
+  /** Declared: it answers the captain's message it is about (INF-1610). */
+  answering?: boolean;
+  /** Declared: it asks again, on purpose, a question answered on this earlier card. */
+  asksAgain?: { card: string; why: string };
+};
+
+/** The refusal of a first mate emit_card that marks signs_off beside a body (INF-6317). */
+// i18n-exempt: a refusal served only to the first mate's model
+export const FIRSTMATE_SIGN_OFF_BODY_REFUSAL =
+  "Card refused: signs_off and settles go on a reply alone. Leave body out, keep id, reply and answers_message. Nothing was shown.";
+
+/** The refusal of a first mate emit_card that gives no body and is no reply alone. */
+// i18n-exempt: a refusal served only to the first mate's model
+export const REPLY_ALONE_REFUSAL =
+  "Card refused: give body. Leave it out only to write reply alone, with id naming the card whose thread it writes on. Nothing was shown.";
+
+/**
+ * What a schema refusal of answers_message adds: the field takes a thread
+ * line's number, never a message's id, and a message typed outside any card
+ * has none. The type's own refusal says only that a number passes, which
+ * tells a first mate holding a message's open_asks id nothing about where
+ * that id goes or that the field can be left out. It reaches only a call
+ * that parses, such as a quoted id; an unquoted one is refused by the model
+ * client first, so the first mate's schema also serves the rule
+ * (`CARD_PARAMS.firstmateAnswersMessage`).
+ */
+// i18n-exempt: a refusal served only to the model
+export const ANSWERS_MESSAGE_REFUSAL_HINT =
+  "answers_message takes only the number of the captain's line it answers, as a wake or the card's thread gives it, such as 5897, never a message's id. A message with no such number, such as one typed outside any card, takes none: leave answers_message out. Nothing was shown.";
+
+/** A card as the tool reads it from the call, before any action is checked for words. */
+type DeclaredCard = Omit<EmittedCard, "actions"> & { actions: DeclaredAction[] };
+
+export function parseStableCardId(raw: string | undefined): string | undefined {
+  const id = raw?.trim() ?? "";
+  if (!id) return undefined;
+  if (id.length > STABLE_CARD_ID_MAX || !STABLE_CARD_ID.test(id)) {
+    throw new Error(
+      "Card id must be kebab-case and at most 64 characters (for example fm-feed-scroll).",
+    );
+  }
+  return id;
+}
+
+export function resolveFirstmateCardId(stableId: string): string {
+  if (stableId.startsWith("card-fm-")) return stableId;
+  if (stableId.startsWith("fm-")) return `card-${stableId}`;
+  return `card-fm-${stableId}`;
+}
 
 const settleEffectParam = Type.Object({
   kind: Type.Literal("settle"),
@@ -182,6 +520,20 @@ function requiredActionsDescription(role: EmitCardRole): string {
     : ". Optional terminal and site fields, a step's wait and its own card: the required-actions guide. Merge never performs them; only the captain can.";
   // i18n-exempt: a tool description served to the first mate and its crew
   return `Required on merge cards, [] when none. Display-only obligations: id (stable kebab-case), optional sharedId (explicitly shared outstanding action), target, title (imperative), consequence, instructions (list), whyOnlyYou (one line, at most 100 characters, naming what the crew lacks), criterion, prerequisites (task keys${crewmate ? ", or a plan card's part or step ids" : ""}, [] when none), completion (manual with label, device-version with deviceId and minVersion, or terminal)${declaring} Check available access and tools first, and whether the criterion already holds: declare no step already done. Declare only the captain's own part, such as a device in hand, a payment or a click only they can make, and ask for consent, not manual work, when consent is all you lack. Crew work goes in the story's afterMerge, website work a task's browser can do included: that task's browser asks for the sign-in it needs, so the sign-in is never declared. For crew work an open task already does, name that task's key in your report instead of declaring it or listing it in afterMerge; a captain step another task also needs is still declared, with that step's sharedId.${crewmate ? " A plan card declares its steps only the captain can give the same way, which wait for approval, not a merge; a crewmate's step with now: true on a card without a merge goes up on its own card at once instead, such as an administrator command a look needs before any approval." : ""} The first mate may declare immediately required actions on a non-merge card.`;
+}
+
+/**
+ * The ids of a crewmate's steps marked `now: true`, read before the step
+ * schema strips the mark: `now` is the card's fact, never the step's, so the
+ * card's saved steps and every later copy of them keep their one shape.
+ */
+function stepsNowOf(steps: unknown): string[] {
+  if (!Array.isArray(steps)) return [];
+  return steps.flatMap((step) =>
+    step && typeof step === "object" && (step as { now?: unknown }).now === true
+      ? [String((step as { id?: unknown }).id ?? "")]
+      : [],
+  );
 }
 
 const requiredActionsParam = (role: EmitCardRole) =>
@@ -354,6 +706,40 @@ export const CARD_FILES_PARAM = [
   // i18n-exempt: a parameter description served only to the crewmate's model
   "A merge card's files go in its story's files instead.",
 ].join(" ");
+
+function cardReadsRefusal(what: string): CardRefusedError {
+  return new CardRefusedError(`Card refused: ${what}`, "shape", what);
+}
+
+/**
+ * A crewmate card's declared reads and views, checked: each read one a
+ * custom panel may name (`PANEL_READ_NAMES`), each view one this version
+ * publishes, each named once in the order given. Refused in words that name
+ * what to drop.
+ */
+export function cardReadsOf(
+  reads: readonly string[] | undefined,
+  sql: readonly string[] | undefined,
+): { reads?: string[]; sql?: SqlViewName[] } {
+  const named = [...new Set((reads ?? []).map((read) => read.trim()).filter(Boolean))];
+  const unknownRead = named.find((read) => !(PANEL_READ_NAMES as readonly string[]).includes(read));
+  if (unknownRead !== undefined)
+    throw cardReadsRefusal(
+      // i18n-exempt: a refusal served only to the crewmate's model
+      `reads names "${unknownRead}", which is not a read a card may use: name only ${PANEL_READ_NAMES.join(", ")}, and emit it again.`,
+    );
+  const views = [...new Set((sql ?? []).map((view) => view.trim()).filter(Boolean))];
+  const unknownView = views.find((view) => !isPublishedView(view));
+  if (unknownView !== undefined)
+    throw cardReadsRefusal(
+      // i18n-exempt: a refusal served only to the crewmate's model
+      `sql names "${unknownView}", which is not a view this version publishes: name only ${SQL_VIEWS.join(", ")}, and emit it again.`,
+    );
+  return {
+    ...(named.length ? { reads: named } : {}),
+    ...(views.length ? { sql: views as SqlViewName[] } : {}),
+  };
+}
 
 /**
  * docs/task-graph.md, "An approved plan's chain". The careful-tick sentence
@@ -542,4 +928,135 @@ function crewmateBrowserCardParamsFor(mode?: AppToolWordsMode) {
 
 const crewmateBrowserCardParams = crewmateBrowserCardParamsFor("tools");
 
-export { sharedCardParams, firstmateCardParams, type EmitCardParams, crewmateCardParamsFor, crewmateBrowserCardParamsFor };
+/** The refusal for a merge card of the task's own change that declares no risk. */
+export const RISK_MISSING_REFUSAL = `a merge card carries risk: give each of ${RISK_DIMENSIONS.join(", ")} a level (low, medium or high) and why, one line of at most ${RISK_WHY_MAX} characters, and emit it again.`;
+
+export const RISK_ELSEWHERE_REFUSAL = "risk rides only on a merge card: drop it from this card.";
+
+/**
+ * A crewmate's declared risk, read again whatever its runtime's schema let
+ * through: every dimension, a level from the three and a line of words. A
+ * line's spaces are folded, so a line the model wrapped reads as one.
+ * Refused in words that name what to fix.
+ */
+export function riskDeclarationOf(raw: unknown): RiskDeclaration {
+  const folded =
+    raw && typeof raw === "object"
+      ? Object.fromEntries(
+          Object.entries(raw as Record<string, unknown>).map(([dimension, rating]) => [
+            dimension,
+            rating && typeof rating === "object"
+              ? {
+                  ...(rating as Record<string, unknown>),
+                  ...(typeof (rating as { why?: unknown }).why === "string"
+                    ? { why: (rating as { why: string }).why.replace(/\s+/g, " ").trim() }
+                    : {}),
+                }
+              : rating,
+          ]),
+        )
+      : raw;
+  const parsed = riskDeclarationSchema.safeParse(folded);
+  if (parsed.success) return parsed.data;
+  const text = `${zodRefusal(parsed.error, { input: folded, prefix: "risk" })} ${RISK_MISSING_REFUSAL}`;
+  throw new CardRefusedError(`Card refused: ${text}`, "shape", text);
+}
+
+/**
+ * Why a saved-story merge card is refused: its story is the saved
+ * revision's, and a copy of its facts that differs from it competes with it
+ * (INF-2744). The tool says it for the call's shape; the home says it for a
+ * copy that differs from the story it holds (`CrewmateCards`).
+ */
+const SAVED_STORY_REFUSAL =
+  "A saved-story merge card gives presentation and one merge action for your task's current change, without body, risk, required_actions or browser controls; those facts come from its saved revision.";
+
+/**
+ * The saved-story refusal naming each field it refused (INF-3717 piece 1),
+ * so a crewmate drops exactly those rather than guessing.
+ */
+export function savedStoryRefusal(refused: readonly string[]): string {
+  return refused.length
+    ? `${SAVED_STORY_REFUSAL} Refused: ${refused.join(", ")}.`
+    : SAVED_STORY_REFUSAL;
+}
+
+function savedStoryRefusedFields(params: EmitCardParams, note = false): string[] {
+  const actions = params.actions ?? [];
+  const merge = actions.find((action) => action.effect?.kind === "merge");
+  const effect = merge?.effect as { review?: string } | undefined;
+  return [
+    ...(note
+      ? []
+      : actions.length !== 1
+        ? [`actions (${actions.length} given; one merge action only)`]
+        : !merge
+          ? ["actions (the one action must merge)"]
+          : []),
+    ...(effect?.review ? ["review on the merge effect (it merges your current change)"] : []),
+    ...(
+      [
+        "body",
+        "body_file",
+        "browser_button",
+        "browser_handoff",
+        "browser_page",
+        "browser_sign_in",
+        "files",
+        "reads",
+        "sql",
+        "asking",
+        "design_only",
+        "continues",
+      ] as const
+    )
+      .filter((field) => {
+        const value = params[field];
+        if (field === "body" || field === "body_file") return value !== undefined;
+        return Array.isArray(value) ? value.length > 0 : Boolean(value);
+      })
+      // The story's own files ride its merge card (`STORY_FILES_RULE`).
+      // i18n-exempt: a refusal served only to the crewmate's model
+      .map((field) => (field === "files" ? "files (name them in the story's files)" : field)),
+  ];
+}
+
+/**
+ * The copies of a saved story's risk and required actions a merge card's
+ * call passed, read as the home compares them; one that does not read is
+ * no copy of the story, so it is the saved-story refusal (INF-3060).
+ */
+function savedStoryCopies(params: EmitCardParams): {
+  facts: Pick<DeclaredCard, "riskDeclaration" | "requiredActions">;
+  names: string[];
+} {
+  try {
+    return {
+      facts: {
+        ...(params.risk !== undefined ? { riskDeclaration: riskDeclarationOf(params.risk) } : {}),
+        ...(params.required_actions !== undefined
+          ? { requiredActions: copiedRequiredActionsSchema.parse(params.required_actions) }
+          : {}),
+      },
+      names: [
+        ...(params.risk !== undefined ? ["risk"] : []),
+        ...(params.required_actions !== undefined ? ["required_actions"] : []),
+      ],
+    };
+  } catch {
+    throw new Error(
+      savedStoryRefusal([
+        ...(params.risk !== undefined ? ["risk (does not read as a risk declaration)"] : []),
+        ...(params.required_actions !== undefined
+          ? ["required_actions (do not read as required actions)"]
+          : []),
+      ]),
+    );
+  }
+}
+
+function relatedOf(refs: string[] | undefined): string[] {
+  return [...new Set((refs ?? []).map((ref) => ref.trim()).filter(Boolean))];
+}
+
+export { stepsNowOf, sharedCardParams, firstmateCardParams, type EmitCardParams, crewmateCardParamsFor, crewmateBrowserCardParamsFor, savedStoryRefusedFields, savedStoryCopies, relatedOf };

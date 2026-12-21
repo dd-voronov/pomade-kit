@@ -4,9 +4,9 @@
 // 1. Cuts: a top-level statement that nothing kept reads is left out whole, with its comments. No
 //    statement is ever changed inside.
 // 2. Imports and re-exports: a name nothing kept reads is dropped, and a module path is written as the
-//    kit's relative one, to the ported file or to its stand-in.
+//    kit's relative one, to the ported file or to its stand-in, which also drops the import's attributes.
 // 3. Exports: an entry that upstream declares without `export` is exported by one last line.
-// 4. Types: an optional member the manifest names also allows `undefined`.
+// 4. Types: an optional member the manifest names is wider.
 // 5. The word map (wordMap.ts), the same as Crew's.
 //
 // So the cuts are declared by the manifest's entries, and a sentence changed by hand, in the ported
@@ -21,13 +21,16 @@ import { applyWordMap } from "./wordMap.ts";
 /** Reads a repo file by its path from the repo's root; undefined when it does not exist. */
 export type ReadFile = (path: string) => string | undefined;
 
+/** An optional member as upstream writes it, alone or with the text it is written as. */
+export type WidenedMember = string | readonly [member: string, as: string];
+
 export const UPSTREAM_ROOT = "upstream/infinitary";
 export const PORTED_ROOT = "src/cards/ported";
 export const LOCAL_ROOT = "src/cards/local";
 
-/** `src/shared/risk.ts` under a root of the kit's: `<root>/shared/risk.ts`. */
+/** `src/shared/risk.ts` under a root of the kit's: `<root>/shared/risk.ts`; a JSON file's module is `.ts`. */
 export function placeOf(root: string, upstream: string): string {
-  return `${root}/${upstream.replace(/^src\//, "")}`;
+  return `${root}/${upstream.replace(/^src\//, "").replace(/\.json$/, ".ts")}`;
 }
 
 type Binding = { readonly local: string; readonly imported: string; readonly typeOnly: boolean };
@@ -56,7 +59,7 @@ export function renderPort(
   read: ReadFile,
   entries: Readonly<Record<string, readonly string[]>>,
   standIns: Readonly<Record<string, string>>,
-  widened: Readonly<Record<string, readonly string[]>> = {},
+  widened: Readonly<Record<string, readonly WidenedMember[]>> = {},
 ): Rendered {
   const problems: string[] = [];
   const modules = new Map<string, Module | undefined>();
@@ -103,17 +106,26 @@ export function renderPort(
     else keepName(from, binding.imported);
   };
 
-  /** Keeps what `name` means in the file: its declaration, its import or its re-export. */
-  const keepName = (path: string, name: string): void => {
+  /**
+   * Keeps what `name` means in the file: its declaration, its import or its re-export. Another module
+   * that reads a re-exported name does not need the file's own import of it.
+   */
+  const keepName = (path: string, name: string, inside = false): void => {
     const module = moduleAt(path);
     if (!module) return;
     let found = false;
+    const reexported =
+      !inside &&
+      module.statements.some(
+        ({ node }) => ts.isExportDeclaration(node) && node.moduleSpecifier && exportBindings(node).some(({ local }) => local === name),
+      );
     for (const statement of module.statements) {
       const { node } = statement;
       if (statement.declares.includes(name)) {
         found = true;
         keepStatement(path, statement);
       } else if (ts.isImportDeclaration(node)) {
+        if (reexported) continue;
         const binding = importBindings(node).find((candidate) => candidate.local === name);
         if (!binding) continue;
         found = true;
@@ -123,7 +135,7 @@ export function renderPort(
         if (!binding) continue;
         found = true;
         keepBinding(path, statement, binding, targetOf(path, node));
-        if (!node.moduleSpecifier && binding.imported !== name) keepName(path, binding.imported);
+        if (!node.moduleSpecifier && binding.imported !== name) keepName(path, binding.imported, true);
       }
     }
     if (found) return;
@@ -142,7 +154,7 @@ export function renderPort(
     if (statements.has(statement)) return;
     statements.add(statement);
     const known = namesOf(moduleAt(path));
-    for (const name of statement.reads) if (known.has(name)) keepName(path, name);
+    for (const name of statement.reads) if (known.has(name)) keepName(path, name, true);
   };
 
   for (const [path, names] of Object.entries(entries)) for (const name of names) keepName(path, name);
@@ -152,9 +164,10 @@ export function renderPort(
     const module = moduleAt(path);
     if (!module) continue;
     let text = textOf(path, module, entry, entries[path] ?? [], standIns);
-    for (const member of widened[path] ?? []) {
+    for (const wider of widened[path] ?? []) {
+      const [member, as] = typeof wider === "string" ? [wider, `${wider} | undefined`] : wider;
       if (text.split(`  ${member};`).length !== 2) problems.push(`${path} does not hold the type member \`${member}\` once`);
-      text = text.replace(`  ${member};`, () => `  ${member} | undefined;`);
+      text = text.replace(`  ${member};`, () => `  ${as};`);
     }
     files.set(path, text);
   }
@@ -214,6 +227,7 @@ function listText(
       text = `${text.slice(0, at)}"${relative.startsWith(".") ? relative : `./${relative}`}"${text.slice(at + specifier.getText(source).length)}`;
     }
   }
+  if (node.attributes) text = `${text.slice(0, text.lastIndexOf(node.attributes.getText(source))).trimEnd()};`;
   const list = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause;
   if (!listed || !list || !(ts.isNamedImports(list) || ts.isNamedExports(list))) return text;
   if (list.elements.length === listed.size) return text;
@@ -307,7 +321,7 @@ function targetOf(path: string, node: ts.ImportDeclaration | ts.ExportDeclaratio
     : specifier.text.startsWith(".")
       ? posix.join(posix.dirname(path), specifier.text)
       : undefined;
-  return target === undefined || target.endsWith(".ts") ? target : `${target}.ts`;
+  return target === undefined || /\.(ts|json)$/.test(target) ? target : `${target}.ts`;
 }
 
 function isExported(node: ts.Statement): boolean {

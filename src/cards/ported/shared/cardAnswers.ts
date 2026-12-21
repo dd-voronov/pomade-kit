@@ -21,6 +21,14 @@ export const CARD_ANSWER_NAME_MAX = 200;
  * CARD_ANSWERS_MAX_BYTES on the whole set.
  */
 export const CARD_ANSWER_TEXT_MAX = 16_384;
+
+/**
+ * The answer a card's one field rides a footer click as (INF-680; the
+ * field and its Chat button, INF-924): the words the captain wrote under
+ * the card before he clicked a choice, marked written in. An author may not
+ * name a control of its own this (`cardLint`).
+ */
+export const ANYTHING_ELSE_ANSWER = "anything_else";
 /** A reply is one message, not a document: longer is refused at the boundary. */
 export const CARD_REPLY_MAX_CHARS = 4_000;
 export const ANYTHING_ELSE_MAX_CHARS = CARD_REPLY_MAX_CHARS;

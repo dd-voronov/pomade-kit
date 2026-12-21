@@ -12,3 +12,4 @@ export const reasoningSchema = z.object({
   level: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max", "default"]),
   lower: z.enum(["quick", "capped"]).optional(),
 });
+export type Reasoning = z.infer<typeof reasoningSchema>;

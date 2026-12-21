@@ -1,4 +1,5 @@
 import { z } from "zod";
+import * as m from "../../local/shared/i18n/messages.generated.js";
 import { saidSchema } from "./i18n/said.js";
 export const cardCornerSchema = z.object({
   icon: z.literal("minus"),
@@ -23,3 +24,14 @@ export const noteDoneSchema = z.object({
   /** Absent from a core before the button was worded from the catalog, an ended card's Close included. */
   said: z.object({ label: saidSchema, restWords: saidSchema }).optional(),
 });
+/** The id the note's button is recorded under, so its past card reads the label. */
+export const NOTE_DONE_ACTION_ID = "note-done";
+
+/**
+ * The app's own way to say no on a decision (INF-3108, revised INF-9684): the
+ * captain's answer "none of these choices", pressed like any choice and
+ * recorded under this id, with their typed words saying why. The core adds it
+ * (`withAppDecline`); no author declares it.
+ */
+export const DECLINE_ACTION_ID = "app-decline";
+export const DECLINE_LABEL = m.cardDecline();

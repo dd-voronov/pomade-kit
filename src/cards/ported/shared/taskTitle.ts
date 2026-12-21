@@ -12,3 +12,15 @@ export const TASK_TITLE_MAX = 64;
 export const SHORT_TITLE_WORDS = 3;
 /** The room a short title has, counted in UTF-16 code units as titles are. */
 export const SHORT_TITLE_MAX = 24;
+
+function wordsOf(text: string): string[] {
+  return text.trim().split(/\s+/u).filter(Boolean);
+}
+
+export function shortTitleRefusal(shortTitle: string): string | undefined {
+  const trimmed = shortTitle.trim();
+  const words = wordsOf(trimmed).length;
+  if (words <= SHORT_TITLE_WORDS && trimmed.length <= SHORT_TITLE_MAX) return undefined;
+  // i18n-exempt: served to the author's tool, never shown to a person
+  return `The short title is ${words} words and ${trimmed.length} characters, and a short title holds at most ${SHORT_TITLE_WORDS} words and ${SHORT_TITLE_MAX} characters: say it shorter and call again.`;
+}

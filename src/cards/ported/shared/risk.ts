@@ -4,7 +4,7 @@ import * as m from "../../local/shared/i18n/messages.generated.js";
 // The wire shape lives with the card it rides (`./cards`, which loads in
 // plain Node and so imports no sibling); it is re-exported here beside the
 // words and the drawing's reading of it.
-export { RISK_DIMENSIONS, RISK_LEVELS, RISK_WHY_MAX, type RiskDimension, type RiskLevel } from "./cards.js";
+export { RISK_DIMENSIONS, RISK_LEVELS, RISK_WHY_MAX, type RiskAssessment, type RiskDeclaration, type RiskDimension, type RiskLevel, riskDeclarationSchema } from "./cards.js";
 
 /**
  * A merge card's risk assessment (FI3-1127's plan, built in FI3-1128;

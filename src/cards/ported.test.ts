@@ -4,9 +4,10 @@
 import { describe, expect, it } from "vitest";
 
 import { filesUnder, pin, read } from "../../scripts/port/files.ts";
-import { CATALOGS, ENTRIES, STAND_INS, WIDENED } from "../../scripts/port/manifest.ts";
+import { CATALOGS, ENTRIES, PARTS_DATA, STAND_INS, UNPORTED, WIDENED } from "../../scripts/port/manifest.ts";
 import { LOCAL_ROOT, placeOf, PORTED_ROOT, renderPort, UPSTREAM_ROOT } from "../../scripts/port/render.ts";
 import { applyWordMap } from "../../scripts/port/wordMap.ts";
+import parts from "./local/shared/appParts.generated.js";
 import * as messages from "./local/shared/i18n/messages.generated.js";
 
 const port = renderPort(read, ENTRIES, STAND_INS, WIDENED);
@@ -24,7 +25,7 @@ describe("the port", () => {
   it("holds no ported file and no upstream copy besides those", () => {
     const paths = [...port.files.keys()];
     expect(filesUnder(PORTED_ROOT)).toEqual(["LICENSE", ...paths.map((path) => path.replace(/^src\//, ""))].sort());
-    expect(filesUnder(UPSTREAM_ROOT)).toEqual(["LICENSE", "PIN", ...CATALOGS, ...paths].sort());
+    expect(filesUnder(UPSTREAM_ROOT)).toEqual(["LICENSE", "PIN", ...UNPORTED, ...paths].sort());
   });
 
   it("carries Infinitary's MIT notice", () => {
@@ -34,7 +35,11 @@ describe("the port", () => {
 
   it("reads every stand-in, and no other", () => {
     expect([...port.standIns].sort()).toEqual(Object.keys(STAND_INS).sort());
-    expect(filesUnder(LOCAL_ROOT)).toEqual(Object.keys(STAND_INS).map((path) => path.replace(/^src\//, "")).sort());
+    expect(filesUnder(LOCAL_ROOT)).toEqual(Object.keys(STAND_INS).map((path) => placeOf(LOCAL_ROOT, path).slice(LOCAL_ROOT.length + 1)).sort());
+  });
+
+  it("names the parts of the parts stand-in as upstream does", () => {
+    expect(Object.keys(parts)).toEqual(Object.keys(JSON.parse(read(`${UPSTREAM_ROOT}/${PARTS_DATA}`) ?? "{}") as object));
   });
 
   it("words each message of the messages stand-in as the upstream catalog does", () => {
@@ -107,6 +112,23 @@ describe("renderPort", () => {
     expect([...standIns]).toEqual(["src/shared/m.ts"]);
   });
 
+  it("points an import of a JSON file at the kit's own module, without its attributes", () => {
+    const source = 'import parts from "./parts.json" with { type: "json" };\nexport const names = Object.keys(parts);\n';
+    const { files, standIns, problems } = render({ "src/shared/a.ts": source }, { "src/shared/a.ts": ["names"] }, { "src/shared/parts.json": "made" });
+    expect(problems).toEqual([]);
+    expect(files.get("src/shared/a.ts")).toBe('import parts from "../../local/shared/parts.js";\nexport const names = Object.keys(parts);\n');
+    expect([...standIns]).toEqual(["src/shared/parts.json"]);
+  });
+
+  it("keeps a file's own import of a name it re-exports only when the file reads it", () => {
+    const files = {
+      "src/a.ts": 'import { one } from "./b.ts";\nexport { one } from "./b.ts";\nexport const two = one;\n',
+      "src/b.ts": "export const one = 1;\n",
+    };
+    expect(textOf(files, { "src/a.ts": ["one"] }, "src/a.ts")).toBe('export { one } from "./b.js";\n');
+    expect(textOf(files, { "src/a.ts": ["two"] }, "src/a.ts")).toContain('import { one } from "./b.js";\n');
+  });
+
   it("does not take a key for a name it reads", () => {
     const source = "const label = 1;\nexport const words = { label: 2 }.label;\n";
     expect(textOf({ "src/a.ts": source }, { "src/a.ts": ["words"] }, "src/a.ts")).toBe("export const words = { label: 2 }.label;\n");
@@ -123,6 +145,8 @@ describe("renderPort", () => {
     const source = "/** Infinitary's. */\nexport type Step = {\n  folder?: string;\n};\n";
     const { files } = render({ "src/a.ts": source }, { "src/a.ts": ["Step"] }, {}, { "src/a.ts": ["folder?: string"] });
     expect(files.get("src/a.ts")).toBe("/** Crew's. */\nexport type Step = {\n  folder?: string | undefined;\n};\n");
+    const asWritten = render({ "src/a.ts": source }, { "src/a.ts": ["Step"] }, {}, { "src/a.ts": [["folder?: string", "folder?: any"]] });
+    expect(asWritten.files.get("src/a.ts")).toContain("  folder?: any;\n");
   });
 
   it("names what it cannot find", () => {

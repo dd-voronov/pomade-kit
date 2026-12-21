@@ -11,3 +11,4 @@ import { z } from "zod";
  */
 
 export const rigorSchema = z.enum(["quick", "standard", "reviewed"]);
+export type Rigor = z.infer<typeof rigorSchema>;

@@ -4,6 +4,8 @@ import { sentLineFields, sentPicturesSchema } from "./attachments.js";
 import { cardAnswersSchema } from "./cardAnswers.js";
 import { cardEffectSchema, type RequestWriteEffect, type SettleEffect } from "./cardEffects.js";
 
+export { mergeEffectOf } from "./cardEffects.js";
+
 import { cardFileSchema } from "./cardFiles.js";
 import { cardCornerSchema, noteDoneSchema } from "./cardLeave.js";
 import { cardNotesSchema } from "./cardNotes.js";
@@ -15,13 +17,70 @@ import { reasoningSchema } from "./reasoning.js";
 import { requiredActionsSchema } from "./requiredActions.js";
 import { rigorSchema } from "./rigor.js";
 
-export { cardWidthSchema } from "./cardWidth.js";
+export { type CardWidth, cardWidthSchema, widerCardWidth } from "./cardWidth.js";
 
 import { markedThroughSchema } from "./through.js";
+
+/**
+ * The card model (decision D-9; cards/tasks/agents P1, captain ruling D1 a):
+ * ONE card shape on the wire. There is no `kind`. A card with actions is a
+ * decision, a card without is a note, and a card the host itself authored -
+ * the agent-down set - reads as attention; the badge is derived from the
+ * actions and the author (`cardPresentation`), never declared.
+ *
+ * What an action DOES is its `effect` (ruling D2: settle and open are the
+ * only host semantics an agent may declare). The host dispatches on the
+ * effect and never on an action id: an action with no effect is a reply
+ * that returns to its author - an [fm-op] for a Firstmate card, a steer for
+ * a crewmate's. The `host` effect is the agent-down cards' own (sign in,
+ * move the flagship, retry the failed turn) and every emit boundary refuses
+ * it.
+ */
+
+export * from "./cardAnswers.js";
+export * from "./cardEffects.js";
 
 /** Who put the card on the stack: the fact the badge derives from. */
 export const cardAuthorSchema = z.enum(["crewmate", "firstmate", "host"]);
 export type CardAuthor = z.infer<typeof cardAuthorSchema>;
+
+/**
+ * The tags `isPreviewBody` reads, in document order: a comment, a script or
+ * style element with its raw text (so a `</figure>` inside a script string
+ * closes nothing, as in the browser), or a figure or canvas tag.
+ */
+const PREVIEW_TAGS =
+  /<!--[\s\S]*?(?:-->|$)|<(script|style)(?=[\s>/])[^>]*>(?:[\s\S]*?<\/\1\s*>|[\s\S]*$)|<(\/?)(figure|canvas)(?=[\s>/])[^>]*>/gi;
+
+/**
+ * What a body brings of its own: a style sheet, and controls of its own (a
+ * `<canvas>`, or a `<script>` outside every `<figure>`). A script inside a
+ * figure only makes that figure move (FI3-796, the captain's yes).
+ */
+function bodyShape(body: string): { styled: boolean; playable: boolean } {
+  let figures = 0;
+  let styled = false;
+  for (const [, raw, close, tag] of body.matchAll(PREVIEW_TAGS)) {
+    const name = (raw ?? tag ?? "").toLowerCase();
+    if (name === "style") styled = true;
+    if ((name === "canvas" && !close) || (name === "script" && figures === 0)) {
+      return { styled, playable: true };
+    }
+    if (name === "figure") figures = close ? Math.max(0, figures - 1) : figures + 1;
+  }
+  return { styled, playable: false };
+}
+
+/**
+ * Whether a body is a preview rather than prose: a style sheet or controls
+ * of its own. It is markup first, so the Firstmate's context line quotes no
+ * excerpt from it (core/orchestrator/firstmateContext.ts) and no change bar
+ * marks it (core/orchestrator/cardChanges.ts). A shape test, never a kind.
+ */
+export function isPreviewBody(body: string): boolean {
+  const shape = bodyShape(body);
+  return shape.styled || shape.playable;
+}
 
 export const cardActionSchema = z.object({
   id: z.string(),
@@ -221,6 +280,9 @@ export const riskAssessmentSchema = z.object({
 });
 export type RiskAssessment = z.infer<typeof riskAssessmentSchema>;
 
+/** The id of the Not now the host puts beside a merge that keeps the task open. */
+export const MERGE_NOT_NOW_ID = "not-now";
+
 /** What a card off the stage waits on (`Card.awaiting`). */
 export const cardAwaitingSchema = z.enum(["answer", "close-out"]);
 
@@ -250,6 +312,9 @@ export const cardChangesSchema = z.strictObject({
    */
   marks: z.array(z.number().int().nonnegative()).max(CARD_CHANGE_MARKS_MAX),
 });
+
+/** The meta line of a card the Firstmate itself writes, where a crewmate's card names its task. */
+export const FIRSTMATE_CARD_META = "firstmate";
 
 /**
  * Strict on purpose: the wire refuses a `kind` (or any other field the

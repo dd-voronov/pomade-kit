@@ -9,6 +9,22 @@ import { z } from "zod";
  * assigned to the first mate (`WorkShape.doer`), marked `FirstmateStepRow`.
  */
 export const AFTER_MERGE_DOERS = ["crewmate", "firstmate"] as const;
+export type AfterMergeDoer = (typeof AFTER_MERGE_DOERS)[number];
+
+/**
+ * A step as its merge card draws it: a new step's title and goal, or an
+ * existing task's key with its own title and goal, read when the card is shown.
+ */
+export type AfterMergeShown = {
+  title: string;
+  goal?: string;
+  key?: string;
+  waitsFor?: string[];
+  /** Who does it; a crewmate when absent. */
+  doer?: AfterMergeDoer;
+  /** What it will use that the captain's merge click allows (`AfterMergeStep.uses`). */
+  uses?: string;
+};
 export const afterMergeShownSchema = z.object({
   doer: z.enum(AFTER_MERGE_DOERS).optional(),
   title: z.string().min(1).max(500),

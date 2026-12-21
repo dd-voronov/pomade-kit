@@ -33,3 +33,7 @@ export const SQL_VIEWS = [
   "v_repos_v1",
   "v_task_time_v1",
 ] as const satisfies readonly SqlViewName[];
+
+export function isPublishedView(name: string): name is SqlViewName {
+  return (SQL_VIEWS as readonly string[]).includes(name);
+}

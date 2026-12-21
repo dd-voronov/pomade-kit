@@ -12,7 +12,7 @@ import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { atPin, checkout, filesUnder, pin, read, root } from "./files.ts";
-import { CATALOGS, ENTRIES, STAND_INS, WIDENED } from "./manifest.ts";
+import { ENTRIES, STAND_INS, UNPORTED, WIDENED } from "./manifest.ts";
 import { placeOf, PORTED_ROOT, renderPort, UPSTREAM_ROOT } from "./render.ts";
 
 const write = (path: string, content: string | Uint8Array): void => {
@@ -31,7 +31,7 @@ const readOrCopy = (path: string): string | undefined => {
   console.log(`copied ${upstream} at ${pin.slice(0, 9)}`);
   return read(path);
 };
-for (const catalog of CATALOGS) readOrCopy(`${UPSTREAM_ROOT}/${catalog}`);
+for (const copy of UNPORTED) readOrCopy(`${UPSTREAM_ROOT}/${copy}`);
 const { files, problems } = renderPort(readOrCopy, ENTRIES, STAND_INS, WIDENED);
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem);
@@ -39,7 +39,7 @@ if (problems.length > 0) {
 }
 rmSync(join(root, PORTED_ROOT), { recursive: true, force: true });
 for (const copy of filesUnder(UPSTREAM_ROOT)) {
-  if (copy === "PIN" || copy === "LICENSE" || files.has(copy) || CATALOGS.includes(copy)) continue;
+  if (copy === "PIN" || copy === "LICENSE" || files.has(copy) || UNPORTED.includes(copy)) continue;
   rmSync(join(root, UPSTREAM_ROOT, copy));
   console.log(`removed ${UPSTREAM_ROOT}/${copy}: nothing ported reads it`);
 }

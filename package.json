@@ -49,6 +49,10 @@
       "types": "./dist/cards/index.d.ts",
       "default": "./dist/cards/index.js"
     },
+    "./cards/node": {
+      "types": "./dist/cards/node/index.d.ts",
+      "default": "./dist/cards/node/index.js"
+    },
     "./keeper": {
       "types": "./dist/keeper/index.d.ts",
       "default": "./dist/keeper/index.js"
@@ -80,6 +84,7 @@
     "@xterm/addon-serialize": "0.14.0",
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/headless": "6.0.0",
+    "htmlparser2": "12.0.0",
     "js-yaml": "^4.1.0",
     "typebox": "1.3.13",
     "zod": "4.6.6"

@@ -11,3 +11,10 @@ import { z } from "zod";
  */
 export const CARD_WIDTHS = ["regular", "wide", "full"] as const;
 export const cardWidthSchema = z.enum(CARD_WIDTHS);
+export type CardWidth = z.infer<typeof cardWidthSchema>;
+
+/** The wider of two widths: the order every widening rule reads. */
+export function widerCardWidth(a: CardWidth, b: CardWidth | undefined): CardWidth {
+  if (!b) return a;
+  return CARD_WIDTHS.indexOf(b) > CARD_WIDTHS.indexOf(a) ? b : a;
+}

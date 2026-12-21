@@ -14,3 +14,9 @@ export function appTool(tool: BridgedAppToolName, mode: AppToolWordsMode = "tool
   if (!entry) throw new Error(`Unknown bridged app tool: ${tool}`);
   return `${entry.command} ${entry.verb}`;
 }
+
+/** A first mate's tool, by its name: the kit serves no first mate whose tools are commands. */
+export const seatTool = (tool: string): string => tool;
+
+/** Fixed text for the first mate, as written, for the same reason. */
+export const seatWords = (text: string): string => text;

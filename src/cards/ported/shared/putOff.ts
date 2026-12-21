@@ -20,3 +20,4 @@ export const putOffUntilSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("word") }),
 ]);
+export type PutOffUntil = z.infer<typeof putOffUntilSchema>;

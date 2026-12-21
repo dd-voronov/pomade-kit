@@ -30,6 +30,8 @@ tags (`vX.Y.Z`); pin one. A breaking change is a major version.
 | `pomade-kit/schedule` | the schedule format: `parseSchedule` with readable errors, the occurrence engine, `describeSchedule`, `formatSchedule` | browser and Node |
 | `pomade-kit/dates` | date phrases: `parseDatePhrase` (`fri`, `tomorrow`, `+3d`, `nov 20`, `tonight 23:00`, `in 2 hours`) and `currentDay` with a day boundary | browser and Node |
 | `pomade-kit/scanners` | terminal output readers: `MarkerScanner` (Pomade's shell markers), `AttentionScanner` (bell, notifications), `AgentStateScanner` (claude/codex working, idle — with or without background work going — or waiting at a permission, trust, background-work, question or consent prompt, or at a screen no rule names) | browser and Node |
+| `pomade-kit/cards` | the card an agent writes and an app shows: its schema, the parameters of `emit_card`, the checks and `createCard`, the card file's format, its index entry | browser and Node |
+| `pomade-kit/cards/node` | the card files and threads on disk | Node |
 | `pomade-kit/node` | the Host API over Pomade's socket for backends and commands (`connectSocket`, `stayConnected`, `launchPomade`), `resolveWorkspace()`, `appStateDir()`; `postNotice()` — a notice from a backend or command, with Pomade open or closed; the attach protocol's client (`connectKeeper`, `followSession`, `startKeeper`) | Node |
 | `pomade-kit/keeper` | the keeper: holds an app's terminal sessions so they outlive Pomade, and serves the attach protocol (`runKeeper`). Needs `node-pty` (a peer dependency) | Node |
 
@@ -1335,15 +1337,109 @@ rule in `cardKind`, so every card already saved stays valid.
 | `FIRSTMATE_CARD_PARAMS` | the first mate | `FirstmateCardParams` |
 
 `mode` is how the descriptions name the app's tools: `"tools"` (the default, `emit_card`) or `"commands"`
-(`crew-card-axi emit`). The schemas check a call's shape only.
+(`crew-card-axi emit`). The schemas check a call's shape only; `createCard` checks the card.
+
+### Creating a card
+
+`createCard` takes the call and what the app knows, runs the checks, and returns the finished card file or the
+refusal, whose words are for the agent. It is pure: the app reads files, copies pictures and looks things up.
+
+```ts
+import { createCard, namedCardId } from "pomade-kit/cards";
+import { addCardMessage, readCardFile, reviseCardFile, writeCardFile } from "pomade-kit/cards/node";
+
+const writer = { role: "crewmate", session: "s-12", scope: "shelf", taskId: "t1", meta: "Count the shelf" } as const;
+const cardId = namedCardId(params.id, writer);              // the card the call names, if any
+const read = cardId ? readCardFile(folder, { owner, cardId }) : undefined;
+const named = read?.status === "ok" ? read.saved : undefined;
+
+const made = createCard({ params, writer, owner, now: Date.now(), newId: "a1b2", ...(named ? { named } : {}) });
+if (!made.ok) return made.refusal;
+if (made.kind === "card") {
+  const place = { owner: made.saved.owner, cardId: made.saved.card.id };
+  const kept = named ? reviseCardFile(folder, made.saved) : writeCardFile(folder, made.saved);
+  if (kept.ok && made.reply) addCardMessage(folder, place, made.reply);
+}
+```
+
+- **The agent gives** the title, the body, the actions and the other parameters. The id, state, times, task,
+  owner and revision are the app's. A short `id` ("flour") becomes `card-<scope>-flour`, the first mate's
+  `card-fm-flour`, and names that writer's own card again later; a whole id names any card.
+- **`named`** is the card on file under that id. With it the result is that card's next revision; it keeps its
+  owner. An answered card comes back only as a note, a closed note never, a withdrawn card as anything.
+- **`resolved`** is what the app did first: the text of `body_file` (needed when the call has one), the body with
+  its pictures copied, the kept `files` (needed when the call has any), the saved story behind `presentation`.
+- **`facts`** are what the app can tell: whether a task exists or is closed, the crewmate's open card on a task,
+  the message in the thread that waits on an answer. A fact left out leaves its check out.
+- **The app words a merge card's buttons** and a write's: the crewmate declares the action alone.
+- **`made.emitted`** is the call as read, with what a card does not hold: `allows`, `standing`, `planParts`,
+  `stepsNow`, `sinceSeen`, `browserButton`. Acting on those is the app's.
+- **`made.kind === "reply"`** is the first mate's `reply` alone: a line for the thread, the card unchanged.
+
+The checks are exported too: `lintCardShape`, `lintCrewmateCard`, `lintFirstmateCard`, and the readers of a
+body's questions, `cardChoiceQuestions` and `recommendedAnswers`.
+
+**Not checked here**, because it takes the app's own records: that pictures and files exist and are what they
+say; that a question was not asked and answered on another card; a plan's parts against its questions; a merge's
+CI, review and blockers; what `allows`, `standing` and the browser fields ask for. An unknown Settings section or
+sign-in name passes, since those lists are the app's. The first mate cannot revise another writer's card, only
+reply on it.
+
+### The card file
+
+One card is `<cards folder>/<owner>/<card-id>.card.json`. The owner's folder is `project-<id>`, `group-<id>` or
+`__workspace__`; the card's pictures and files go in a folder named `<card-id>` beside it.
+
+```json
+{
+  "format": 1,
+  "owner": { "kind": "project", "id": "p1" },
+  "relatedProjects": [],
+  "session": "s-12",
+  "revision": 1,
+  "revisedAt": 1800000000000,
+  "card": { "id": "card-shelf-flour", "title": "Buy flour?", "body": "<p>One bag left.</p>", "...": "..." },
+  "state": "answered",
+  "answered": { "button": { "id": "buy", "label": "Buy flour" }, "words": "Two bags.", "at": 1800000060000, "revision": 1 }
+}
+```
+
+`state` is `open`, `answered`, or `withdrawn` with `withdrawn: { reason?, at }`. `parseCardFile` gives `ok` with the
+card, `newer` for a format this kit does not know yet, or `broken` with the reason, also when the name and the
+content disagree. Show both of the last two: neither is a card to skip.
+
+`pomade-kit/cards/node` keeps the files. Each function takes the cards folder first; one that cannot do its work
+returns `{ ok: false, problem, message }`.
+
+| Function | What |
+|---|---|
+| `readCardFile(folder, place)` | the card, `newer`, `broken` or `missing`; `place` is `{ owner, cardId }`, and `cardPlaceOf(path)` reads it from a file's path under the cards folder |
+| `writeCardFile(folder, saved)` | a new card; never over a file that is there |
+| `reviseCardFile(folder, saved)` | the next revision: the version on disk goes into the thread whole, then the file is replaced |
+| `answerCardFile(folder, place, { button, revision, words?, answers?, at })` | closes an open card with a button of its own, the app's Decline or a note's `note-done`; refused for an older revision |
+| `withdrawCardFile(folder, place, { reason?, at })` | closes an open card without an answer |
+| `addCardMessage(folder, place, message)` | adds a line to the thread and gives its number |
+| `readCardThread(folder, place)` | every line of the thread |
+
+A card file is replaced by a rename, so a reader sees the old card or the new one. **One process writes a cards
+folder:** nothing locks it against a second.
+
+**The thread**, `<card-id>.thread.jsonl`, has a message or an earlier version of the card on each line, and only
+grows. A line's number, from 1, is the message number `answers_message` takes, so no line holds its own. A line
+that does not read keeps its number and is reported as `broken`.
+
+**The index entry.** `cardIndexEntry(saved)` gives the attributes an app's index keeps, flat, with `null` for what
+the card does not have: id, title, kind, state, owner, related projects, task, session, revision, dates, answer.
 
 ### The ported code
 
 `src/cards/ported/` is Infinitary's code at the commit in `upstream/infinitary/PIN`, never edited by hand.
 `scripts/port/manifest.ts` names what the kit uses of each upstream file; the port keeps those statements and
 what they read, cuts the rest whole, and maps Infinitary's names with the word map Crew uses
-(`scripts/port/wordMap.ts`, equal in both repos). Mechanism has small stand-ins in `src/cards/local/`. A unit
-test builds every ported file again from its verbatim copy in `upstream/infinitary/` and fails on any difference.
+(`scripts/port/wordMap.ts`, equal in both repos). Mechanism has small stand-ins in `src/cards/local/`, each with
+its reason in the manifest. A unit test builds every ported file again from its verbatim copy in
+`upstream/infinitary/` and fails on any difference. Refusals that Infinitary writes inside code the kit does not
+port are in `src/cards/refusals.ts`, each held equal to its text in the verbatim copy.
 
 ```sh
 npm run cards:port    # after a change to the manifest: writes src/cards/ported/

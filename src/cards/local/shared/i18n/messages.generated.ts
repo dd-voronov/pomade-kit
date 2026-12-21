@@ -2,7 +2,22 @@
 // its message catalog in ten languages. It holds the messages the ported code reads, in English;
 // ported.test.ts holds each one equal to the upstream catalog.
 
+export const cardDecline = (): string => "Decline";
+export const cardGotIt = (): string => "Got it";
+export const cardHeadingWhy = (): string => "Why";
+export const cardHeadingWhatChanged = (): string => "What changed";
+export const cardHeadingBefore = (): string => "Before";
+export const cardHeadingAfter = (): string => "After";
+
 export const feedCarriedOnBy = ({ key }: { key: string }): string => `Carried on by ${key}`;
+
+export const mergeButtonPullRequest = (): string => "Merge the pull request";
+export const mergeButtonBranch = (): string => "Merge the branch";
+export const mergeButtonBatch = (): string => "Merge in the next batch";
+export const mergeButtonWhenChecksPass = (): string => "Merge when checks pass";
+export const mergeButtonAfterFixing = (): string => "Merge after fixing errors";
+export const mergeButtonOnceApproved = (): string => "Merge once approved";
+export const mergeButtonSendForReview = (): string => "Send for review";
 
 export const riskBehavior = (): string => "Behavior";
 export const riskBehaviorHigh = (): string => "changes what happens by default";
