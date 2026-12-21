@@ -156,7 +156,8 @@ export interface GitBranchList {
   /** The repo's own checkout, where `merge` lands: its branch (null = detached), its uncommitted
    *  changes and the ids of the agents working in it, not counting the one that asked. */
   checkout: { branch: string | null; uncommitted: number; agents: string[] };
-  /** Every local branch but main, and every worktree on a detached HEAD, most recent first. */
+  /** Every local branch (main only when a worktree besides the checkout holds it), and every
+   *  worktree on a detached HEAD, most recent first. */
   branches: GitBranchEntry[];
 }
 
