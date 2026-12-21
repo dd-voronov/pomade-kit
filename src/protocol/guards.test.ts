@@ -321,6 +321,7 @@ describe("METHOD_CAPABILITY", () => {
       "overlay.resize": null,
       "overlay.close": null,
       "panel.show": null,
+      "pictures.show": "tabs.open",
       "git.getState": "git.read",
       "git.watch": "git.read",
       "git.unwatch": "git.read",

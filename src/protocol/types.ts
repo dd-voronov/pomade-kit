@@ -13,6 +13,7 @@ import type {
   SubscribersChangedPayload,
 } from "./events.js";
 import type { NoticeParams, WithdrawNoticeParams } from "./notices.js";
+import type { ShowPicturesParams } from "./pictures.js";
 import type { AttachedTabActionPayload, SessionRef } from "./attach.js";
 import type { LiveAgentState } from "./agent-sessions.js";
 import type {
@@ -689,6 +690,7 @@ export interface HostMethods {
   "overlay.resize": { params: ResizeOverlayParams; result: Record<string, never> };
   "overlay.close": { params: Record<string, never>; result: Record<string, never> };
   "panel.show": { params: ShowPanelParams; result: Record<string, never> };
+  "pictures.show": { params: ShowPicturesParams; result: Record<string, never> };
   "git.getState": { params: GitStateParams; result: GitStateResult };
   "git.watch": { params: GitStateParams; result: WatchResult };
   "git.unwatch": { params: UnwatchParams; result: Record<string, never> };
@@ -756,6 +758,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "overlay.resize": null,
   "overlay.close": null,
   "panel.show": null,
+  "pictures.show": "tabs.open",
   "git.getState": "git.read",
   "git.watch": "git.read",
   "git.unwatch": "git.read",

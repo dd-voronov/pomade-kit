@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CallMessage, FileChange } from "../protocol/index.js";
-import { createClient, HostError } from "./client.js";
+import { createClient, HostError, type HostClient } from "./client.js";
 import { mockTransport, PROJECT, WELCOME } from "./test-helpers.js";
 
 function setup() {
@@ -383,6 +383,66 @@ describe("notices", () => {
     const bad = t.host.notices.withdraw({ key: "" });
     t.fail(t.lastCall().id, "invalid-params");
     await expect(bad).rejects.toMatchObject({ code: "invalid-params" });
+  });
+});
+
+describe("pictures.show", () => {
+  it("sends { paths, start? } and resolves void; a refusal rejects", async () => {
+    const t = setup();
+    const p = t.host.pictures.show({ paths: ["a.png", "b.png"], start: 1 });
+    expect(t.lastCall()).toMatchObject({ method: "pictures.show", params: { paths: ["a.png", "b.png"], start: 1 } });
+    t.ok(t.lastCall().id, {});
+    expect(await p).toBeUndefined();
+    const q = t.host.pictures.show({ paths: [] });
+    t.fail(t.lastCall().id, "invalid-params");
+    await expect(q).rejects.toMatchObject({ code: "invalid-params" });
+  });
+});
+
+describe("focus after what Pomade opened over the frame", () => {
+  class FakeElement {
+    isConnected = true;
+    focused = 0;
+    focus(): void {
+      this.focused++;
+    }
+  }
+  const page = (): { button: FakeElement; body: FakeElement; document: { activeElement: FakeElement; body: FakeElement }; window: EventTarget } => {
+    const button = new FakeElement();
+    const body = new FakeElement();
+    const document = { activeElement: button, body };
+    const window = new EventTarget();
+    vi.stubGlobal("HTMLElement", FakeElement);
+    vi.stubGlobal("document", document);
+    vi.stubGlobal("window", window);
+    return { button, body, document, window };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["overlay.open", (h: HostClient) => h.overlay.open()],
+    ["pictures.show", (h: HostClient) => h.pictures.show({ paths: ["a.png"] })],
+  ])("%s: the element that had it is focused when the frame gets the keyboard back, once", async (_name, open) => {
+    const p = page();
+    const t = setup();
+    const opened = open(t.host);
+    t.ok(t.lastCall().id, {});
+    await opened;
+    p.document.activeElement = p.body;
+    p.window.dispatchEvent(new Event("focus"));
+    p.window.dispatchEvent(new Event("focus"));
+    expect(p.button.focused).toBe(1);
+  });
+
+  it("a refused call leaves the frame's focus alone", async () => {
+    const p = page();
+    const t = setup();
+    const refused = t.host.pictures.show({ paths: [] });
+    t.fail(t.lastCall().id, "invalid-params");
+    await expect(refused).rejects.toThrow();
+    p.document.activeElement = p.body;
+    p.window.dispatchEvent(new Event("focus"));
+    expect(p.button.focused).toBe(0);
   });
 });
 

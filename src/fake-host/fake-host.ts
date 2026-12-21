@@ -13,6 +13,8 @@ import {
   checkUnsubscribe,
   checkNotice,
   checkWithdrawNotice,
+  checkShowPictures,
+  type ShowPicturesParams,
   noticeActionCapability,
   sameNoticeContent,
   isBusEventName,
@@ -323,6 +325,8 @@ export class FakeHost {
   readonly overlayResizes: number[] = [];
   /** Every side panel the app brought forward (`panel.show`), in order. */
   readonly panelShows: FakeShownPanel[] = [];
+  /** Every picture popup the app opened (`pictures.show`), in order: the paths normalized, `start` 0 when none was given. */
+  readonly pictureShows: Required<ShowPicturesParams>[] = [];
   /** The route `panel.show` gave each strip icon's panel: a panel frame attached later for it opens there. */
   private readonly panelRoutes = new Map<string, string>();
   /** Every picker the app opened (`files.pickFolder`, `files.pickFile`), in order. */
@@ -1143,6 +1147,18 @@ export class FakeHost {
           other.hidden = !mine;
           if (mine && route !== undefined) this.navigateFrame(other, route);
         }
+        return {};
+      }
+      case "pictures.show": {
+        if (frame.target.surface === "overlay") throw new CallError("invalid-params", "pictures.show is for a tab or a panel frame");
+        if (frame.hidden) throw new CallError("invalid-params", "pictures.show needs a visible frame: an active tab or the shown panel");
+        const checked = checkShowPictures(params);
+        if (!checked.ok) throw new CallError(checked.error.code, checked.error.message);
+        for (const path of checked.value.paths) {
+          requireAllowedTarget(this.workspace, path);
+          if (this.workspace.kindOf(path) === "dir") throw new CallError("io-error", `${JSON.stringify(path)} is not a file`);
+        }
+        this.pictureShows.push(checked.value);
         return {};
       }
       case "overlay.resize": {

@@ -659,6 +659,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.renameAppTab(tabId, title)` · `fake.closeAppTab(tabId)` | — (the user renames one of the app's tabs — `tabs.setTitle` and `openApp`'s `title` then leave it — or closes it: it leaves `fake.appTabs`, and the frames showing it get `onClose`) |
 | `fake.overlays` | — (every `overlay.open`, in order: `{ route, height?, anchor }` — `height` as given, absent when none; `anchor` `"center"` when none) |
 | `fake.overlayResizes` | — (every height an overlay frame asked for with `overlay.resize`, in order, as given) |
+| `fake.pictureShows` | — (every `pictures.show`, in order: `{ paths, start }` — the paths normalized, `start` 0 when none was given) |
 | `fake.panelShows` | — (every `panel.show`, in order: `{ icon, route? }` — the icon shown, the call's or the app's first panel icon; `route` as given, absent when none) |
 
 **The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab`)
@@ -888,6 +889,20 @@ forwarded Escape or a click on the scrim, and focus returns to the frame that ca
 mounted directly (`surface: "overlay"`) is placed the same way and gives focus back to what had it
 before. Without `mountApp`, `attach(post, { onOverlayOpen, onOverlayResize })` hands the open
 (`{ route, height?, anchor }`, after its result) and each resize to the test.
+
+**Pictures over the window.**
+
+```ts
+await host.pictures.show({ paths: card.pictures, start: 2 });   // workspace-relative; the third one first
+```
+
+`host.pictures.show({ paths, start? })` opens Pomade's picture popup over the window, for a picture in what
+your frame shows; with several, the arrow keys and the popup's buttons step through them. It needs
+`tabs.open`, and a visible tab or panel frame. The names must be a picture's (`isPicturePath`: png, jpg, jpeg,
+gif, webp, svg, avif, bmp, ico), 1–1000 of them; a file that is missing is no error — the popup says so in
+its place. On Esc or Close your frame has the keyboard again, and the SDK focuses the element that had it (the
+thumbnail). `checkShowPictures` holds the rules; the fake host opens nothing and records each call in
+`fake.pictureShows`.
 
 **The app's own side panel.**
 
@@ -1590,7 +1605,7 @@ if (up.status === "connected") up.host;      // up.launched: this call started i
   `client.projectId`, from `POMADE_TAB_ID` and `POMADE_PROJECT_ID` — so the notices it posts belong to
   that tab's project. A backend never names one. `commandTabFromEnv(env)` / `commandTabOf(value)`
   (`CommandTab`, `pomade-kit/protocol`) read it; Pomade validates with the same.
-- Over the socket `files.pickFolder`, `files.pickFile`, `git.watch`, `overlay.open`, `overlay.resize`, `overlay.close` and `panel.show` are `capability-denied`
+- Over the socket `files.pickFolder`, `files.pickFile`, `git.watch`, `overlay.open`, `overlay.resize`, `overlay.close`, `panel.show` and `pictures.show` are `capability-denied`
   (they need a frame); everything else is as for the app's frames, under its manifest.
 - `launchPomade()` connects when Pomade runs; otherwise it runs the launch Pomade recorded in
   `host.json` (`open -a` for the installed app), without `ELECTRON_RUN_AS_NODE`, and retries the

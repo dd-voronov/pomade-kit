@@ -352,7 +352,7 @@ describe("surfaces, strip icons and routes", () => {
       if (r.status !== "connected") throw new Error(r.status);
       expect(r.host.welcome).toMatchObject({ surface, route: "" });
       await expect(r.host.info()).resolves.toMatchObject({ surface, route: "" });
-      for (const call of [() => r.host.files.pickFolder(), () => r.host.files.pickFile(), () => r.host.git.watch({}, () => undefined), () => r.host.overlay.open(), () => r.host.overlay.resize({ height: 300 }), () => r.host.overlay.close()]) {
+      for (const call of [() => r.host.files.pickFolder(), () => r.host.files.pickFile(), () => r.host.git.watch({}, () => undefined), () => r.host.overlay.open(), () => r.host.overlay.resize({ height: 300 }), () => r.host.overlay.close(), () => r.host.pictures.show({ paths: ["a.png"] })]) {
         await expect(call()).rejects.toMatchObject({ code: "capability-denied", message: expect.stringMatching(/needs an app frame/) });
       }
       await expect(r.host.files.readFolder({ path: "Projects/Pomade" })).resolves.toMatchObject({ entries: expect.any(Array) });
@@ -1058,6 +1058,49 @@ describe("overlay frames", () => {
     await r.host.overlay.close();
     await flush();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("pictures.show", () => {
+  const manifest = {
+    id: "planner",
+    name: "Planner",
+    version: "0.1.0",
+    hostApi: 0,
+    capabilities: ["tabs.open"],
+    strip: [{ id: "tasks", title: "Tasks", action: "panel" }],
+    shortcuts: [{ id: "quick-add", title: "Quick add", key: "Cmd+Shift+J", action: "overlay", route: "quick-add" }],
+  };
+  const client = async (host: FakeHost, options: Parameters<FakeHost["createTransport"]>[0] = {}): Promise<HostClient> => {
+    const r = await connect({ transport: host.createTransport(options), keySource: null });
+    if (r.status !== "connected") throw new Error(r.status);
+    return r.host;
+  };
+
+  it("records the normalized paths and the start, from a visible tab or panel; a missing file is no error", async () => {
+    const host = fake({ manifest });
+    host.writeFile("Apps/planner/cards/nora/7/before.png", "x");
+    await (await client(host)).pictures.show({ paths: ["Apps/planner/./cards/nora/7/before.png", "Apps/planner/cards/nora/7/gone.png"], start: 1 });
+    await (await client(host, { surface: "panel", icon: "tasks" })).pictures.show({ paths: ["Apps/planner/cards/nora/7/before.png"] });
+    expect(host.pictureShows).toEqual([
+      { paths: ["Apps/planner/cards/nora/7/before.png", "Apps/planner/cards/nora/7/gone.png"], start: 1 },
+      { paths: ["Apps/planner/cards/nora/7/before.png"], start: 0 },
+    ]);
+  });
+
+  it("refuses an overlay, a hidden frame, a folder, no picture, a path outside and an app without tabs.open", async () => {
+    const host = fake({ manifest });
+    host.writeFile("shots.png/a.png", "x");
+    const tab = await client(host);
+    const png = { paths: ["a.png"] };
+    await expect((await client(host, { surface: "overlay", shortcut: "quick-add" })).pictures.show(png)).rejects.toMatchObject({ code: "invalid-params" });
+    await expect((await client(host, { hidden: true })).pictures.show(png)).rejects.toMatchObject({ code: "invalid-params", message: expect.stringMatching(/visible/) });
+    await expect(tab.pictures.show({ paths: ["shots.png"] })).rejects.toMatchObject({ code: "io-error" });
+    await expect(tab.pictures.show({ paths: ["notes.md"] })).rejects.toMatchObject({ code: "invalid-params" });
+    await expect(tab.pictures.show({ paths: ["../a.png"] })).rejects.toMatchObject({ code: "outside-workspace" });
+    const bare = await client(fake({ manifest: { ...manifest, capabilities: [] } }));
+    await expect(bare.pictures.show(png)).rejects.toMatchObject({ code: "capability-denied" });
+    expect(host.pictureShows).toEqual([]);
   });
 });
 

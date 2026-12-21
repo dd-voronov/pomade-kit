@@ -59,6 +59,7 @@ import {
   type PlatformEvents,
   type NoticeParams,
   type WithdrawNoticeParams,
+  type ShowPicturesParams,
   type ApiServeResult,
   type RequestMessage,
   type AgentsLiveInResult,
@@ -70,8 +71,8 @@ import {
 } from "../protocol/index.js";
 import type { Transport } from "./transport.js";
 
-/** Focus moving into the overlay's frame clears this frame's focused element. Remember it now; once
- *  the call succeeded, the next time this frame gets focus back (the overlay closed) with nothing
+/** Focus moving to what Pomade opens over this frame (an overlay, the picture popup) clears this frame's
+ *  focused element. Remember it now; once the call succeeded, the next time this frame gets focus back with nothing
  *  focused inside, focus it again. A no-op outside a browser. */
 function rememberFocus(): () => void {
   if (typeof document === "undefined" || typeof window === "undefined") return () => undefined;
@@ -254,6 +255,11 @@ export interface HostClient {
      *  panel of `icon` (default the app's first icon with action `panel` or `both`), at `route` when given. Keyboard focus
      *  stays where it is. From any of the app's frames, shown or hidden. An icon with no panel is `not-found`. */
     show(params?: ShowPanelParams): Promise<void>;
+  };
+  readonly pictures: {
+    /** Show pictures over Pomade's window, `paths[start]` first (`tabs.open`); the arrow keys step through them. Only from a
+     *  visible tab or panel frame. When the popup closes, this frame has the keyboard again, on the element that had it. */
+    show(params: ShowPicturesParams): Promise<void>;
   };
   readonly apps: {
     /** Call a method another app (or this app's own backend) offers. Rejects with `HostError`:
@@ -605,6 +611,13 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
     panel: {
       async show(params = {}) {
         await call("panel.show", params);
+      },
+    },
+    pictures: {
+      async show(params) {
+        const restore = rememberFocus();
+        await call("pictures.show", params);
+        restore();
       },
     },
     apps: {
