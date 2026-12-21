@@ -2,6 +2,7 @@
 // two lists: render.ts keeps an upstream statement only when an entry reads it.
 
 import type { WidenedMember } from "./render.ts";
+import type { TokenMap } from "./tokenMap.ts";
 
 /**
  * The entries: per upstream file, the names the kit itself imports from its ported copy. A file is
@@ -112,6 +113,15 @@ export const ENTRIES: Readonly<Record<string, readonly string[]>> = {
   ],
   "src/core/session/tools.ts": ["DeclaredCardInput", "EmittedAction", "EmittedCardInput", "labeledActions"],
   "src/core/tasks/planChain.ts": ["parsePlanParts"],
+  "src/renderer/src/design/cards/RiskChart.tsx": ["RiskChart", "riskBodyInset", "riskChartBox"],
+  "src/renderer/src/design/cards/riskRadar.ts": [
+    "RISK_CHART_GAP",
+    "RISK_CHART_HEIGHT",
+    "RiskAxis",
+    "RiskRadarGeometry",
+    "radarPoint",
+    "riskRadarGeometry",
+  ],
 };
 
 /**
@@ -155,6 +165,35 @@ export const WIDENED: Readonly<Record<string, readonly WidenedMember[]>> = {
     "keys?: readonly string[]",
     "errors?: readonly (readonly RawIssue[])[]",
   ],
+};
+
+/**
+ * The files whose CSS variables are mapped, each with its map onto Pomade's tokens (src/tokens/tokens.css).
+ * A variable the map leaves out, and a mapped one the file does not read, fail the port.
+ */
+export const TOKEN_MAPS: Readonly<Record<string, TokenMap>> = {
+  "src/renderer/src/design/cards/RiskChart.tsx": {
+    names: {
+      "line-1": "border",
+      "fg-1": "text",
+      "fg-2": "text-muted",
+      "bg-2": "panel-raised",
+      accent: "accent",
+      // See-through, as upstream's: the rings show under the shape. Pomade's `accent-soft` is opaque.
+      "accent-dim": "selection",
+      "font-mono": "font-mono",
+      "text-xs": "fs-xs",
+      "text-sm": "fs-sm",
+      "radius-m": "radius-md",
+      "shadow-2": "shadow-2",
+      "space-2": "space-2",
+      "space-3": "space-3",
+    },
+    computed: {
+      // Upstream's `ok` is its accent, a calm cyan; Pomade's `ok` is a green.
+      "riskTone(point.level)": { ok: "accent", warn: "warning", danger: "danger" },
+    },
+  },
 };
 
 /** The English message catalogs the messages stand-in is held equal to: copied from upstream, not ported. */

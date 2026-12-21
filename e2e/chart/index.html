@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <title>Risk chart harness</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font: var(--fs-base)/var(--lh) var(--font-ui); }
+      [data-response-card] { position: relative; box-sizing: border-box; width: 640px; height: 320px; padding: 16px; display: flex; flex-direction: column; background: var(--panel-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+      :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+      h1 { margin: 0 0 12px; font-size: var(--fs-lg); line-height: 20px; }
+      [data-card-body] { flex: 1; min-height: 0; overflow-y: auto; }
+      [data-card-body] p { margin: 0 0 12px; max-width: 360px; }
+      [data-chart-place] { position: absolute; top: 16px; right: 16px; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

@@ -8,6 +8,8 @@
 // 3. Exports: an entry that upstream declares without `export` is exported by one last line.
 // 4. Types: an optional member the manifest names is wider.
 // 5. The word map (wordMap.ts), the same as Crew's.
+// 6. The token map (tokenMap.ts): in the files the manifest names, a CSS variable of Infinitary's is
+//    written as Pomade's.
 //
 // So the cuts are declared by the manifest's entries, and a sentence changed by hand, in the ported
 // file or in the upstream copy, shows as a difference.
@@ -16,6 +18,7 @@ import { posix } from "node:path";
 
 import ts from "typescript";
 
+import { applyTokenMap, type TokenMap } from "./tokenMap.ts";
 import { applyWordMap } from "./wordMap.ts";
 
 /** Reads a repo file by its path from the repo's root; undefined when it does not exist. */
@@ -60,6 +63,7 @@ export function renderPort(
   entries: Readonly<Record<string, readonly string[]>>,
   standIns: Readonly<Record<string, string>>,
   widened: Readonly<Record<string, readonly WidenedMember[]>> = {},
+  tokens: Readonly<Record<string, TokenMap>> = {},
 ): Rendered {
   const problems: string[] = [];
   const modules = new Map<string, Module | undefined>();
@@ -169,6 +173,12 @@ export function renderPort(
       if (text.split(`  ${member};`).length !== 2) problems.push(`${path} does not hold the type member \`${member}\` once`);
       text = text.replace(`  ${member};`, () => `  ${as};`);
     }
+    const map = tokens[path];
+    if (map) {
+      const mapped = applyTokenMap(text, map);
+      problems.push(...mapped.problems.map((problem) => `${path} ${problem}`));
+      text = mapped.text;
+    }
     files.set(path, text);
   }
   return { files, standIns: usedStandIns, problems };
@@ -222,7 +232,7 @@ function listText(
     const target = targetOf(path, node);
     if (target !== undefined) {
       const to = placeOf(target in standIns ? LOCAL_ROOT : PORTED_ROOT, target);
-      const relative = posix.relative(posix.dirname(placeOf(PORTED_ROOT, path)), to).replace(/\.ts$/, ".js");
+      const relative = posix.relative(posix.dirname(placeOf(PORTED_ROOT, path)), to).replace(/\.tsx?$/, ".js");
       const at = specifier.getStart(source) - node.getStart(source);
       text = `${text.slice(0, at)}"${relative.startsWith(".") ? relative : `./${relative}`}"${text.slice(at + specifier.getText(source).length)}`;
     }
@@ -237,7 +247,7 @@ function listText(
 }
 
 function parse(path: string, text: string): Module {
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   return {
     source,
     statements: source.statements.map((node) => ({ node, declares: declaredBy(node), reads: readBy(node) })),
@@ -321,7 +331,7 @@ function targetOf(path: string, node: ts.ImportDeclaration | ts.ExportDeclaratio
     : specifier.text.startsWith(".")
       ? posix.join(posix.dirname(path), specifier.text)
       : undefined;
-  return target === undefined || /\.(ts|json)$/.test(target) ? target : `${target}.ts`;
+  return target === undefined || /\.(tsx?|json)$/.test(target) ? target : `${target}.ts`;
 }
 
 function isExported(node: ts.Statement): boolean {

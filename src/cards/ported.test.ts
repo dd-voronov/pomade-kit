@@ -1,16 +1,17 @@
 // The comparison check: every file of `ported/` is its verbatim upstream copy but for the cuts, imports,
-// exports, widened types and word map that scripts/port/render.ts allows, and nothing else is there.
+// exports, widened types, word map and token map that scripts/port/render.ts allows, and nothing else is there.
 
 import { describe, expect, it } from "vitest";
 
 import { filesUnder, pin, read } from "../../scripts/port/files.ts";
-import { CATALOGS, ENTRIES, PARTS_DATA, STAND_INS, UNPORTED, WIDENED } from "../../scripts/port/manifest.ts";
+import { CATALOGS, ENTRIES, PARTS_DATA, STAND_INS, TOKEN_MAPS, UNPORTED, WIDENED } from "../../scripts/port/manifest.ts";
 import { LOCAL_ROOT, placeOf, PORTED_ROOT, renderPort, UPSTREAM_ROOT } from "../../scripts/port/render.ts";
+import { applyTokenMap } from "../../scripts/port/tokenMap.ts";
 import { applyWordMap } from "../../scripts/port/wordMap.ts";
 import parts from "./local/shared/appParts.generated.js";
 import * as messages from "./local/shared/i18n/messages.generated.js";
 
-const port = renderPort(read, ENTRIES, STAND_INS, WIDENED);
+const port = renderPort(read, ENTRIES, STAND_INS, WIDENED, TOKEN_MAPS);
 
 describe("the port", () => {
   it("resolves every entry to an upstream statement", () => {
@@ -149,11 +150,49 @@ describe("renderPort", () => {
     expect(asWritten.files.get("src/a.ts")).toContain("  folder?: any;\n");
   });
 
+  it("ports a .tsx file and follows its imports, and maps the CSS variables of a file with a token map", () => {
+    const files = {
+      "src/a.tsx": 'import { size } from "./b";\nexport const Dot = () => <i style={{ color: "var(--fg-1)", width: size }} />;\n',
+      "src/b.ts": 'export const size = "var(--fg-1)";\n',
+    };
+    const port = renderPort((path) => files[path.slice(UPSTREAM_ROOT.length + 1) as keyof typeof files], { "src/a.tsx": ["Dot"] }, {}, {}, {
+      "src/a.tsx": { names: { "fg-1": "text" } },
+    });
+    expect(port.problems).toEqual([]);
+    expect(port.files.get("src/a.tsx")).toBe(
+      'import { size } from "./b.js";\nexport const Dot = () => <i style={{ color: "var(--text)", width: size }} />;\n',
+    );
+    expect(port.files.get("src/b.ts")).toBe(files["src/b.ts"]);
+  });
+
   it("names what it cannot find", () => {
     expect(render({}, { "src/a.ts": ["words"] }).problems).toEqual(["upstream/infinitary/src/a.ts is missing: run npm run cards:port"]);
     expect(render({ "src/a.ts": "" }, { "src/a.ts": ["words"] }).problems).toEqual(["src/a.ts has no top-level name words"]);
     expect(render({ "src/a.ts": "export const a = 1;\n" }, { "src/a.ts": ["a"] }, {}, { "src/a.ts": ["b?: 1"] }).problems).toEqual([
       "src/a.ts does not hold the type member `b?: 1` once",
     ]);
+  });
+});
+
+describe("applyTokenMap", () => {
+  it("writes each variable by its map, once, and picks the token of a computed name by its value", () => {
+    const { text, problems } = applyTokenMap("a: `1px var(--line)`, b: `var(--${tone(level)})`, c: \"var(--text)\"", {
+      names: { line: "text", text: "text-muted" },
+      computed: { "tone(level)": { ok: "accent", bad: "danger" } },
+    });
+    expect(problems).toEqual([]);
+    expect(text).toBe('a: `1px var(--text)`, b: `var(--${{ ok: "accent", bad: "danger" }[tone(level)]})`, c: "var(--text-muted)"');
+  });
+
+  it("names a variable the map leaves out, one the text does not read, and a form it does not know", () => {
+    expect(applyTokenMap("var(--line) var(--${tone})", { names: {} }).problems).toEqual([
+      "reads var(--line), which its token map does not name",
+      "reads var(--${tone}), which its token map does not name",
+    ]);
+    expect(applyTokenMap("", { names: { line: "border" }, computed: { tone: {} } }).problems).toEqual([
+      "does not read line, which its token map names",
+      "does not read tone, which its token map names",
+    ]);
+    expect(applyTokenMap("var(--line, red)", { names: {} }).problems).toEqual(["reads a CSS variable in a form the token map does not know"]);
   });
 });

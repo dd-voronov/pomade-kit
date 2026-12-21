@@ -12,7 +12,7 @@ import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { atPin, checkout, filesUnder, pin, read, root } from "./files.ts";
-import { ENTRIES, STAND_INS, UNPORTED, WIDENED } from "./manifest.ts";
+import { ENTRIES, STAND_INS, TOKEN_MAPS, UNPORTED, WIDENED } from "./manifest.ts";
 import { placeOf, PORTED_ROOT, renderPort, UPSTREAM_ROOT } from "./render.ts";
 
 const write = (path: string, content: string | Uint8Array): void => {
@@ -32,7 +32,7 @@ const readOrCopy = (path: string): string | undefined => {
   return read(path);
 };
 for (const copy of UNPORTED) readOrCopy(`${UPSTREAM_ROOT}/${copy}`);
-const { files, problems } = renderPort(readOrCopy, ENTRIES, STAND_INS, WIDENED);
+const { files, problems } = renderPort(readOrCopy, ENTRIES, STAND_INS, WIDENED, TOKEN_MAPS);
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem);
   process.exit(1);

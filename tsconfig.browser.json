@@ -18,10 +18,12 @@
     "src/dates/**/*.ts",
     "src/scanners/**/*.ts",
     "src/cards/**/*.ts",
+    "src/cards/**/*.tsx",
     "examples/hello/src/**/*.ts"
   ],
   "exclude": [
     "src/**/*.test.ts",
+    "src/**/*.test.tsx",
     "src/**/test-helpers.ts",
     "src/fake-host/node/**",
     "src/cards/node/**"

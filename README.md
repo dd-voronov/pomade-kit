@@ -32,6 +32,7 @@ tags (`vX.Y.Z`); pin one. A breaking change is a major version.
 | `pomade-kit/scanners` | terminal output readers: `MarkerScanner` (Pomade's shell markers), `AttentionScanner` (bell, notifications), `AgentStateScanner` (claude/codex working, idle — with or without background work going — or waiting at a permission, trust, background-work, question or consent prompt, or at a screen no rule names) | browser and Node |
 | `pomade-kit/cards` | the card an agent writes and an app shows: its schema, the parameters of `emit_card`, the checks and `createCard`, the card file's format, its index entry | browser and Node |
 | `pomade-kit/cards/node` | the card files and threads on disk | Node |
+| `pomade-kit/cards/react` | the chart of a merge card's risk ratings, `RiskChart`. Needs React 18 or 19 (an optional peer dependency) | browser |
 | `pomade-kit/node` | the Host API over Pomade's socket for backends and commands (`connectSocket`, `stayConnected`, `launchPomade`), `resolveWorkspace()`, `appStateDir()`; `postNotice()` — a notice from a backend or command, with Pomade open or closed; the attach protocol's client (`connectKeeper`, `followSession`, `startKeeper`) | Node |
 | `pomade-kit/keeper` | the keeper: holds an app's terminal sessions so they outlive Pomade, and serves the attach protocol (`runKeeper`). Needs `node-pty` (a peer dependency) | Node |
 
@@ -1431,12 +1432,50 @@ that does not read keeps its number and is reported as `broken`.
 **The index entry.** `cardIndexEntry(saved)` gives the attributes an app's index keeps, flat, with `null` for what
 the card does not have: id, title, kind, state, owner, related projects, task, session, revision, dates, answer.
 
+### The risk chart
+
+`pomade-kit/cards/react` draws a merge card's risk ratings as a small radar: a dot for each of the seven
+dimensions, farther out and in a warmer color the higher its level. Pointing at a dot, or reaching it with the
+keyboard, names it and opens a note with its level in words and its `why`; Esc closes the note and goes no
+further. It works in React 18 and 19. React is an optional peer dependency, and `pomade-kit/cards` itself never
+loads it.
+
+```tsx
+import "pomade-kit/tokens.css";
+import { RiskChart, riskChartBox } from "pomade-kit/cards/react";
+
+const { width } = riskChartBox();                             // 216 × 128 px
+<article data-response-card="" style={{ position: "relative" }}>
+  <h1 style={{ paddingRight: width + 16 }}>{card.title}</h1>
+  <div data-card-body="" style={{ overflowY: "auto" }}>…</div>
+  {card.risk && (
+    <div style={{ position: "absolute", top: 16, right: 16 }}>
+      <RiskChart risk={card.risk} />
+    </div>
+  )}
+</article>
+```
+
+- **`data-response-card`** marks the card and **`data-card-body`** the part of it that scrolls. The chart sits
+  outside the body and finds it by these two: it moves up with the body's scroll, which also closes a note, and a
+  dot the keyboard reaches scrolls the body back to the top. The body must be there when the chart first draws.
+  Without the attributes the chart stays in place.
+- **Room.** A note is 236 px wide and opens to the left of the chart, over the card, so nothing around the chart
+  may clip it on that side. The chart lets clicks through, its dots aside. `riskBodyInset()` is the box the body
+  keeps clear at its top right under a one-line title, `{ width: 232, height: 89 }`, and `RISK_CHART_GAP` (16 px)
+  the air beside the chart, which that width includes.
+- **Tokens.** It reads Pomade's: `accent` (the shape and a low dot), `warning` (medium), `danger` (high),
+  `selection` (the shape's fill), `border`, `text`, `text-muted`, `panel-raised`, `font-mono`, `fs-xs`, `fs-sm`,
+  `radius-md`, `shadow-2`, `space-2`, `space-3`. The note takes its font from the page, and a dot's focus ring is
+  the page's `:focus-visible` style.
+
 ### The ported code
 
 `src/cards/ported/` is Infinitary's code at the commit in `upstream/infinitary/PIN`, never edited by hand.
 `scripts/port/manifest.ts` names what the kit uses of each upstream file; the port keeps those statements and
 what they read, cuts the rest whole, and maps Infinitary's names with the word map Crew uses
-(`scripts/port/wordMap.ts`, equal in both repos). Mechanism has small stand-ins in `src/cards/local/`, each with
+(`scripts/port/wordMap.ts`, equal in both repos). The risk chart's CSS variables become Pomade's tokens by the
+manifest's token map (`TOKEN_MAPS`). Mechanism has small stand-ins in `src/cards/local/`, each with
 its reason in the manifest. A unit test builds every ported file again from its verbatim copy in
 `upstream/infinitary/` and fails on any difference. Refusals that Infinitary writes inside code the kit does not
 port are in `src/cards/refusals.ts`, each held equal to its text in the verbatim copy.
@@ -1760,7 +1799,8 @@ npm run lint && npm run typecheck && npm run build && npm test
 ```
 
 `npm test` runs the unit matrix (vitest) and the e2e (Playwright, Chromium); the e2e picks free ports per run, so
-several runs can go at once. `npm run hello:dev`
+several runs can go at once. The chart's e2e runs in both React versions: the kit's own `react` is 19, and
+`react-18`, `react-dom-18` and `types-react-18` are aliases of 18. `npm run hello:dev`
 serves the example app `examples/hello/` on the fake host; `npm run hello:build` builds it.
 
 ## Release

@@ -15,9 +15,11 @@
   },
   "include": [
     "src/**/*.ts",
+    "src/**/*.tsx",
     "examples/**/*.ts",
     "scripts/**/*.ts",
     "e2e/**/*.ts",
+    "e2e/**/*.tsx",
     "vitest.config.ts",
     "playwright.config.ts"
   ]
