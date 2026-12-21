@@ -1,4 +1,4 @@
-// pomade-kit/node — post a notice to Pomade from a backend or a command (pomade:E-032).
+// pomade-kit/node — post a notice to Pomade, and take it back, from a backend or a command (pomade:E-032).
 //
 // With Pomade running, `postNotice` sends `notices.post` over the Host API socket (pomade:E-028) —
 // over the caller's own connection (`host`), or a short one made with its identity from the
@@ -13,7 +13,10 @@
 // with an error (`HostError`: the call reaches the caller, nothing is queued). Any other failure — the
 // connection closed before the answer (Pomade quitting mid-post), a send that threw — is a lost post:
 // the notice is queued instead. Delivery is at least once: a post Pomade took whose answer was lost
-// is queued too, and may show again at the next launch.
+// is queued too, and may show again at the next launch — a notice with a key shows once all the same.
+//
+// `withdrawNotice` takes a notice with a key back the same two ways. In the queue the order of the files
+// decides: a post then its withdrawal shows nothing, a withdrawal then a post shows the notice.
 
 import { randomBytes } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -23,10 +26,13 @@ import { join } from "node:path";
 import {
   APP_ID_RE,
   checkNotice,
+  checkWithdrawNotice,
   NOTICE_QUEUE_DIR,
   queuedNoticeFileName,
   type NoticeParams,
   type QueuedNotice,
+  type QueuedWithdrawal,
+  type WithdrawNoticeParams,
   POMADE_ENV,
   commandTabFromEnv,
 } from "../protocol/index.js";
@@ -63,21 +69,30 @@ export function pomadeUserData(target: PomadeTarget = {}): string {
   return join(homedir(), "Library", "Application Support", target.stable === false ? "pomade-dev" : "Pomade");
 }
 
-/** Write `notice` into Pomade's queue (atomically); resolves with the queued file's path. Throws on an
- *  invalid notice or source — the same rules as `notices.post`. */
-export async function queueNotice(notice: NoticeParams, options: PostNoticeOptions): Promise<{ path: string }> {
-  if (!APP_ID_RE.test(options.source)) throw new Error(`pomade-kit: "source" must match ${APP_ID_RE.source} (got ${JSON.stringify(options.source)})`);
+function checkSource(source: string): void {
+  if (!APP_ID_RE.test(source)) throw new Error(`pomade-kit: "source" must match ${APP_ID_RE.source} (got ${JSON.stringify(source)})`);
+}
+
+function checkedNotice(notice: NoticeParams): NoticeParams {
   const checked = checkNotice(notice);
   if (!checked.ok) throw new Error(`pomade-kit: ${checked.error.message}`);
+  return checked.value;
+}
+
+/** Files this process has queued: two of one millisecond keep their order by name. */
+let queuedCount = 0;
+
+/** Write one queue file, atomically; resolves with its path. */
+async function writeQueueFile(content: (postedAt: string) => QueuedNotice | QueuedWithdrawal, options: PostNoticeOptions): Promise<{ path: string }> {
   const at = (options.now ?? (() => new Date()))();
-  const queued: QueuedNotice = { ...checked.value, source: options.source, postedAt: at.toISOString(), ...commandTabFromEnv(options.env ?? process.env) };
+  const order = (queuedCount++ % 0x1000000).toString(16).padStart(6, "0");
+  const name = queuedNoticeFileName(at, `${order}${randomBytes(3).toString("hex")}`);
   const dir = join(pomadeUserData(options), NOTICE_QUEUE_DIR);
   await mkdir(dir, { recursive: true });
-  const name = queuedNoticeFileName(at, randomBytes(6).toString("hex"));
   const tmp = join(dir, `.${name}.tmp`);
   const path = join(dir, name);
   try {
-    await writeFile(tmp, `${JSON.stringify(queued)}\n`, "utf8");
+    await writeFile(tmp, `${JSON.stringify(content(at.toISOString()))}\n`, "utf8");
     await rename(tmp, path);
   } catch (err) {
     await rm(tmp, { force: true });
@@ -86,23 +101,34 @@ export async function queueNotice(notice: NoticeParams, options: PostNoticeOptio
   return { path };
 }
 
+/** Write `notice` into Pomade's queue (atomically); resolves with the queued file's path. Throws on an
+ *  invalid notice or source — the same rules as `notices.post`. */
+export async function queueNotice(notice: NoticeParams, options: PostNoticeOptions): Promise<{ path: string }> {
+  checkSource(options.source);
+  const checked = checkedNotice(notice);
+  return writeQueueFile(
+    (postedAt) => ({ ...checked, source: options.source, postedAt, ...commandTabFromEnv(options.env ?? process.env) }),
+    options,
+  );
+}
+
 /** Where a notice went: shown by the running Pomade (`path: null`), or queued at `path`. */
 export interface PostNoticeResult {
   delivered: "pomade" | "queue";
   path: string | null;
 }
 
-/** The notice with its source, for the socket: a platform command names its source; for an app
+/** Params with their source, for the socket: a platform command names its source; for an app
  *  Pomade takes the app id it authenticated. */
-function withSource(notice: NoticeParams, source: string): NoticeParams & { source: string } {
-  return { ...notice, source };
+function withSource<P extends object>(params: P, source: string): P & { source: string } {
+  return { ...params, source };
 }
 
-/** Post over `host`: true when Pomade took it, false when the connection failed (the notice is not
- *  known to be shown). A refusal from Pomade (`HostError`) is thrown. */
-async function postOver(host: HostClient, notice: NoticeParams, source: string): Promise<boolean> {
+/** Make `send` over `host`: true when Pomade took it, false when the connection failed (it is not
+ *  known to have arrived). A refusal from Pomade (`HostError`) is thrown. */
+async function sendOver(host: HostClient, send: (host: HostClient) => Promise<void>): Promise<boolean> {
   try {
-    await host.notices.post(withSource(notice, source));
+    await send(host);
     return true;
   } catch (err) {
     if (err instanceof HostError) throw err;
@@ -110,9 +136,9 @@ async function postOver(host: HostClient, notice: NoticeParams, source: string):
   }
 }
 
-/** Post over a short connection made with the identity in `options.env`; false when there is none or
- *  Pomade is not reachable. */
-async function postOnOwnConnection(notice: NoticeParams, options: PostNoticeOptions): Promise<boolean> {
+/** Make `send` over a short connection made with the identity in `options.env`; false when there is
+ *  none or Pomade is not reachable. */
+async function sendOnOwnConnection(send: (host: HostClient) => Promise<void>, options: PostNoticeOptions): Promise<boolean> {
   const env = options.env ?? process.env;
   if (!env[POMADE_ENV.appId]) return false;
   let r: SocketConnectResult;
@@ -123,19 +149,64 @@ async function postOnOwnConnection(notice: NoticeParams, options: PostNoticeOpti
   }
   if (r.status !== "connected") return false;
   try {
-    return await postOver(r.host, notice, options.source);
+    return await sendOver(r.host, send);
   } finally {
     r.host.close();
   }
 }
 
+/** `send` to the running Pomade, else `queue` for the next one. */
+async function deliver(
+  send: (host: HostClient) => Promise<void>,
+  queue: () => Promise<{ path: string }>,
+  options: PostNoticeOptions,
+): Promise<PostNoticeResult> {
+  const sent = options.host ? await sendOver(options.host, send) : await sendOnOwnConnection(send, options);
+  if (sent) return { delivered: "pomade", path: null };
+  const { path } = await queue();
+  return { delivered: "queue", path };
+}
+
+/** The last call for each source and key, while it runs. */
+const running = new Map<string, Promise<unknown>>();
+
+/** Run the calls for one source and key one after another, in the order they were made: each may take
+ *  a connection of its own, and a withdrawal must not overtake the post it takes back. */
+async function inTurn<T>(source: string, key: string, run: () => Promise<T>): Promise<T> {
+  const id = `${source} ${key}`;
+  const turn = (running.get(id) ?? Promise.resolve()).then(run, run);
+  running.set(id, turn);
+  try {
+    return await turn;
+  } finally {
+    if (running.get(id) === turn) running.delete(id);
+  }
+}
+
 /** Post a notice to Pomade, open or closed (see the file header). Throws on an invalid notice or source. */
 export async function postNotice(notice: NoticeParams, options: PostNoticeOptions): Promise<PostNoticeResult> {
-  if (!APP_ID_RE.test(options.source)) throw new Error(`pomade-kit: "source" must match ${APP_ID_RE.source} (got ${JSON.stringify(options.source)})`);
-  const checked = checkNotice(notice);
+  const { source } = options;
+  checkSource(source);
+  const checked = checkedNotice(notice);
+  const post = (): Promise<PostNoticeResult> =>
+    deliver((host) => host.notices.post(withSource(checked, source)), () => queueNotice(checked, options), options);
+  return checked.key === undefined ? post() : inTurn(source, checked.key, post);
+}
+
+/** Take back the notice `source` posted with `key`, with Pomade open or closed, as `postNotice` posts one:
+ *  withdrawn before Pomade opens, it is never shown. An unknown key is no error. Throws on an invalid
+ *  key or source. */
+export async function withdrawNotice(params: WithdrawNoticeParams, options: PostNoticeOptions): Promise<PostNoticeResult> {
+  const { source } = options;
+  checkSource(source);
+  const checked = checkWithdrawNotice(params);
   if (!checked.ok) throw new Error(`pomade-kit: ${checked.error.message}`);
-  const posted = options.host ? await postOver(options.host, checked.value, options.source) : await postOnOwnConnection(checked.value, options);
-  if (posted) return { delivered: "pomade", path: null };
-  const { path } = await queueNotice(notice, options);
-  return { delivered: "queue", path };
+  const { key } = checked.value;
+  return inTurn(source, key, () =>
+    deliver(
+      (host) => host.notices.withdraw(withSource({ key }, source)),
+      () => writeQueueFile((postedAt) => ({ withdraw: key, source, postedAt }), options),
+      options,
+    ),
+  );
 }

@@ -12,7 +12,9 @@ import {
   checkSubscribe,
   checkUnsubscribe,
   checkNotice,
+  checkWithdrawNotice,
   noticeActionCapability,
+  sameNoticeContent,
   isBusEventName,
   type NoticeParams,
   type BusMember,
@@ -350,7 +352,8 @@ export class FakeHost {
   private readonly bus = new EventBus();
   /** Every event the app published (`events.publish`), in order. */
   readonly published: FakePublishedEvent[] = [];
-  /** Every notice the app posted (`notices.post`), normalized as Pomade keeps it, in order. */
+  /** The app's notices as Pomade's list has them, normalized, newest last: every `notices.post`, a key's
+   *  notice once, none that `notices.withdraw` took back. */
   readonly notices: NoticeParams[] = [];
   /** Per notice: the project it belongs to — the poster's (an app tab's frame: its tab's project; another frame: the active one then; a socket client: the Workspace). */
   private readonly noticeProjects: string[] = [];
@@ -737,6 +740,11 @@ export class FakeHost {
     const methods = { openFile: "tabs.openFile", openTerminal: "tabs.openTerminal", openAttached: "tabs.openAttached", openApp: "tabs.openApp" } as const;
     const method = methods[kind];
     dispatchTabs(this.data, method, { projectId: this.noticeProjects[index], ...params } as Record<string, unknown>);
+  }
+
+  private dropNotice(index: number): void {
+    this.notices.splice(index, 1);
+    this.noticeProjects.splice(index, 1);
   }
 
   /** The app's own tabs now, in open order (a snapshot). */
@@ -1234,8 +1242,21 @@ export class FakeHost {
         if (needs && !this.manifest.capabilities.includes(needs)) {
           throw new CallError("capability-denied", `a notice that opens a tab needs the "${needs}" capability`);
         }
+        const { key } = n.value;
+        const at = key === undefined ? -1 : this.notices.findIndex((x) => x.key === key);
+        if (at >= 0) {
+          if (sameNoticeContent(this.notices[at]!, n.value)) return {};
+          this.dropNotice(at);
+        }
         this.notices.push(structuredClone(n.value));
         this.noticeProjects.push(isSocketSurface(frame.target.surface) ? WORKSPACE_PROJECT_ID : (frame.tab?.projectId ?? this.active.id));
+        return {};
+      }
+      case "notices.withdraw": {
+        const w = checkWithdrawNotice(params);
+        if (!w.ok) throw new CallError(w.error.code, w.error.message);
+        const at = this.notices.findIndex((x) => x.key === w.value.key);
+        if (at >= 0) this.dropNotice(at);
         return {};
       }
       case "events.hasSubscribers": {

@@ -1,7 +1,7 @@
 // pomade-kit/node — what an app's backend and commands use under Node: the Host API over Pomade's
 // local socket, reconnecting, and finding the workspace with Pomade closed.
 
-export { pomadeUserData, postNotice, queueNotice, type PomadeTarget, type PostNoticeOptions, type PostNoticeResult } from "./notices.js";
+export { pomadeUserData, postNotice, queueNotice, withdrawNotice, type PomadeTarget, type PostNoticeOptions, type PostNoticeResult } from "./notices.js";
 export { appStateDir, pomadeHome, readHostRecord, resolveWorkspace, type Env, type PomadeHomeOptions } from "./home.js";
 export {
   connectSocket,

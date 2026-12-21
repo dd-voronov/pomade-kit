@@ -369,6 +369,23 @@ describe("overlay.open", () => {
   });
 });
 
+describe("notices", () => {
+  it("post and withdraw send their params and resolve void; a refusal rejects", async () => {
+    const t = setup();
+    const p = t.host.notices.post({ title: "Card 7", key: "card-7" });
+    expect(t.lastCall()).toMatchObject({ method: "notices.post", params: { title: "Card 7", key: "card-7" } });
+    t.ok(t.lastCall().id, {});
+    expect(await p).toBeUndefined();
+    const w = t.host.notices.withdraw({ key: "card-7" });
+    expect(t.lastCall()).toMatchObject({ method: "notices.withdraw", params: { key: "card-7" } });
+    t.ok(t.lastCall().id, {});
+    expect(await w).toBeUndefined();
+    const bad = t.host.notices.withdraw({ key: "" });
+    t.fail(t.lastCall().id, "invalid-params");
+    await expect(bad).rejects.toMatchObject({ code: "invalid-params" });
+  });
+});
+
 describe("panel.show", () => {
   it("sends { icon?, route? } (default {}) and resolves void; a refusal rejects", async () => {
     const t = setup();

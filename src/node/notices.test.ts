@@ -2,8 +2,8 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseQueuedNotice } from "../protocol/index.js";
-import { pomadeUserData, postNotice } from "./index.js";
+import { parseQueuedNotice, parseQueueFile } from "../protocol/index.js";
+import { pomadeUserData, postNotice, withdrawNotice } from "./index.js";
 import { HostError, type HostClient } from "../sdk/index.js";
 
 let userData: string;
@@ -131,5 +131,62 @@ describe("postNotice when the post over the connection fails", () => {
     });
     await expect(postNotice({ title: "x" }, { source: "pomade-runner", userData, host })).rejects.toThrow(/no/);
     expect(await queued()).toEqual([]);
+  });
+});
+
+describe("withdrawNotice", () => {
+  const by = (): { source: string; userData: string; env: Record<string, string> } => ({ source: "pomade-crew", userData, env: {} });
+  const drained = async (): Promise<unknown[]> => {
+    const dir = join(userData, "notices", "queue");
+    const names = (await readdir(dir)).sort();
+    return Promise.all(names.map(async (n) => parseQueueFile(JSON.parse(await readFile(join(dir, n), "utf8")))));
+  };
+
+  it("with Pomade closed queues a withdrawal after the post, also in the same millisecond and without waiting", async () => {
+    const at = { ...by(), now: () => new Date(1000) };
+    const calls: Promise<unknown>[] = [];
+    for (let i = 0; i < 20; i++) {
+      calls.push(postNotice({ title: "Card", key: "card-7" }, at));
+      calls.push(withdrawNotice({ key: "card-7" }, at));
+    }
+    await Promise.all(calls);
+    const files = await drained();
+    expect(files).toHaveLength(40);
+    expect(files.map((f) => ("withdrawal" in (f as object) ? "withdraw" : "post"))).toEqual(Array.from({ length: 20 }, () => ["post", "withdraw"]).flat());
+    expect(files[1]).toEqual({ ok: true, withdrawal: { withdraw: "card-7", source: "pomade-crew", postedAt: "1970-01-01T00:00:01.000Z" } });
+  });
+
+  it("with Pomade running goes over the client with its source, after the post it takes back", async () => {
+    const heard: unknown[] = [];
+    const host = {
+      notices: {
+        post: async (n: unknown) => {
+          await new Promise((r) => setTimeout(r, 20));
+          heard.push(n);
+        },
+        withdraw: async (w: unknown) => void heard.push(w),
+      },
+    } as unknown as HostClient;
+    const [, r] = await Promise.all([
+      postNotice({ title: "Card", key: "card-7" }, { ...by(), host }),
+      withdrawNotice({ key: "card-7" }, { ...by(), host }),
+    ]);
+    expect(r).toEqual({ delivered: "pomade", path: null });
+    expect(heard).toEqual([{ title: "Card", key: "card-7", source: "pomade-crew" }, { key: "card-7", source: "pomade-crew" }]);
+  });
+
+  it("a lost call is queued, and a refused one is thrown; neither holds up the next call for the key", async () => {
+    const failing = (error: Error): HostClient => ({ notices: { withdraw: async () => Promise.reject(error) } }) as unknown as HostClient;
+    const refused = withdrawNotice({ key: "k" }, { ...by(), host: failing(new HostError("not-ready", "no")) });
+    const lost = withdrawNotice({ key: "k" }, { ...by(), host: failing(new Error("pomade-kit: client is closed")) });
+    await expect(refused).rejects.toThrow(/no/);
+    expect((await lost).delivered).toBe("queue");
+    expect(await drained()).toHaveLength(1);
+  });
+
+  it("refuses an invalid key or source and writes nothing", async () => {
+    await expect(withdrawNotice({ key: "" }, by())).rejects.toThrow(/"key"/);
+    await expect(withdrawNotice({ key: "k" }, { ...by(), source: "Crew!" })).rejects.toThrow(/"source"/);
+    await expect(readdir(join(userData, "notices", "queue"))).rejects.toThrow();
   });
 });

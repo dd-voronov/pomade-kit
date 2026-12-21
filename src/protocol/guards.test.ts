@@ -330,6 +330,7 @@ describe("METHOD_CAPABILITY", () => {
       "events.unsubscribe": null,
       "events.hasSubscribers": null,
       "notices.post": null,
+      "notices.withdraw": null,
       "apps.call": null,
       "api.serve": null,
       "agents.liveIn": "platform",

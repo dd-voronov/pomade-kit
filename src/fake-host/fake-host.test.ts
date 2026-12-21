@@ -1629,6 +1629,25 @@ describe("notices (pomade:E-032)", () => {
     expect(host.openedTabs).toHaveLength(3);
   });
 
+  it("a key's notice is listed once: the same content changes nothing, other content goes last; withdrawing takes it back", () => {
+    const host = fake({ activeProject: "pomade" });
+    const r = raw(host);
+    r.hello();
+    const card = { title: "Card 7", key: "card-7", action: { kind: "openApp", route: "cards/7", projectId: "kit" } };
+    r.call("notices.post", card);
+    r.call("notices.post", { title: "Card 8", key: "card-8" });
+    r.call("notices.post", card);
+    expect(host.notices.map((n) => n.title)).toEqual(["Card 7", "Card 8"]);
+    r.call("notices.post", { ...card, title: "Card 7 changed" });
+    expect(host.notices.map((n) => n.title)).toEqual(["Card 8", "Card 7 changed"]);
+    expect(r.call("notices.withdraw", { key: "card-8" }).ok).toBe(true);
+    expect(r.call("notices.withdraw", { key: "never" }).ok).toBe(true);
+    expect(host.notices.map((n) => n.title)).toEqual(["Card 7 changed"]);
+    host.clickNotice();
+    expect(host.openedTabs).toEqual([{ kind: "app", projectId: "kit", route: "cards/7" }]);
+    expect(r.errorOf("notices.withdraw", {})).toBe("invalid-params");
+  });
+
   it("refuses an invalid notice; a tab-opening action needs tabs.open", () => {
     const host = fake({ manifest: { id: "planner", name: "Planner", version: "0.1.0", hostApi: 0, capabilities: [] } });
     const r = raw(host);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkNotice, noticeActionCapability, parseQueuedNotice, queuedNoticeFileName } from "./notices.js";
+import { checkNotice, checkWithdrawNotice, noticeActionCapability, parseQueuedNotice, parseQueueFile, queuedNoticeFileName, sameNoticeContent } from "./notices.js";
 
 describe("checkNotice", () => {
   it("trims the title, drops an empty body and unknown keys", () => {
@@ -25,6 +25,10 @@ describe("checkNotice", () => {
     [{ title: "x", action: { kind: "openAttached", session: { app: "runner", session: "a b" } } }, '"action.session.session"'],
     [{ title: "x", action: { kind: "openAttached", session: { app: "runner", session: "s" }, title: " " } }, '"action.title"'],
     [{ title: "x", action: { kind: "openAttached", session: { app: "runner", session: "s" }, projectId: 1 } }, '"action.projectId"'],
+    [{ title: "x", key: "" }, '"key"'],
+    [{ title: "x", key: 7 }, '"key"'],
+    [{ title: "x", key: null }, '"key"'],
+    [{ title: "x", key: "k".repeat(201) }, "200"],
     [null, "params"],
   ])("refuses %j", (params, message) => {
     const r = checkNotice(params);
@@ -64,7 +68,45 @@ describe("checkNotice", () => {
   });
 });
 
+describe("notice keys", () => {
+  it("a key is kept as given, on a post and on a withdrawal", () => {
+    expect(checkNotice({ title: "x", key: " card/7 " })).toEqual({ ok: true, value: { title: "x", key: " card/7 " } });
+    expect(checkWithdrawNotice({ key: "k".repeat(200), extra: 1 })).toEqual({ ok: true, value: { key: "k".repeat(200) } });
+  });
+
+  it.each([undefined, null, "card-7", {}, { key: "" }, { key: 7 }, { key: "k".repeat(201) }])("refuses to withdraw %j", (params) => {
+    expect(checkWithdrawNotice(params)).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+  });
+
+  it("the same content is the same title, body and action, whatever the order of its fields", () => {
+    const a = { title: "x", body: "y", action: { kind: "openAttached", session: { app: "runner", session: "s" }, title: "T", projectId: "p" } } as const;
+    expect(sameNoticeContent(a, { ...a, action: { projectId: "p", title: "T", session: { session: "s", app: "runner" }, kind: "openAttached" } })).toBe(true);
+    expect(sameNoticeContent({ title: "x" }, { title: "x", key: "k" })).toBe(true);
+    expect(sameNoticeContent(a, { ...a, title: "z" })).toBe(false);
+    expect(sameNoticeContent(a, { title: "x", action: a.action })).toBe(false);
+    expect(sameNoticeContent(a, { title: "x", body: "y" })).toBe(false);
+    expect(sameNoticeContent(a, { ...a, action: { ...a.action, session: { app: "runner", session: "other" } } })).toBe(false);
+    expect(sameNoticeContent({ title: "x", action: { kind: "openApp", route: "a" } }, { title: "x", action: { kind: "openApp", route: "a", projectId: "p" } })).toBe(false);
+  });
+});
+
 describe("queued notices", () => {
+  it("a file with \"withdraw\" is a withdrawal; any other is a notice", () => {
+    const by = { source: "pomade-crew", postedAt: "2026-11-10T08:30:00Z" };
+    expect(parseQueueFile({ withdraw: "card-7", ...by, tabId: "t1" })).toEqual({
+      ok: true,
+      withdrawal: { withdraw: "card-7", source: "pomade-crew", postedAt: "2026-11-10T08:30:00.000Z" },
+    });
+    expect(parseQueueFile({ title: "x", key: "card-7", ...by })).toEqual({
+      ok: true,
+      notice: { title: "x", key: "card-7", source: "pomade-crew", postedAt: "2026-11-10T08:30:00.000Z" },
+    });
+    expect(parseQueueFile({ withdraw: "", ...by })).toMatchObject({ ok: false, message: expect.stringContaining('"withdraw"') });
+    expect(parseQueueFile({ withdraw: "card-7", ...by, source: "Crew" })).toMatchObject({ ok: false });
+    expect(parseQueueFile({ withdraw: "card-7", ...by, postedAt: "later" })).toMatchObject({ ok: false });
+    expect(parseQueueFile([1])).toMatchObject({ ok: false });
+  });
+
   it("parses a valid file; refuses a bad source, date or notice", () => {
     expect(parseQueuedNotice({ title: "x", source: "pomade-git", postedAt: "2026-11-10T08:30:00Z" })).toEqual({
       ok: true,

@@ -12,7 +12,7 @@ import type {
   SubscribeParams,
   SubscribersChangedPayload,
 } from "./events.js";
-import type { NoticeParams } from "./notices.js";
+import type { NoticeParams, WithdrawNoticeParams } from "./notices.js";
 import type { AttachedTabActionPayload, SessionRef } from "./attach.js";
 import type { LiveAgentState } from "./agent-sessions.js";
 import type {
@@ -698,6 +698,7 @@ export interface HostMethods {
   "events.unsubscribe": { params: SubscribeParams; result: Record<string, never> };
   "events.hasSubscribers": { params: HasSubscribersParams; result: HasSubscribersResult };
   "notices.post": { params: NoticeParams; result: Record<string, never> };
+  "notices.withdraw": { params: WithdrawNoticeParams; result: Record<string, never> };
   "apps.call": { params: AppsCallParams; result: JsonValue };
   "api.serve": { params: Record<string, never>; result: ApiServeResult };
   "agents.liveIn": { params: AgentsLiveInParams; result: AgentsLiveInResult };
@@ -764,6 +765,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "events.unsubscribe": null,
   "events.hasSubscribers": null,
   "notices.post": null,
+  "notices.withdraw": null,
   "apps.call": null,
   "api.serve": null,
   "agents.liveIn": PLATFORM_CAPABILITY,

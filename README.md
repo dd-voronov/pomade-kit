@@ -33,7 +33,7 @@ tags (`vX.Y.Z`); pin one. A breaking change is a major version.
 | `pomade-kit/cards` | the card an agent writes and an app shows: its schema, the parameters of `emit_card`, the checks and `createCard`, the card file's format, its index entry | browser and Node |
 | `pomade-kit/cards/node` | the card files and threads on disk | Node |
 | `pomade-kit/cards/react` | the chart of a merge card's risk ratings, `RiskChart`. Needs React 18 or 19 (an optional peer dependency) | browser |
-| `pomade-kit/node` | the Host API over Pomade's socket for backends and commands (`connectSocket`, `stayConnected`, `launchPomade`), `resolveWorkspace()`, `appStateDir()`; `postNotice()` — a notice from a backend or command, with Pomade open or closed; the attach protocol's client (`connectKeeper`, `followSession`, `startKeeper`) | Node |
+| `pomade-kit/node` | the Host API over Pomade's socket for backends and commands (`connectSocket`, `stayConnected`, `launchPomade`), `resolveWorkspace()`, `appStateDir()`; `postNotice()`, `withdrawNotice()` — a notice from a backend or command, and taking it back, with Pomade open or closed; the attach protocol's client (`connectKeeper`, `followSession`, `startKeeper`) | Node |
 | `pomade-kit/keeper` | the keeper: holds an app's terminal sessions so they outlive Pomade, and serves the attach protocol (`runKeeper`). Needs `node-pty` (a peer dependency) | Node |
 
 ## Connect to Pomade
@@ -551,6 +551,18 @@ await host.notices.post({
 //               { kind: "openAttached", session: { app, session }, title?, projectId? } — exactly tabs.openAttached
 ```
 
+**A notice you can take back** has a `key`, your app's own name for it (any string, 1–200 characters):
+
+```ts
+await host.notices.post({ title: "Card 7 needs you", key: "card-7", action: { kind: "openApp", route: "cards/7" } });
+await host.notices.withdraw({ key: "card-7" });   // its row, its toast and its count go; an unknown key is no error
+```
+
+Posting a key again replaces your notice: with the same title, body and action nothing changes (it keeps
+its place and stays read, no toast); with other content it is news — unread, on top, with a toast. Keys
+are per app. Notices last for one run of Pomade: to keep the open ones over a restart, post them again
+with their keys on `pomade.ready`. `fake.notices` follows the same rules.
+
 Pomade coalesces a burst from one app into one toast ("4 more from Runner"), and the user can mute
 an app's notices (they still land in the list). `checkNotice` (`pomade-kit/protocol`) is the rule
 every host applies.
@@ -563,6 +575,10 @@ const r = await postNotice({ title: "Commit & push failed", body: "Knowledge: co
 r.delivered;                                    // "pomade" (shown now) | "queue" (r.path: the queued file)
 ```
 
+`withdrawNotice({ key }, { source })` takes a notice back the same way, with the same answer. A notice
+withdrawn before Pomade opens is never shown. `source` must be the id your app has over the socket: a key
+belongs to its source. Calls for one key made in one process run in the order you make them.
+
 With Pomade running it sends `notices.post` over the socket — over `options.host` (a connected
 client) or a short connection made with the identity in the environment (`POMADE_APP_ID`, …). With
 Pomade closed, no identity configured, or the connection lost before Pomade answered (Pomade quitting
@@ -570,7 +586,8 @@ mid-post), it writes one JSON file into `<userData>/notices/queue/`
 (a dot-file renamed into place); Pomade drains the folder at launch and watches it while running. `source` is the app's id (or the
 platform command's name); the target is the installed Pomade unless `stable: false` (the dev one), and
 `POMADE_USER_DATA` overrides both (`pomadeUserData()`). The file format is `QueuedNotice`
-(`parseQueuedNotice`, `NOTICE_QUEUE_DIR`, `queuedNoticeFileName` in `pomade-kit/protocol`).
+(`parseQueuedNotice`, `NOTICE_QUEUE_DIR`, `queuedNoticeFileName` in `pomade-kit/protocol`); a withdrawal's
+is `QueuedWithdrawal`, and `parseQueueFile` reads both.
 
 A command run in one of Pomade's terminal tabs posts that tab's project's notice: its environment
 names the tab (`POMADE_TAB_ID`, `POMADE_PROJECT_ID`), and `postNotice` passes it along both ways — in
@@ -580,7 +597,8 @@ anywhere else, is a Workspace notice.
 A post counts as delivered when `notices.post` resolves; an error Pomade answers with (`HostError`,
 for example `capability-denied`) is thrown and nothing is queued; any other failure of the post is a
 lost one and the notice is queued instead. Delivery is at least once: a post whose answer is lost
-after Pomade took it is queued too, so that notice may show again at the next launch.
+after Pomade took it is queued too, so that notice may show again at the next launch (one with a `key`
+replaces itself, so it never shows twice).
 
 ## Develop and test without Pomade — the fake host
 
@@ -623,7 +641,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.setTheme("light" \| "dark")` | `theme.changed` when it changes (start with the `theme` option, default `"light"`; `fake.theme` reads it) |
 | `fake.updateProject(id, { name?, root?, group?, visibleAgents? })` | `project.renamed` to its subscribers when the name or folder changed, `project.updated` when the group or the visible agents changed, and `project.changed` when it is the active project and its name or folder changed (the id stays) |
 | `fake.removeProject(id)` | `project.removed` (the project as it was) to its subscribers, then `project.changed` to the Workspace scope when it was the active project; its group, agents and settings go with it |
-| `fake.clickNotice(index?)` | — (the user clicks a notice the app posted, default the last: its action runs as in Pomade, landing in `openedTabs`). `fake.notices` lists every `notices.post`, normalized |
+| `fake.clickNotice(index?)` | — (the user clicks a notice the app posted, default the last: its action runs as in Pomade, landing in `openedTabs`). `fake.notices` lists the notices posted, normalized: a key once, a withdrawn one gone |
 | `fake.ready()` | `pomade.ready` with the `startId` option, default `"fake-start"` (sticky: later subscriptions get it at once) |
 | `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |

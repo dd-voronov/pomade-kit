@@ -58,6 +58,7 @@ import {
   type PlatformEventName,
   type PlatformEvents,
   type NoticeParams,
+  type WithdrawNoticeParams,
   type ApiServeResult,
   type RequestMessage,
   type AgentsLiveInResult,
@@ -313,8 +314,11 @@ export interface HostClient {
     onSubscribersChange(callback: (name: string, subscribed: boolean) => void): () => void;
   };
   readonly notices: {
-    /** Show a notice in Pomade (a toast that also stays in the Notices list); `action` is what a click does. */
+    /** Show a notice in Pomade (a toast that also stays in the Notices list); `action` is what a click does.
+     *  With `key`, it replaces this app's notice of that key: the same content changes nothing, other content is news. */
     post(notice: NoticeParams): Promise<void>;
+    /** Take back this app's notice with `key`: its row, its toast and its count go. An unknown key is no error. */
+    withdraw(params: WithdrawNoticeParams): Promise<void>;
   };
   /** Detach from the transport: no more events, pending calls reject. */
   close(): void;
@@ -724,6 +728,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
     notices: {
       async post(notice) {
         await call("notices.post", notice);
+      },
+      async withdraw(params) {
+        await call("notices.withdraw", params);
       },
     },
     close: dispose,
