@@ -1293,6 +1293,66 @@ pty.onExit(() => agent.dispose());
   `claude-question-form`'s and `claude-bypass-consent`'s are reconstructed, as their provenance
   says).
 
+## Cards
+
+`pomade-kit/cards` is the card an agent writes and an app shows: data plus an html body. It is ported from
+[Infinitary](https://github.com/infinitary-labs/infinitary-apps) (MIT), so its words are an agent's words there:
+"the captain" is the Owner. It runs in Node and in the browser.
+
+```ts
+import { cardKind, cardSchema, type Card } from "pomade-kit/cards";
+
+const read = cardSchema.safeParse(JSON.parse(text));
+if (!read.success) throw new Error(read.error.message);
+const card: Card = read.data;
+cardKind(card); // "note" | "decision" | "merge"
+```
+
+**Kinds.** A card never says its kind; `cardKind` reads it from the actions: none is a note, one that merges is
+a merge card, any other is a decision. `cardWord` gives the word an agent reads, "decision" or "note", and
+`cardPresentation` tells a decision from "attention", a question the app itself asks. The schema is strict: a
+card with a field it does not have, a `kind` included, is refused. A new kind joins as an optional field and a
+rule in `cardKind`, so every card already saved stays valid.
+
+| Export | What |
+|---|---|
+| `cardSchema`, `Card`, `CardAction`, `CardPicture`, `CardFile`, `LiveAttachment` | the card and its parts |
+| `mergeEffectOf`, `settleEffectOf`, `requestWriteEffectOf` | the effect an action carries, if it is that one |
+| `cardMessageSchema`, `cardThreadSchema`, `CardMessage`, `CardThread` | the lines of a card's thread |
+| `requiredActionSchema`, `requiredActionsSchema` | a step only the captain can do, as a card keeps it |
+| `declaredRequiredActionsSchema`, `newRequiredActionsSchema`, `copiedRequiredActionsSchema` | the same as an author declares it on a card, on a change's story, and as copied from another card |
+| `captainActionSchema`, `captainActionResult`, `requiredActionStatusSchema`, `stepWayBackWords` | a step under way, and the words for how it ended and what brings its card back |
+| `riskDeclarationSchema`, `riskAssessmentSchema`, `RiskDeclaration` | a merge card's risk ratings: seven dimensions, each `{ level, why }` |
+| `RISK_DIMENSIONS`, `RISK_LEVELS`, `RISK_WHY_MAX` | their names and the longest `why` |
+| `RISK_WORDS`, `RISK_LABELS`, `riskStep`, `riskTone` | the words of each dimension and level for an agent and for a person; a level's place, 1 to 3, and its tone |
+
+**The parameters of `emit_card`** are JSON Schema, ready for any tool server, with a type for what each accepts:
+
+| Schema | Served to | Type |
+|---|---|---|
+| `crewmateCardParamsFor(mode?)` | a crewmate | `CrewmateCardParams` |
+| `crewmateBrowserCardParamsFor(mode?)` | a crewmate whose task has its own browser | `CrewmateBrowserCardParams` |
+| `FIRSTMATE_CARD_PARAMS` | the first mate | `FirstmateCardParams` |
+
+`mode` is how the descriptions name the app's tools: `"tools"` (the default, `emit_card`) or `"commands"`
+(`crew-card-axi emit`). The schemas check a call's shape only.
+
+### The ported code
+
+`src/cards/ported/` is Infinitary's code at the commit in `upstream/infinitary/PIN`, never edited by hand.
+`scripts/port/manifest.ts` names what the kit uses of each upstream file; the port keeps those statements and
+what they read, cuts the rest whole, and maps Infinitary's names with the word map Crew uses
+(`scripts/port/wordMap.ts`, equal in both repos). Mechanism has small stand-ins in `src/cards/local/`. A unit
+test builds every ported file again from its verbatim copy in `upstream/infinitary/` and fails on any difference.
+
+```sh
+npm run cards:port    # after a change to the manifest: writes src/cards/ported/
+npm run cards:pin     # the verbatim copies equal Infinitary at the pin, byte for byte
+```
+
+Both take `-- --repo <Infinitary checkout>` (default: `../Infinitary`). `cards:port` needs the checkout only for an
+upstream file the kit has no copy of yet. The upstream copies are not in the published package.
+
 ## Calling other apps — the broker
 
 An app offers methods to other apps by naming them in its manifest's `api`, and declares the apps it

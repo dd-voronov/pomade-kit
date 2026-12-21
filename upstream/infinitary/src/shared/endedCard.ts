@@ -1,0 +1,99 @@
+import { z } from "zod";
+import { type CardCornerWords, type NoteDone, noteDoneFrom } from "./cardLeave.ts";
+import * as m from "./i18n/messages.generated.ts";
+import { englishOf, type Said, said, saidSchema, wordedLine } from "./i18n/said.ts";
+
+/**
+ * A card its author ended while the captain had it in front of them
+ * (INF-3071): the record ends it at once, as any withdrawal, but the stack
+ * keeps drawing it, marked ended, until the captain closes it. Snapshot and
+ * saved-row facts, never an author's: `CardService` is the one writer.
+ */
+export const cardEndedSchema = z.object({
+  by: z.enum(["crewmate", "firstmate"]),
+  /** The author's reason, written for the captain; absent when it gave none. */
+  reason: z.string().optional(),
+  at: z.number(),
+  /** The thread's app line, whole, in English for a view that words nothing itself. */
+  line: z.string(),
+  /**
+   * The fact `line` was worded from, so each view words it in its own
+   * language (`endedLineWords`); absent on a card ended before it was saved.
+   */
+  said: saidSchema.optional(),
+});
+export type CardEnded = z.infer<typeof cardEndedSchema>;
+
+const CLOSE = said("cardEndedClose");
+const CLOSE_REST = said("cardEndedCloseRest");
+/** Close's English, the ended card's one button, as an English view reads it. */
+export const ENDED_CLOSE_LABEL = englishOf(CLOSE);
+
+/** A reason as the line fills it: trimmed, with no full stop of its own before the line's. */
+const reasonFill = (reason: string) => reason.trim().replace(/[.\s]+$/, "");
+
+function savedLine(fact: Said): Pick<CardEnded, "line" | "said"> {
+  return { line: englishOf(fact), said: fact };
+}
+
+/**
+ * The thread's app line: who ended the card, the reason it gave, and that
+ * nothing on it waits on the captain, saved as its fact beside its English.
+ */
+export function endedLineOf(
+  by: CardEnded["by"],
+  reason?: string,
+): Pick<CardEnded, "line" | "said"> {
+  const why = reason === undefined ? "" : reasonFill(reason);
+  if (by === "firstmate")
+    return savedLine(
+      why ? said("cardEndedLineFirstmateReason", { reason: why }) : said("cardEndedLineFirstmate"),
+    );
+  return savedLine(
+    why ? said("cardEndedLineCrewmateReason", { reason: why }) : said("cardEndedLineCrewmate"),
+  );
+}
+
+/** The ended line in the process's language; a card ended before its fact was saved reads its line as saved. */
+export function endedLineWords(ended: Pick<CardEnded, "line" | "said">): string {
+  return wordedLine({ text: ended.line, said: ended.said });
+}
+
+/**
+ * The action a card the captain's reply settled is recorded under (#454,
+ * the captain's pick on INF-11646: "Marked settled by your reply, your
+ * words kept as its answer"): its author marked its thread answer as
+ * settling the card, and the card ended as a sign-off ends one. Shared, so
+ * the card store and the question refusal read the same id.
+ */
+export const SETTLED_BY_REPLY_ACTION_ID = "settled-by-reply";
+
+/**
+ * The thread's app line on a card the captain's reply settled: their reply
+ * decided it, the reason its author gave, and that nothing on it waits on
+ * them, saved as its fact beside its English as every ended line is.
+ */
+export function settledLineOf(reason: string): Pick<CardEnded, "line" | "said"> {
+  return savedLine(said("cardEndedSettledLine", { reason: reasonFill(reason) }));
+}
+
+/**
+ * The ended card's one button, sent as a note's (`Card.noteDone`) so every
+ * view, a phone from before ended cards included, draws Close where the
+ * choices were and presses it through the note's own request. It is worded
+ * in the core's language beside its facts, so a view that speaks another
+ * words it in its own (`wordedNoteDone`).
+ */
+export function endedCloseOf(): NoteDone {
+  return noteDoneFrom({ label: CLOSE, restWords: CLOSE_REST }, false);
+}
+
+/** The corner minus closes an ended card too: nothing on it can wait. */
+export function endedCornerOf(): CardCornerWords {
+  return {
+    icon: "minus",
+    label: m.cardEndedClose(),
+    restWords: m.cardEndedCloseRest(),
+    operation: "read",
+  };
+}

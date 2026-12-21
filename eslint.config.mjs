@@ -34,10 +34,21 @@ const typeAware = {
 };
 
 export default tseslint.config(
-  { ignores: ["private/**", "dist/**", "examples/hello/dist/**", "test-results/**", "playwright-report/**", "**/*.d.ts"] },
+  { ignores: ["private/**", "upstream/**", "dist/**", "examples/hello/dist/**", "test-results/**", "playwright-report/**", "**/*.d.ts"] },
   tseslint.configs.base,
   { name: "pomade-kit/config", files: ["eslint.config.mjs"], rules: baseHygieneRules },
-  { name: "pomade-kit/src", files: ["src/**/*.ts", "examples/**/*.ts", "vitest.config.ts", "playwright.config.ts"], ...typeAware },
+  { name: "pomade-kit/src", files: ["src/**/*.ts", "examples/**/*.ts", "scripts/**/*.ts", "vitest.config.ts", "playwright.config.ts"], ignores: ["src/cards/ported/**"], ...typeAware },
+  // Infinitary's code, held equal to its upstream copy, so never restyled: only the rules for promises.
+  {
+    name: "pomade-kit/ported-cards",
+    files: ["src/cards/ported/**/*.ts"],
+    ...typeAware,
+    rules: {
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/no-misused-promises": "error",
+      "@typescript-eslint/await-thenable": "error",
+    },
+  },
   {
     name: "pomade-kit/e2e",
     files: ["e2e/**/*.ts"],

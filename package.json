@@ -45,6 +45,10 @@
       "types": "./dist/scanners/index.d.ts",
       "default": "./dist/scanners/index.js"
     },
+    "./cards": {
+      "types": "./dist/cards/index.d.ts",
+      "default": "./dist/cards/index.js"
+    },
     "./keeper": {
       "types": "./dist/keeper/index.d.ts",
       "default": "./dist/keeper/index.js"
@@ -60,13 +64,15 @@
     "*.css"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/tokens/tokens.css dist/tokens.css",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/tokens/tokens.css dist/tokens.css && cp src/cards/ported/LICENSE dist/cards/ported/LICENSE",
     "prepare": "npm run build",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json",
     "lint": "eslint .",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
+    "cards:port": "node scripts/port/port.ts",
+    "cards:pin": "node scripts/port/check-pin.ts",
     "hello:build": "node examples/hello/build.ts",
     "hello:dev": "vite --config examples/hello/vite.config.ts"
   },
@@ -74,7 +80,9 @@
     "@xterm/addon-serialize": "0.14.0",
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/headless": "6.0.0",
-    "js-yaml": "^4.1.0"
+    "js-yaml": "^4.1.0",
+    "typebox": "1.3.13",
+    "zod": "4.6.6"
   },
   "peerDependencies": {
     "node-pty": "^1.1.0"

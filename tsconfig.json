@@ -10,11 +10,13 @@
         "./src/*/index.ts"
       ]
     },
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true
   },
   "include": [
     "src/**/*.ts",
     "examples/**/*.ts",
+    "scripts/**/*.ts",
     "e2e/**/*.ts",
     "vitest.config.ts",
     "playwright.config.ts"

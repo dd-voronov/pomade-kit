@@ -17,6 +17,7 @@
     "src/schedule/**/*.ts",
     "src/dates/**/*.ts",
     "src/scanners/**/*.ts",
+    "src/cards/**/*.ts",
     "examples/hello/src/**/*.ts"
   ],
   "exclude": [
