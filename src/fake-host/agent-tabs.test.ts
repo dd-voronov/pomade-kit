@@ -366,6 +366,44 @@ describe("agent tabs in the fake host", () => {
     expect(fake.agentTabs).toEqual([]);
   });
 
+  it("focus brings back a tab waiting to come back after a restart: its project active, the tab idle, heard; sendText does not", async () => {
+    const { host, fake } = await client({
+      agentTabs: [
+        { tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s1", state: "working" },
+        { tabId: "t2", projectId: "p-beta", agentId: "codex", sessionId: "s2", waitingToComeBack: true },
+      ],
+    });
+    const heard = await changes(host);
+    fake.setAgentWaitingToComeBack("t1", true);
+    expect(fake.agentTabs.map((t) => t.state)).toEqual(["exited", "exited"]);
+    expect(await host.agentTabs.sendText({ tabId: "t1", text: "Go" })).toEqual({ sent: false, reason: "exited" });
+    expect(fake.agentTabs[0]!.state).toBe("exited");
+    expect(fake.activeProject.id).toBe("p-alpha");
+    await host.agentTabs.focus("t1");
+    await host.agentTabs.focus("t2");
+    await tick();
+    expect(fake.activeProject.id).toBe("p-beta");
+    expect(fake.agentTabs.map((t) => [t.state, t.sessionId])).toEqual([["idle", "s1"], ["idle", "s2"]]);
+    expect(heard.map((h) => [h.tab.tabId, h.changes, h.tab.state])).toEqual([
+      ["t1", ["state"], "exited"],
+      ["t1", ["state"], "idle"],
+      ["t2", ["state"], "idle"],
+    ]);
+    expect(fake.sentAgentTexts).toEqual([]);
+  });
+
+  it("focus leaves a tab whose session ended exited", async () => {
+    const { host, fake } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s1", waitingToComeBack: true }] });
+    fake.setAgentWaitingToComeBack("t1", false);
+    fake.updateAgentTab("t1", { state: "exited" });
+    const heard = await changes(host);
+    await host.agentTabs.focus("t1");
+    await tick();
+    expect(fake.activeProject.id).toBe("p-beta");
+    expect(fake.agentTabs[0]!.state).toBe("exited");
+    expect(heard).toEqual([]);
+  });
+
   it("a background launch's dropped prompt is heard with the tab; the tab stays", async () => {
     const manifest = { ...MANIFEST, events: { subscribe: ["agentTab.changed", "agentTab.promptDropped"] } };
     const { host, fake } = await client({}, manifest);

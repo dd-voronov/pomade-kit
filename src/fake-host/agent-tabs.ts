@@ -30,8 +30,11 @@ import { CallError } from "./params.js";
 import type { Workspace } from "./workspace.js";
 
 /** An agent tab a test seeds (`FakeHostOptions.agentTabs`); unset fields take a fresh tab's values.
- *  `openedByApp`: the app opened it (a launch or resume before the test began), so it may close it. */
-export type FakeAgentTabSeed = Pick<AgentTabInfo, "tabId" | "projectId" | "agentId"> & Partial<AgentTabInfo> & { openedByApp?: boolean };
+ *  `openedByApp`: the app opened it (a launch or resume before the test began), so it may close it.
+ *  `waitingToComeBack`: a tab of an earlier run, its project not opened since the restart — listed
+ *  `exited` until `agentTabs.focus` brings it back. */
+export type FakeAgentTabSeed = Pick<AgentTabInfo, "tabId" | "projectId" | "agentId"> &
+  Partial<AgentTabInfo> & { openedByApp?: boolean; waitingToComeBack?: boolean };
 
 /** A session `agentTabs.resume` can find (`FakeHostOptions.sessions`). */
 export interface FakeSession {
@@ -125,6 +128,8 @@ export class FakeAgentTabs {
   private readonly backgroundWork = new Set<string>();
   /** Tabs whose interrupt answers a set refusal (`refuseInterrupt`). */
   private readonly interruptRefusals = new Map<string, "needs-you" | "working">();
+  /** Exited tabs of an earlier run that `agentTabs.focus` brings back (`setWaitingToComeBack`). */
+  private readonly waiting = new Set<string>();
   /** The tabs the app opened, seeded ones included: the ones it may close. */
   private readonly mine = new Set<string>();
   private readonly tabs: AgentTabInfo[] = [];
@@ -136,10 +141,11 @@ export class FakeAgentTabs {
     private readonly sessions: readonly FakeSession[],
     seeds: readonly FakeAgentTabSeed[],
   ) {
-    for (const { openedByApp, ...seed } of seeds) {
+    for (const { openedByApp, waitingToComeBack, ...seed } of seeds) {
       if (this.tabs.some((t) => t.tabId === seed.tabId)) throw new Error(`fake host: agent tab ${JSON.stringify(seed.tabId)} seeded twice`);
-      this.tabs.push({ ...this.fresh(seed.agentId, seed.projectId, seed.tabId, null), ...seed });
+      this.tabs.push({ ...this.fresh(seed.agentId, seed.projectId, seed.tabId, null), ...seed, ...(waitingToComeBack === true ? { state: "exited" as const } : {}) });
       if (openedByApp === true) this.mine.add(seed.tabId);
+      if (waitingToComeBack === true) this.waiting.add(seed.tabId);
     }
   }
 
@@ -179,6 +185,7 @@ export class FakeAgentTabs {
   private change(tab: AgentTabInfo, patch: Partial<AgentTabInfo>, cause?: AgentTabSessionCause): void {
     const before = { ...tab };
     Object.assign(tab, patch);
+    if (tab.state !== "exited") this.waiting.delete(tab.tabId);
     const changes = changesBetween(before, tab);
     if (changes.length === 0) return;
     if (!changes.includes("session")) {
@@ -266,6 +273,8 @@ export class FakeAgentTabs {
         if (tab.groupId !== undefined) throw new CallError("invalid-params", `Agent tab ${JSON.stringify(tab.tabId)} is a group's session: it is in no tab strip`);
         this.ctx.activate(tab.projectId);
         this.focused.push(tab.tabId);
+        // A tab waiting to come back comes back as a click on it would: its agent resumes on its session.
+        if (this.waiting.has(tab.tabId)) this.change(tab, { state: "idle" });
         return {};
       }
       case "agentTabs.launch": {
@@ -417,6 +426,18 @@ export class FakeAgentTabs {
     else this.interruptRefusals.set(tab.tabId, reason);
   }
 
+  /** Pomade restarted and the tab's project is not opened since (`true`): the tab waits to come back,
+   *  listed `exited`, until `agentTabs.focus` brings it back `idle`. `false`: its session ended for good. */
+  setWaitingToComeBack(tabId: string, waiting: boolean): void {
+    const tab = this.require(tabId);
+    if (waiting) {
+      this.change(tab, { state: "exited" });
+      this.waiting.add(tab.tabId);
+    } else {
+      this.waiting.delete(tab.tabId);
+    }
+  }
+
   /** The person has unsent text in the agent's input box, or it is gone again. */
   setDraft(tabId: string, draft: boolean): void {
     const tab = this.require(tabId);
@@ -439,6 +460,7 @@ export class FakeAgentTabs {
     this.drafts.delete(tabId);
     this.backgroundWork.delete(tabId);
     this.interruptRefusals.delete(tabId);
+    this.waiting.delete(tabId);
     this.ctx.publish({ tab: { ...tab, state }, changes: ["closed"] });
   }
 

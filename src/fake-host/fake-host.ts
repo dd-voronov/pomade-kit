@@ -959,6 +959,14 @@ export class FakeHost {
     this.agentTabModel.refuseInterrupt(tabId, reason);
   }
 
+  /** Pomade restarted and the agent tab's project is not opened since (`true`): the tab waits to come
+   *  back, listed `exited` (`agentTab.changed` when it was not). `agentTabs.focus` brings it back as a click
+   *  would: its project active, the tab `idle` with `agentTab.changed`; `agentTabs.sendText` answers
+   *  `exited` and leaves it waiting. `false`: its session ended for good — focus leaves it `exited`. */
+  setAgentWaitingToComeBack(tabId: string, waiting: boolean): void {
+    this.agentTabModel.setWaitingToComeBack(tabId, waiting);
+  }
+
   /** The person has unsent text in the agent's input box that cannot be set aside (`true`), or it is
    *  gone again: `agentTabs.sendText` and `agentTabs.close` answer `draft` meanwhile. No event, as in Pomade. */
   setAgentDraft(tabId: string, draft: boolean): void {
