@@ -19,6 +19,7 @@
     "src/scanners/**/*.ts",
     "src/cards/**/*.ts",
     "src/cards/**/*.tsx",
+    "src/page-comments/**/*.ts",
     "examples/hello/src/**/*.ts"
   ],
   "exclude": [

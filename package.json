@@ -57,6 +57,10 @@
       "types": "./dist/cards/react/index.d.ts",
       "default": "./dist/cards/react/index.js"
     },
+    "./page-comments": {
+      "types": "./dist/page-comments/index.d.ts",
+      "default": "./dist/page-comments/index.js"
+    },
     "./keeper": {
       "types": "./dist/keeper/index.d.ts",
       "default": "./dist/keeper/index.js"
@@ -81,6 +85,7 @@
     "test:e2e": "playwright test",
     "cards:port": "node scripts/port/port.ts",
     "cards:pin": "node scripts/port/check-pin.ts",
+    "page-comments:build": "node scripts/page-comments/build.ts",
     "hello:build": "node examples/hello/build.ts",
     "hello:dev": "vite --config examples/hello/vite.config.ts"
   },

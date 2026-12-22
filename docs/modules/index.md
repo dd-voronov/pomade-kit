@@ -21,4 +21,5 @@ and repo items use `meta`. A new area gets its row here first. How to use each m
 | `scanners` | agent output scanners | `src/scanners/` |
 | `keeper` | the keeper and the attach protocol | `src/keeper/`, `src/protocol/attach.ts`, `src/node/keeper.ts` |
 | `cards` | the card format: schema and kinds, `emit_card`'s parameters, the checks, creating a card, the card file with its thread and index entry, the risk chart; the port from Infinitary and its comparison check | `src/cards/` (`ported/` is generated), `scripts/port/`, `upstream/infinitary/`, `e2e/chart/` |
+| `page-comments` | comments on the text of a rendered page: the anchor, the script in the page or the frame, the messages between it and its host | `src/page-comments/` (`script.generated.ts` is generated), `scripts/page-comments/`, `e2e/page-comments.spec.ts` |
 | `meta` | process and repo items | the configs at the root |
