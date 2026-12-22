@@ -122,6 +122,20 @@ describe("agent tabs in the fake host", () => {
     expect(fake.openedAgentTabs).toHaveLength(3);
   });
 
+  it("launch records the effort the app named, trimmed, beside the model", async () => {
+    const { host, fake } = await client();
+    await host.agentTabs.launch({ agentId: "claude", model: "opus", effort: " max " });
+    await host.agentTabs.launch({ agentId: "codex", effort: "high" });
+    await host.agentTabs.launch({ agentId: "claude" });
+    expect(fake.openedAgentTabs.map((t) => [t.model, t.effort])).toEqual([
+      ["opus", "max"],
+      [undefined, "high"],
+      [undefined, undefined],
+    ]);
+    expect(fake.openedAgentTabs[2]).not.toHaveProperty("effort");
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", effort: "very high" }))).toBe("invalid-params");
+  });
+
   it("resume opens a session in the mode the app names; an unknown mode is refused; a bound tab is returned as it runs", async () => {
     const { host, fake } = await client({
       sessions: [

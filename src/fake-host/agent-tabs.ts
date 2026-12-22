@@ -48,6 +48,8 @@ export interface FakeOpenedAgentTab {
   mode: string;
   /** Launch only: present when the app named one. */
   model?: string;
+  /** Launch only: present when the app named one. */
+  effort?: string;
   prompt?: string;
   /** Resume only. */
   sessionId?: string;
@@ -226,7 +228,7 @@ export class FakeAgentTabs {
         return {};
       }
       case "agentTabs.launch": {
-        const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; model?: string; prompt?: string; background?: true };
+        const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; prompt?: string; background?: true };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
         const mode = p.mode ?? DEFAULT_AGENT_MODE;
@@ -242,6 +244,7 @@ export class FakeAgentTabs {
             cwd,
             mode,
             ...(p.model !== undefined ? { model: p.model } : {}),
+            ...(p.effort !== undefined ? { effort: p.effort } : {}),
             ...(p.prompt !== undefined ? { prompt: p.prompt } : {}),
             ...(p.background ? { background: true } : {}),
           }),

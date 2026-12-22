@@ -123,6 +123,18 @@ describe("agentTabs params", () => {
     }
   });
 
+  it("launch effort: the same form as model; resume drops it", () => {
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", model: "opus", effort: " xhigh " })).toEqual({
+      ok: true,
+      params: { agentId: "claude", model: "opus", effort: "xhigh" },
+    });
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "codex", effort: "minimal" })).toEqual({ ok: true, params: { agentId: "codex", effort: "minimal" } });
+    for (const effort of ["", "  ", "very high", "a\nb", "a\u0000b", "-max", "--resume", 3, null, ["high"]]) {
+      expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", effort })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    }
+    expect(parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "s1", effort: "high" })).toEqual({ ok: true, params: { agentId: "claude", sessionId: "s1" } });
+  });
+
   it("resume mode: a mode id, as on launch; anything else is refused", () => {
     expect(parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "s1", mode: "full-autonomy" })).toEqual({
       ok: true,

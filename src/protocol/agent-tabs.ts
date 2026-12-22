@@ -113,6 +113,10 @@ export interface AgentTabsLaunchParams {
    *  word (no blanks or control characters), not starting with `-`. Default the agent's own (its
    *  settings, or a model its command or mode names). */
   model?: string;
+  /** The effort level the agent works at, as its CLI names it (Claude `"low"` … `"max"`): Pomade adds
+   *  `--effort <effort>` to a Claude agent's command and `-c model_reasoning_effort=<effort>` to a
+   *  Codex agent's, and does not check the level. The same form as `model`. Default the agent's own. */
+  effort?: string;
   /** `true`: the tab opens without coming to the front — the active project, the active tab and the
    *  keyboard focus stay as they are. Default `false`. */
   background?: boolean;
@@ -259,15 +263,15 @@ function agentText(o: Record<string, unknown>, key: string): string {
   return text;
 }
 
-/** A launch model: trimmed, one word, not starting with `-` — it is one argument after `--model` on the
+/** A launch model or effort: trimmed, one word, not starting with `-` — it is one argument on the
  *  agent's command line, which Pomade also reads back (a resume flag inside it would mislead that). */
-function model(o: Record<string, unknown>): { model?: string } {
-  if (o.model === undefined) return {};
-  const v = str(o, "model").trim();
-  if (v === "") fail("invalid-params", '"model" must not be empty');
-  if (/[\s\p{Cc}]/u.test(v)) fail("invalid-params", '"model" must be one word: no blanks, line breaks or control characters');
-  if (v.startsWith("-")) fail("invalid-params", '"model" must not start with "-"');
-  return { model: v };
+function oneWord(o: Record<string, unknown>, key: "model" | "effort"): { model?: string } | { effort?: string } {
+  if (o[key] === undefined) return {};
+  const v = str(o, key).trim();
+  if (v === "") fail("invalid-params", `"${key}" must not be empty`);
+  if (/[\s\p{Cc}]/u.test(v)) fail("invalid-params", `"${key}" must be one word: no blanks, line breaks or control characters`);
+  if (v.startsWith("-")) fail("invalid-params", `"${key}" must not start with "-"`);
+  return { [key]: v };
 }
 
 /** A title to set: trimmed, one line, 1–`AGENT_TAB_TITLE_MAX` characters; or `null`. A problem as a message. */
@@ -307,7 +311,7 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
           const agentId = id(o, "agentId");
           const mode = o.mode === undefined ? {} : { mode: id(o, "mode") };
           const prompt = o.prompt === undefined ? {} : { prompt: agentText(o, "prompt") };
-          return { agentId, ...project(o), ...folder(o), ...mode, ...model(o), ...prompt, ...background(o) };
+          return { agentId, ...project(o), ...folder(o), ...mode, ...oneWord(o, "model"), ...oneWord(o, "effort"), ...prompt, ...background(o) };
         }
         case "agentTabs.resume": {
           const agentId = id(o, "agentId");
