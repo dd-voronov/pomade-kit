@@ -1499,7 +1499,7 @@ says its press closes the task, "Got it" otherwise.
 | `readCardFile(folder, place)` | the card, `newer`, `broken` or `missing`; `place` is `{ owner, cardId }`, and `cardPlaceOf(path)` reads it from a file's path under the cards folder |
 | `writeCardFile(folder, saved)` | a new card; never over a file that is there |
 | `reviseCardFile(folder, saved)` | the next revision: the version on disk goes into the thread whole, then the file is replaced |
-| `answerCardFile(folder, place, { button, revision, words?, answers?, at })` | closes an open card with a button of its own, the app's Decline or a note's `note-done`; refused for an older revision, and as `too-long` for words or a written-in answer over `CARD_REPLY_MAX_CHARS` |
+| `answerCardFile(folder, place, { button, revision, words?, answers?, at })` | closes an open card with a button of its own, the app's Decline or a note's `note-done`; refused for an older revision, as `too-long` for words or a written-in answer over `CARD_REPLY_MAX_CHARS`, and as `invalid-answer` for answers `CardAnswer` does not take (a name over 200 characters, a value over 16,384, more than 256 answers) |
 | `withdrawCardFile(folder, place, { reason?, at })` | closes an open card without an answer |
 | `addCardMessage(folder, place, message)` | adds a line to the thread and gives its number |
 | `readCardThread(folder, place)` | every line of the thread |

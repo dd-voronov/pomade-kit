@@ -174,6 +174,18 @@ describe("answering and withdrawing", () => {
     });
   });
 
+  it.each([
+    ["a question's name over 200 characters", [{ name: "n".repeat(201), values: [], changed: true }], "answers[0].name is 201 characters, and at most 200 characters pass."],
+    ["a value over 16,384 characters", [{ name: "bags", values: ["v".repeat(16_385)], changed: true }], "answers[0].values[0] is 16,385 characters, and at most 16,384 characters pass."],
+    ["more than 256 answers", Array.from({ length: 257 }, (_, at) => ({ name: `q${at}`, values: [], changed: false })), "answers has 257 items, and at most 256 items pass."],
+  ])("refuses %s, in words that say what to correct", (_what, answers, why) => {
+    expect(answerCard(open, { button: "buy", revision: 2, answers, at: 3000 })).toEqual({
+      ok: false,
+      problem: "invalid-answer",
+      message: `The answers are not ones a card keeps: ${why} Correct them and send the answer again.`,
+    });
+  });
+
   it("refuses an older revision, an unknown button and a card that is not open", () => {
     expect(answerCard(open, { button: "buy", revision: 1, at: 3000 })).toMatchObject({ ok: false, problem: "old-revision" });
     expect(answerCard(open, { button: "sell", revision: 2, at: 3000 })).toMatchObject({ ok: false, problem: "no-such-button" });

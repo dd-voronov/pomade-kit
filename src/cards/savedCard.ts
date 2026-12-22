@@ -133,7 +133,7 @@ export function cardFileText(saved: SavedCard): string {
 /** Why a card could not be written, revised, answered or withdrawn; `message` is for a person. */
 export type CardProblem = {
   ok: false;
-  problem: "missing" | "exists" | "newer" | "broken" | "not-open" | "old-revision" | "no-such-button" | "too-long";
+  problem: "missing" | "exists" | "newer" | "broken" | "not-open" | "old-revision" | "no-such-button" | "too-long" | "invalid-answer";
   message: string;
 };
 export type CardChange = { ok: true; saved: SavedCard } | CardProblem;
@@ -145,7 +145,7 @@ export type NewAnswer = {
   revision: number;
   /** The Owner's own words, at most CARD_REPLY_MAX_CHARS once trimmed. */
   words?: string;
-  /** What the Owner chose in the body's questions; each one's `written` is at most CARD_REPLY_MAX_CHARS. */
+  /** What the Owner chose in the body's questions, as `cardAnswersSchema` takes them; each `written` is at most CARD_REPLY_MAX_CHARS. */
   answers?: CardAnswer[];
   at: number;
 };
@@ -200,6 +200,11 @@ export function answerCard(saved: SavedCard, { button, revision, words, answers,
   const kept = words?.trim();
   const over = tooLong(kept, answers);
   if (over) return over;
+  const read = cardAnswersSchema.safeParse(answers ?? []);
+  if (!read.success) {
+    const why = zodRefusal(read.error, { input: answers, prefix: "answers" });
+    return problem("invalid-answer", `The answers are not ones a card keeps: ${why} Correct them and send the answer again.`);
+  }
   const answered: CardAnswered = {
     button: { id: pressed.id, label: pressed.label },
     ...(kept ? { words: kept } : {}),

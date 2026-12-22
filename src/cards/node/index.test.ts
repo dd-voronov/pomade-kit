@@ -144,10 +144,12 @@ describe("answering and withdrawing", () => {
     expect(names()).toEqual(["card-shelf-flour.card.json"]);
   });
 
-  it("keeps an open card as it is when the answer is too long", () => {
+  it("keeps an open card as it is when the answer is too long or not one a card keeps", () => {
     writeCardFile(folder, first);
     const words = "w".repeat(CARD_REPLY_MAX_CHARS + 1);
     expect(answerCardFile(folder, place, { button: "buy", revision: 1, words, at: 2000 })).toMatchObject({ ok: false, problem: "too-long" });
+    const answers = [{ name: "n".repeat(201), values: [], changed: true }];
+    expect(answerCardFile(folder, place, { button: "buy", revision: 1, answers, at: 2000 })).toMatchObject({ ok: false, problem: "invalid-answer" });
     expect(readCardFile(folder, place)).toEqual({ status: "ok", saved: first });
   });
 
