@@ -34,6 +34,19 @@ import {
   checkOverlayAnchor,
   checkShowPanelParams,
   checkOpenScreenParams,
+  checkOpenPopups,
+  checkClosePopups,
+  checkArrangePopups,
+  checkForgetPopups,
+  emptyPopups,
+  openPopups,
+  closePopups,
+  arrangePopups,
+  forgetPopups,
+  popupsState,
+  type PopupsModel,
+  type PopupsState,
+  type PopupMain,
   panelShowIcon,
   panelShowNotFound,
   checkTabRoute,
@@ -80,6 +93,7 @@ import {
   dispatchReveal,
   dispatchSymlinks,
   dispatchTabs,
+  existingFile,
   listProjects,
   sameList,
   type DataContext,
@@ -353,6 +367,11 @@ export class FakeHost {
   readonly panelShows: FakeShownPanel[] = [];
   /** Every screen the app showed (`screen.open`), in order. */
   readonly screenOpens: FakeOpenedScreen[] = [];
+  /** The size of a screen frame's viewport, which places the popups over it: where `PopupsState.card` says the
+   *  app's card is. */
+  popupFrameSize: { width: number; height: number } = { width: 1280, height: 800 };
+  /** The popups over each screen frame (`popups.*`). */
+  private readonly popupModels = new Map<Frame, PopupsModel>();
   /** Every picture popup the app opened (`pictures.show`), in order: the paths normalized, `start` 0 when none was given. */
   readonly pictureShows: Required<ShowPicturesParams>[] = [];
   /** The route `panel.show` gave each strip icon's panel: a panel frame attached later for it opens there. */
@@ -1385,6 +1404,12 @@ export class FakeHost {
         }
         return {};
       }
+      case "popups.get":
+      case "popups.open":
+      case "popups.close":
+      case "popups.arrange":
+      case "popups.forget":
+        return this.servePopups(frame, method, params);
       case "screen.close":
         if (frame.target.surface !== "screen") throw new CallError("invalid-params", "screen.close is only for a screen frame");
         // After the result is posted, like Pomade: the frame hears its answer, then goes away.
@@ -1507,6 +1532,82 @@ export class FakeHost {
     tab.route = route;
     for (const frame of tab.frames) this.navigateFrame(frame, route);
     this.tabChanged("route", tab);
+  }
+
+  /** The popups over the screen frame with `key` (absent: the unkeyed one), as the app hears them. */
+  screenPopups(key?: string): PopupsState {
+    const frame = this.screenFrame(key);
+    return this.popupsOf(frame);
+  }
+
+  /** The user closes a popup over the screen frame with `key` — its ×, Esc in a file — or, with no `item`, all of them
+   *  (a click on "Clear" is the app's own): the frame hears `popups.changed`. */
+  closePopup(item?: PopupMain, key?: string): void {
+    const frame = this.screenFrame(key);
+    this.setPopups(frame, closePopups(this.popupModels.get(frame) ?? emptyPopups(), item ? { item } : {}));
+  }
+
+  private screenFrame(key: string | undefined): Frame {
+    const frame = [...this.frames].find((f) => f.target.surface === "screen" && f.target.key === key);
+    if (!frame) throw new Error(`No screen frame${key === undefined ? "" : ` with key ${JSON.stringify(key)}`} is attached`);
+    return frame;
+  }
+
+  private popupsOf(frame: Frame): PopupsState {
+    return popupsState(this.popupModels.get(frame) ?? emptyPopups(), this.popupFrameSize.width, this.popupFrameSize.height);
+  }
+
+  /** The popups change: the frame hears `popups.changed` (also for its own call, after its result). */
+  private setPopups(frame: Frame, model: PopupsModel): PopupsState {
+    const before = this.popupModels.get(frame);
+    this.popupModels.set(frame, model);
+    const state = this.popupsOf(frame);
+    if (model !== before) {
+      setTimeout(() => frame.post({ channel: CHANNEL, type: "event", name: "popups.changed", payload: state }), 0);
+    }
+    return state;
+  }
+
+  private servePopups(frame: Frame, method: "popups.get" | "popups.open" | "popups.close" | "popups.arrange" | "popups.forget", params: unknown): PopupsState {
+    if (frame.target.surface !== "screen") throw new CallError("invalid-params", `${method} is only for a screen frame`);
+    const model = this.popupModels.get(frame) ?? emptyPopups();
+    const refuse = (r: { ok: false; error: ErrorPayload }): never => {
+      throw new CallError(r.error.code, r.error.message);
+    };
+    switch (method) {
+      case "popups.get":
+        return this.popupsOf(frame);
+      case "popups.open": {
+        const p = checkOpenPopups(params);
+        if (!p.ok) return refuse(p);
+        for (const item of [p.value.main, p.value.beside]) {
+          if (item?.kind === "terminal" && !this.agentTabModel.list().some((t) => t.tabId === item.tabId)) {
+            throw new CallError("not-found", `No terminal tab ${JSON.stringify(item.tabId)}`);
+          }
+          if (item?.kind === "file") existingFile(this.data, item.path);
+        }
+        const next = openPopups(model, p.value);
+        if (!next.ok) return refuse(next);
+        return this.setPopups(frame, next.model);
+      }
+      case "popups.close": {
+        const p = checkClosePopups(params);
+        if (!p.ok) return refuse(p);
+        return this.setPopups(frame, closePopups(model, p.value));
+      }
+      case "popups.arrange": {
+        const p = checkArrangePopups(params);
+        if (!p.ok) return refuse(p);
+        const next = arrangePopups(model, p.value);
+        if (!next.ok) return refuse(next);
+        return this.setPopups(frame, next.model);
+      }
+      case "popups.forget": {
+        const p = checkForgetPopups(params);
+        if (!p.ok) return refuse(p);
+        return this.setPopups(frame, forgetPopups(model, p.value));
+      }
+    }
   }
 
   /** A screen frame's target: `screen` when the manifest declares it, else its first screen; a manifest

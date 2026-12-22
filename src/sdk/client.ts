@@ -29,6 +29,11 @@ import {
   type ResizeOverlayParams,
   type ShowPanelParams,
   type OpenScreenParams,
+  type OpenPopupsParams,
+  type ClosePopupsParams,
+  type ArrangePopupsParams,
+  type ForgetPopupsParams,
+  type PopupsState,
   type ReadFileParams,
   type ReadFileResult,
   type RemoveFieldParams,
@@ -284,6 +289,25 @@ export interface HostClient {
      *  `welcome.surface === "screen"`. */
     close(): Promise<void>;
   };
+  /** Popups over this screen (only from a screen frame, `welcome.surface === "screen"`): a main popup — the app's own
+   *  card, which the app draws where `PopupsState.card` says, or a terminal or a file Pomade draws — and beside it a
+   *  stack of terminal and files, one open, the others rolled up. Every call answers the popups as they are now. */
+  readonly popups: {
+    get(): Promise<PopupsState>;
+    /** Open a main popup, one beside it, or both (`tabs.open`). A terminal is the very tab, kept running; a file shows
+     *  in Pomade's own viewer. Another main popup brings back what was beside it before. Something beside with no main
+     *  popup is `invalid-params`; an unknown tab or a missing file `not-found`. */
+    open(params: OpenPopupsParams): Promise<PopupsState>;
+    /** Close one popup — the main popup closes all — or, with no `item`, all of them. Closing stops nothing. */
+    close(params?: ClosePopupsParams): Promise<PopupsState>;
+    /** Swap the sides, expand one popup, or move the area the popups lie in. */
+    arrange(params: ArrangePopupsParams): Promise<PopupsState>;
+    /** Drop what Pomade keeps for a main popup that is not open: a card answered for good. */
+    forget(params: ForgetPopupsParams): Promise<PopupsState>;
+    /** Every change: one opened or closed, here or by the user in Pomade's popups, the divider dragged, the sides
+     *  swapped, the frame resized. Returns an unsubscribe function. */
+    onChange(callback: (state: PopupsState) => void): () => void;
+  };
   readonly pictures: {
     /** Show pictures over Pomade's window, `paths[start]` first (`tabs.open`); the arrow keys step through them. Only from a
      *  visible tab or panel frame. When the popup closes, this frame has the keyboard again, on the element that had it. */
@@ -393,6 +417,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
   const projectListeners = new Set<(project: ProjectRef) => void>();
   const stateListeners = new Set<(key: string, value: JsonValue | null) => void>();
   const routeListeners = new Set<(route: string) => void>();
+  const popupListeners = new Set<(state: PopupsState) => void>();
   // A `route.changed` that arrived while nobody listened (the app still mounting): the first
   // `onRouteChange` listener gets it, so the tab never stays on a route it was moved away from.
   let unheardRoute: string | null = null;
@@ -453,6 +478,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
         case "route.changed":
           if (routeListeners.size === 0) unheardRoute = msg.payload.route;
           for (const cb of [...routeListeners]) cb(msg.payload.route);
+          break;
+        case "popups.changed":
+          for (const cb of [...popupListeners]) cb(msg.payload);
           break;
         case "theme.changed":
           theme = msg.payload.theme;
@@ -518,6 +546,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
     subscriberListeners.clear();
     stateListeners.clear();
     routeListeners.clear();
+    popupListeners.clear();
     themeListeners.clear();
     const error = new Error("pomade-kit: client is closed");
     for (const p of pending.values()) p.reject(error);
@@ -673,6 +702,19 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       },
       async close() {
         await call("screen.close", {});
+      },
+    },
+    popups: {
+      get: () => call("popups.get", {}),
+      open: (params) => call("popups.open", params),
+      close: (params = {}) => call("popups.close", params),
+      arrange: (params) => call("popups.arrange", params),
+      forget: (params) => call("popups.forget", params),
+      onChange(callback) {
+        popupListeners.add(callback);
+        return () => {
+          popupListeners.delete(callback);
+        };
       },
     },
     pictures: {

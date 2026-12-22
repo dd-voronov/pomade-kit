@@ -22,6 +22,7 @@ import { isGitRepoState } from "./git.js";
 import { AGENT_EXIT_REASONS, PROJECT_CHANGES, parseBusEventName, type AgentTabExitedPayload, type ProjectUpdatedPayload } from "./events.js";
 import { checkSessionRef } from "./attach.js";
 import { commandTabOf } from "./socket.js";
+import { parsePopupsState } from "./popups.js";
 import { isAgentTabChanged, isAgentTabPromptDropped, pickAgentTabChanged } from "./agent-tabs.js";
 
 type Obj = Record<string, unknown>;
@@ -239,6 +240,10 @@ export function parseHostMessage(v: unknown): HostToAppMessage | null {
       }
       if (m.name === "route.changed" && isObj(m.payload) && typeof m.payload.route === "string") {
         return { channel: CHANNEL, type: "event", name: "route.changed", payload: { route: m.payload.route } };
+      }
+      if (m.name === "popups.changed") {
+        const payload = parsePopupsState(m.payload);
+        return payload ? { channel: CHANNEL, type: "event", name: "popups.changed", payload } : null;
       }
       if (
         m.name === "git.changed" &&

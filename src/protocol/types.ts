@@ -638,6 +638,89 @@ export interface OpenScreenParams {
   route?: string;
 }
 
+// ── Popups over a screen (HOST-API §4 `popups`) ──────────────────────────────
+
+/** What a popup Pomade draws holds: a terminal or agent tab — the very tab, kept running — or a file in
+ *  Pomade's own viewer (workspace-relative path). */
+export type PopupItem = { kind: "terminal"; tabId: string } | { kind: "file"; path: string };
+
+/** The app's own card as the main popup: the app draws it, where `PopupsState.card` says. `key` (`APP_TAB_KEY_RE`)
+ *  names it: what is beside a card, the divider and the side it is on are kept per key. */
+export interface PopupCard {
+  kind: "card";
+  key: string;
+}
+
+/** The main popup: the app's card, or a popup Pomade draws. */
+export type PopupMain = PopupCard | PopupItem;
+
+/** Where the popups lie inside the screen frame: px from each edge of the frame's viewport. */
+export interface PopupArea {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/** A box in the screen frame's viewport, in CSS px. */
+export interface PopupRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Which popup fills the whole area (its ⤢), the other hidden; `null` = none. */
+export type PopupExpanded = "main" | "beside" | null;
+
+/** The popups over a screen frame: the result of every `popups.*` call and the `popups.changed` payload. */
+export interface PopupsState {
+  /** The main popup; `null` = no popup is open. */
+  main: PopupMain | null;
+  /** The popups beside the main one, a stack in a fixed order: the terminal first, then the files in the order they
+   *  were opened. Empty = nothing beside. */
+  beside: PopupItem[];
+  /** The index in `beside` of the one shown open; the others are rolled up to one line each. -1 when `beside` is empty. */
+  open: number;
+  /** The main popup is on the right. */
+  swapped: boolean;
+  expanded: PopupExpanded;
+  /** Where the app draws its card (frame viewport px): set while the main popup is a card and shown. */
+  card: PopupRect | null;
+}
+
+/** `popups.open` — open a main popup, or one beside the main popup, or both. */
+export interface OpenPopupsParams {
+  /** The main popup. Another main than the one open replaces it, and what was beside that one is kept for it. */
+  main?: PopupMain;
+  /** Opened beside the main popup — added to the stack, or, already there, made the open one. */
+  beside?: PopupItem;
+  /** Where the popups lie from now on (as `popups.arrange`'s `area`), changed in the same step. */
+  area?: PopupArea;
+}
+
+/** `popups.close` — close one popup, or (no `item`) all of them. */
+export interface ClosePopupsParams {
+  /** The popup to close. The main popup closes all; one that is not open changes nothing. */
+  item?: PopupMain;
+}
+
+/** `popups.arrange` — the layout of the popups. */
+export interface ArrangePopupsParams {
+  /** The main popup on the right (`true`) or on the left. Needs a popup beside it. */
+  swapped?: boolean;
+  /** Which popup fills the area; `null` = none. */
+  expanded?: PopupExpanded;
+  /** Where the popups lie inside the screen frame. */
+  area?: PopupArea;
+}
+
+/** `popups.forget` — drop what Pomade keeps for a main popup that is not open (what was beside it, the divider, the
+ *  side): a card answered for good. */
+export interface ForgetPopupsParams {
+  main: PopupMain;
+}
+
 // ── Broker (pomade:E-028) ──────────────────────────────────────────────────
 
 /** `apps.call` — call a method another app (or this app's own backend) offers through Pomade. */
@@ -758,6 +841,11 @@ export interface HostMethods {
   "agentTabs.close": { params: AgentTabsCloseParams; result: AgentTabsCloseResult };
   "agentTabs.interrupt": { params: AgentTabsInterruptParams; result: AgentTabsInterruptResult };
   "screen.open": { params: OpenScreenParams; result: Record<string, never> };
+  "popups.get": { params: Record<string, never>; result: PopupsState };
+  "popups.open": { params: OpenPopupsParams; result: PopupsState };
+  "popups.close": { params: ClosePopupsParams; result: PopupsState };
+  "popups.arrange": { params: ArrangePopupsParams; result: PopupsState };
+  "popups.forget": { params: ForgetPopupsParams; result: PopupsState };
   "screen.close": { params: Record<string, never>; result: Record<string, never> };
 }
 export type MethodName = keyof HostMethods;
@@ -833,6 +921,11 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "agentTabs.close": "agentTabs.write",
   "agentTabs.interrupt": "agentTabs.write",
   "screen.open": null,
+  "popups.get": null,
+  "popups.open": "tabs.open",
+  "popups.close": null,
+  "popups.arrange": null,
+  "popups.forget": null,
   "screen.close": null,
 };
 
@@ -868,6 +961,7 @@ export interface HostEvents {
   "files.changed": FilesChangedPayload;
   "state.changed": StateChangedPayload;
   "route.changed": RouteChangedPayload;
+  "popups.changed": PopupsState;
   "git.changed": GitChangedPayload;
   // The event bus (pomade:E-031): platform events a frame subscribed to, and the publisher's news.
   "pomade.ready": PomadeReadyPayload;
