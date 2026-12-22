@@ -1647,6 +1647,9 @@ none is; `view` is the size of the page's view, so the host's own size divided b
   the same text. Where the words around do not settle which of several occurrences it was, the answer is
   `found: false`, never a guess. A short word that occurs several times is therefore lost as soon as the text right
   beside it changes. Text that is folded away or hidden is found.
+- **The same anchors outside the page.** `textAnchor(page, span)` and `findText(page, anchor)` are what the script makes and
+  finds text anchors with, for a host that has the page's words from elsewhere, like an html file's source. `page` is a
+  `PageText`: the page's text without white space, with a `PAGE_EDGE` before and after it; a `Span` counts in that text.
 - **Live pages.** Marks follow a framework that draws its nodes again, and come back when their text does; `found` is
   about the page as it is now, so a page that is loading says `false` first. At most a tenth of a page's time goes into
   reading it.

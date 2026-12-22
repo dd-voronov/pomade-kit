@@ -29,5 +29,5 @@ export {
   type PageSelection,
   type SelectionPlace,
 } from "./messages.js";
-export type { TextAnchor } from "./anchor.js";
+export { findText, PAGE_EDGE, PageText, textAnchor, type Span, type TextAnchor } from "./anchor.js";
 export type { BlockAnchor } from "./block-anchor.js";
