@@ -3,7 +3,6 @@
 // matches are answered in. Pomade's name index (behind Cmd+hover and `files.findByName`) and the fake
 // host apply the same rules.
 
-import { isInside } from "./paths.js";
 import { WORKSPACE_PROJECT_ID } from "./types.js";
 
 /** The most matches one word is answered with. The nearest level fills first, so a cut only ever drops
@@ -113,10 +112,20 @@ export function nameScope(projectId: string, projects: readonly ScopeProject[], 
   return { project: project.root, group };
 }
 
+/** True when `path` is `folder` or lies inside it (`""` holds everything) — `isInside` without building
+ *  `folder + "/"` for each of thousands of paths. */
+function inFolder(path: string, folder: string): boolean {
+  if (folder === "") return true;
+  if (!path.startsWith(folder)) return false;
+  return path.length === folder.length || path.charCodeAt(folder.length) === SLASH;
+}
+
+const SLASH = 47; // "/"
+
 /** The level `path` (workspace-relative) lies at in `scope`. */
 export function nameLevel(path: string, scope: NameScope): NameLevel {
-  if (scope.project !== null && isInside(path, scope.project)) return "project";
-  for (const folder of scope.group) if (isInside(path, folder)) return "group";
+  if (scope.project !== null && inFolder(path, scope.project)) return "project";
+  for (const folder of scope.group) if (inFolder(path, folder)) return "group";
   return "workspace";
 }
 
@@ -160,61 +169,63 @@ function wordName(word: NameWord): string {
   return word.segments[word.segments.length - 1] ?? "";
 }
 
+/** True when `path` ends in `tail` on a segment boundary. */
+function endsOnSegment(path: string, tail: string): boolean {
+  if (!path.endsWith(tail)) return false;
+  const at = path.length - tail.length;
+  return at === 0 || path.charCodeAt(at - 1) === SLASH;
+}
+
+/** The last segment of `path`. */
 function lastSegment(path: string): string {
-  const i = path.lastIndexOf("/");
-  return i >= 0 ? path.slice(i + 1) : path;
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** A test for the paths `word` matches, its folded form computed once: an index lookup runs it over
+ *  thousands of candidates. See `nameWordMatches`. */
+export function nameWordMatcher(word: NameWord): (path: string, kind: "file" | "dir") => boolean {
+  const tail = foldName(word.segments.join("/"));
+  const name = foldName(wordName(word));
+  return (path, kind) => {
+    if (word.dirOnly && kind !== "dir") return false;
+    const folded = foldName(path);
+    if (endsOnSegment(folded, tail)) return true;
+    return word.stem && foldName(nameStem(lastSegment(path))) === name;
+  };
 }
 
 /** Whether `path` (workspace-relative) of `kind` matches `word`: its last segments equal the word's,
  *  case-insensitively, on segment boundaries (`docs-reviewed/x.md` does not match `session-docs-reviewed/x.md`);
  *  a stem word also matches a name whose stem it is (`VISION` → `VISION.md`); a `dirOnly` word only folders. */
 export function nameWordMatches(word: NameWord, path: string, kind: "file" | "dir"): boolean {
-  if (word.dirOnly && kind !== "dir") return false;
-  const segs = path.split("/");
-  const want = word.segments;
-  const from = segs.length - want.length;
-  if (from < 0) return false;
-  for (let i = 0; i < want.length - 1; i++) {
-    if (foldName(segs[from + i] ?? "") !== foldName(want[i] ?? "")) return false;
-  }
-  const base = segs[segs.length - 1] ?? "";
-  const name = foldName(wordName(word));
-  return foldName(base) === name || (word.stem && foldName(nameStem(base)) === name);
-}
-
-/** Whether `path`'s name is written exactly as the word's last segment (or its stem is, for a stem word). */
-function exactCase(path: string, word: NameWord): boolean {
-  const base = lastSegment(path);
-  const name = wordName(word);
-  return base === name || (word.stem && nameStem(base) === name);
+  return nameWordMatcher(word)(path, kind);
 }
 
 /** Matches in the order they are answered: by level, nearest first; within a level a name written in the
- *  word's exact case first; then in the order given. At most `limit`; `more` says some were left out. */
+ *  word's exact case first (its stem, for a stem word); then in the order given. At most `limit`; `more`
+ *  says some were left out. */
 export function rankNameMatches(
   paths: readonly string[],
   word: NameWord,
   scope: NameScope,
   limit: number = FIND_BY_NAME_MAX,
 ): { matches: { path: string; level: NameLevel }[]; more: boolean } {
-  // One pass into a bucket per level and case keeps the order stable and costs no sort: a name like
-  // `index.ts` can have thousands of matches.
-  const buckets = NAME_LEVELS.flatMap((level) => [
-    { level, paths: [] as string[] },
-    { level, paths: [] as string[] },
-  ]);
+  // One pass into a bucket per level and case keeps the order stable and costs no sort, and a bucket
+  // stops growing at `limit`: a name like `index.ts` can have thousands of matches.
+  const name = wordName(word);
+  const buckets: string[][] = [[], [], [], [], [], []];
   for (const path of paths) {
-    const at = NAME_LEVELS.indexOf(nameLevel(path, scope)) * 2 + (exactCase(path, word) ? 0 : 1);
-    buckets[at]?.paths.push(path);
+    const level = nameLevel(path, scope);
+    const exact = endsOnSegment(path, name) || (word.stem && nameStem(lastSegment(path)) === name);
+    const bucket = buckets[(level === "project" ? 0 : level === "group" ? 2 : 4) + (exact ? 0 : 1)];
+    if (bucket && bucket.length < limit) bucket.push(path);
   }
   const matches: { path: string; level: NameLevel }[] = [];
-  for (const { level, paths: inBucket } of buckets) {
-    for (const path of inBucket) {
-      if (matches.length >= limit) return { matches, more: true };
-      matches.push({ path, level });
-    }
-  }
-  return { matches, more: false };
+  buckets.forEach((bucket, i) => {
+    const level = NAME_LEVELS[i >> 1] ?? "workspace";
+    for (const path of bucket) if (matches.length < limit) matches.push({ path, level });
+  });
+  return { matches, more: paths.length > matches.length };
 }
 
 /** Check `files.findByName`'s params: `words` a list of at most `FIND_BY_NAME_WORDS_MAX` strings, `projectId`
