@@ -5,7 +5,9 @@
 
 import {
   DEFAULT_AGENT_MODE,
+  WORKSPACE_PROJECT_ID,
   agentStartRefusal,
+  groupSessionProblem,
   isPomadeFolderPath,
   parentPath,
   parseAgentTabsParams,
@@ -59,6 +61,8 @@ export interface FakeOpenedAgentTab {
   background?: true;
   /** Launch only. Present when the app marked the tab a crewmate. */
   crewmate?: true;
+  /** Present for a group's session (`groupId`): the group it belongs to; `projectId` is then the Workspace project's. */
+  groupId?: string;
 }
 
 /** A text the app submitted to an agent (`agentTabs.sendText`). */
@@ -74,6 +78,8 @@ export interface AgentTabsContext {
   readonly workspaceRoot: string;
   /** The project `id` names (the active one when absent); `not-found` for an unknown id. */
   project(id: string | undefined): ProjectRef;
+  /** A group's parent id (`null` for a top-level group), `undefined` for an unknown group. */
+  groupParent(id: string): string | null | undefined;
   /** The project's visible agents (`["*"]` = every agent; the Workspace project offers every agent). */
   visibleAgents(projectId: string): readonly string[];
   /** The app the fake host serves: the caller of every launch and resume. */
@@ -204,13 +210,27 @@ export class FakeAgentTabs {
 
   private open(record: Omit<FakeOpenedAgentTab, "kind" | "tabId">): string {
     const tabId = `agent-tab-${this.nextId++}`;
-    const tab = { ...this.fresh(record.agentId, record.projectId, tabId, this.absolute(record.cwd)), sessionId: record.sessionId ?? null };
+    const tab: AgentTabInfo = {
+      ...this.fresh(record.agentId, record.projectId, tabId, this.absolute(record.cwd)),
+      sessionId: record.sessionId ?? null,
+      ...(record.groupId !== undefined ? { groupId: record.groupId } : {}),
+    };
     this.tabs.push(tab);
     this.mine.add(tabId);
     this.opened.push({ kind: "agent", tabId, ...record });
-    if (!record.background) this.ctx.activate(record.projectId);
+    // A group's session is in no tab strip: nothing comes to the front.
+    if (!record.background && record.groupId === undefined) this.ctx.activate(record.projectId);
     this.ctx.publish({ tab: { ...tab }, changes: ["opened"] });
     return tabId;
+  }
+
+  /** pomade:T-403 — where a session starts: a top-level group (`groupId`; its folder default the
+   *  workspace root, every agent offered), else a project (`projectId`, default the active one). */
+  private home(p: { projectId?: string; groupId?: string }): { project: ProjectRef; groupId?: string } {
+    if (p.groupId === undefined) return { project: this.ctx.project(p.projectId) };
+    const problem = groupSessionProblem(p.groupId, (id) => this.ctx.groupParent(id));
+    if (problem) throw new CallError(problem.code, problem.message);
+    return { project: this.ctx.project(WORKSPACE_PROJECT_ID), groupId: p.groupId };
   }
 
   /** pomade:T-397 — an app starts only an agent the project offers (`agentStartRefusal`). */
@@ -241,15 +261,18 @@ export class FakeAgentTabs {
       }
       case "agentTabs.focus": {
         const tab = this.find((parsed.params as { tabId: string }).tabId);
+        if (tab.groupId !== undefined) throw new CallError("invalid-params", `Agent tab ${JSON.stringify(tab.tabId)} is a group's session: it is in no tab strip`);
         this.ctx.activate(tab.projectId);
         this.focused.push(tab.tabId);
         return {};
       }
       case "agentTabs.launch": {
-        const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; prompt?: string; background?: true; crewmate?: true };
+        const p = parsed.params as {
+          agentId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; prompt?: string; background?: true; crewmate?: true; groupId?: string;
+        };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
-        const project = this.ctx.project(p.projectId);
+        const { project, groupId } = this.home(p);
         this.offered(project, agent.id);
         const mode = p.mode ?? DEFAULT_AGENT_MODE;
         if (!(agent.modes ?? providerModes(agent.provider)).some((m) => m.id === mode)) {
@@ -267,22 +290,25 @@ export class FakeAgentTabs {
             ...(p.prompt !== undefined ? { prompt: p.prompt } : {}),
             ...(p.background ? { background: true } : {}),
             ...(p.crewmate ? { crewmate: true } : {}),
+            ...(groupId !== undefined ? { groupId } : {}),
           }),
         };
       }
       case "agentTabs.resume": {
-        const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; background?: true };
+        const p = parsed.params as {
+          agentId: string; sessionId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; background?: true; groupId?: string;
+        };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
-        this.offered(this.ctx.project(p.projectId), agent.id);
+        const { project, groupId } = this.home(p);
+        this.offered(project, agent.id);
         if (p.mode !== undefined && !(agent.modes ?? providerModes(agent.provider)).some((m) => m.id === p.mode)) {
           throw new CallError("invalid-params", `Agent ${JSON.stringify(agent.id)} has no mode ${JSON.stringify(p.mode)}`);
         }
-        const project = this.ctx.project(p.projectId);
         const cwd = this.folder(p.cwd, project);
         const bound = this.tabs.find((t) => t.agentId === p.agentId && t.sessionId === p.sessionId && t.state !== "exited");
         if (bound) {
-          if (!p.background) {
+          if (!p.background && bound.groupId === undefined) {
             this.ctx.activate(bound.projectId);
             this.focused.push(bound.tabId);
           }
@@ -300,6 +326,7 @@ export class FakeAgentTabs {
             ...(p.effort !== undefined ? { effort: p.effort } : {}),
             sessionId: p.sessionId,
             ...(p.background ? { background: true } : {}),
+            ...(groupId !== undefined ? { groupId } : {}),
           }),
         };
       }

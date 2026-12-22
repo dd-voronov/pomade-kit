@@ -135,6 +135,37 @@ describe("agent tabs in the fake host", () => {
     expect(fake.openedAgentTabs).toHaveLength(2);
   });
 
+  it("launch and resume with groupId: a group's session — the Workspace project's, no project brought forward, focus refused", async () => {
+    const { host, fake } = await client({
+      groups: [{ id: "g-top", name: "Pomade" }, { id: "g-sub", name: "Apps", parent: "g-top" }],
+      projects: [{ id: "p-alpha", name: "Alpha", root: "Projects/alpha", visibleAgents: [] }],
+      files: { "Projects/alpha/README.md": "# A\n", "Apps/crew/groups/g-top/GROUP.md": "# G\n" },
+      sessions: [{ agentId: "claude", sessionId: "s-old" }],
+    });
+    const heard = await changes(host);
+    const { tabId } = await host.agentTabs.launch({ agentId: "claude", groupId: "g-top", cwd: "Apps/crew/groups/g-top", prompt: "Hello" });
+    expect(fake.openedAgentTabs.at(-1)).toMatchObject({ tabId, projectId: "__workspace__", groupId: "g-top", cwd: "Apps/crew/groups/g-top", prompt: "Hello" });
+    expect(fake.activeProject.id).toBe("p-alpha");
+    const listed = await host.agentTabs.list();
+    expect(listed).toEqual([expect.objectContaining({ tabId, projectId: "__workspace__", groupId: "g-top", cwd: "/fake/workspace/Apps/crew/groups/g-top" })]);
+    await tick();
+    expect(heard.at(-1)).toMatchObject({ tab: { tabId, groupId: "g-top" }, changes: ["opened"] });
+    // The workspace root by default; resumed into the group too.
+    const resumed = await host.agentTabs.resume({ agentId: "claude", sessionId: "s-old", groupId: "g-top" });
+    expect(fake.openedAgentTabs.at(-1)).toMatchObject({ tabId: resumed.tabId, projectId: "__workspace__", groupId: "g-top", cwd: "", sessionId: "s-old" });
+    expect(fake.activeProject.id).toBe("p-alpha");
+    expect(await codeOf(host.agentTabs.focus(tabId))).toBe("invalid-params");
+    expect(fake.focusedAgentTabs).toEqual([]);
+    // A sub-group or an unknown group has none; the group's session is no crewmate.
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", groupId: "g-sub" }))).toBe("invalid-params");
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", groupId: "g-gone" }))).toBe("not-found");
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", groupId: "g-top", crewmate: true }))).toBe("invalid-params");
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", groupId: "g-top", projectId: "p-alpha" }))).toBe("invalid-params");
+    expect(fake.openedAgentTabs).toHaveLength(2);
+    // The app may close its group's session like any tab it opened.
+    expect(await host.agentTabs.close(tabId)).toEqual({ closed: true });
+  });
+
   it("launch records the effort the app named, trimmed, beside the model", async () => {
     const { host, fake } = await client();
     await host.agentTabs.launch({ agentId: "claude", model: "opus", effort: " max " });
