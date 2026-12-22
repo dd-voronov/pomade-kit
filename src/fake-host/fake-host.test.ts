@@ -1378,6 +1378,76 @@ describe("group rows", () => {
   });
 });
 
+describe("popups", () => {
+  const MANIFEST = {
+    id: "crew",
+    name: "Crew",
+    version: "0.1.0",
+    hostApi: 0,
+    capabilities: ["tabs.open"],
+    screens: { "first-mate": { title: "First mate" } },
+  };
+  const seed = [{ tabId: "t1", agentId: "claude", projectId: "pomade" }];
+
+  async function screen(host: FakeHost, key?: string) {
+    const r = await connect({ transport: host.createTransport({ surface: "screen", ...(key ? { key } : {}) }), keySource: null });
+    if (r.status !== "connected") throw new Error("not connected");
+    return r.host;
+  }
+
+  it("open answers the popups and the frame hears popups.changed; a card's box follows the frame's size", async () => {
+    const host = fake({ manifest: MANIFEST, files: { ...FILES, "notes.md": "x" }, agentTabs: seed });
+    host.popupFrameSize = { width: 1014, height: 600 };
+    const app = await screen(host);
+    const heard: unknown[] = [];
+    app.popups.onChange((s) => heard.push(s));
+    const state = await app.popups.open({ main: { kind: "card", key: "AGNT-31" }, beside: { kind: "terminal", tabId: "t1" } });
+    expect(state).toEqual({
+      main: { kind: "card", key: "AGNT-31" },
+      beside: [{ kind: "terminal", tabId: "t1" }],
+      open: 0,
+      swapped: false,
+      expanded: null,
+      card: { left: 0, top: 0, width: 500, height: 600 },
+    });
+    await app.popups.open({ beside: { kind: "file", path: "./notes.md" } });
+    await flush();
+    expect(heard).toHaveLength(2);
+    expect(await app.popups.get()).toMatchObject({ beside: [{ kind: "terminal" }, { kind: "file", path: "notes.md" }], open: 1 });
+    expect(host.screenPopups()).toEqual(await app.popups.get());
+  });
+
+  it("refuses an unknown tab, a missing file, beside with nothing open, and any frame but a screen", async () => {
+    const host = fake({ manifest: MANIFEST, agentTabs: seed });
+    const app = await screen(host);
+    await expect(app.popups.open({ main: { kind: "terminal", tabId: "nope" } })).rejects.toMatchObject({ code: "not-found" });
+    await expect(app.popups.open({ main: { kind: "file", path: "missing.md" } })).rejects.toMatchObject({ code: "not-found" });
+    await expect(app.popups.open({ beside: { kind: "terminal", tabId: "t1" } })).rejects.toMatchObject({ code: "invalid-params" });
+    await expect(app.popups.arrange({ swapped: true })).rejects.toMatchObject({ code: "invalid-params" });
+    expect((await app.popups.get()).main).toBeNull();
+    const tab = await connect({ transport: host.createTransport(), keySource: null });
+    if (tab.status !== "connected") throw new Error("not connected");
+    await expect(tab.host.popups.get()).rejects.toMatchObject({ code: "invalid-params" });
+  });
+
+  it("the user closing a popup reaches the app; a main popup keeps what was beside it until forgotten", async () => {
+    const host = fake({ manifest: MANIFEST, agentTabs: seed });
+    const app = await screen(host, "group-1");
+    const heard: unknown[] = [];
+    app.popups.onChange((s) => heard.push(s));
+    await app.popups.open({ main: { kind: "card", key: "a" }, beside: { kind: "terminal", tabId: "t1" } });
+    await app.popups.arrange({ swapped: true });
+    await app.popups.open({ main: { kind: "card", key: "b" } });
+    expect((await app.popups.open({ main: { kind: "card", key: "a" } })).swapped).toBe(true);
+    host.closePopup({ kind: "terminal", tabId: "t1" }, "group-1");
+    await flush();
+    expect(heard.at(-1)).toMatchObject({ beside: [], open: -1 });
+    await app.popups.close();
+    await app.popups.forget({ main: { kind: "card", key: "a" } });
+    expect((await app.popups.open({ main: { kind: "card", key: "a" } })).beside).toEqual([]);
+  });
+});
+
 describe("files.readFolder", () => {
   it("lists direct children, sorted by path, with kind, size (UTF-8 bytes) and mtime", async () => {
     const host = await client(fake());

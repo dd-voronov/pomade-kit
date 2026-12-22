@@ -146,7 +146,7 @@ function optionalString(p: Obj, key: string): string | undefined {
   return p[key] === undefined ? undefined : stringParam(p, key);
 }
 
-function existingFile(ctx: DataContext, path: string): { content: string; size: number; mtimeMs: number } {
+export function existingFile(ctx: DataContext, path: string): { content: string; size: number; mtimeMs: number } {
   requireAllowedTarget(ctx.workspace, path);
   const file = ctx.workspace.file(path);
   if (file) return file;

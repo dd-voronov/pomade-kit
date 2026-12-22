@@ -352,6 +352,11 @@ describe("METHOD_CAPABILITY", () => {
       "screen.open": null,
       "screen.close": null,
       "groupRow.setCount": null,
+      "popups.get": null,
+      "popups.open": "tabs.open",
+      "popups.close": null,
+      "popups.arrange": null,
+      "popups.forget": null,
     });
     expect(METHOD_NAMES).toEqual(Object.keys(METHOD_CAPABILITY));
   });
