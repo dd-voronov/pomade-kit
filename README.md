@@ -342,6 +342,38 @@ case-insensitively) are the kinds the dialog offers; absent = any file. A file o
 of another extension is refused in the dialog, which opens again until the user picks a fitting
 file or cancels.
 
+## Find files by name
+
+```ts
+const results = await host.files.findByName({ words: ["VISION.md", "plan", "docs/roadmap/"] });  // files.read
+for (const { word, matches, more } of results) {
+  // matches: [{ path: "Projects/x/docs/VISION.md", kind: "file", level: "project" }, …] — nearest first
+}
+await host.files.findByName({ words: ["README.md"], projectId: "p1", within: ["p1", "p2"] });
+```
+
+One call looks up a list of words in Pomade's name index — the one behind Cmd+hover in a terminal and the
+Editor — and answers each word on its own, in the order asked. A word is a file or folder name
+(`VISION.md`), a name without its extension (`VISION` finds `VISION.md`, `LICENSE` finds `LICENSE`), or a
+path, whole from the workspace root or its last segments (`docs/VISION.md`); a trailing `/` asks for
+folders only. Matching ignores case and goes by whole segments: `docs-reviewed/x.md` does not match
+`session-docs-reviewed/x.md`. The workspace's ignored items and the build and vendor folders the index skips
+(`node_modules`, `dist`, …) are never searched.
+
+Every match says its `level`, seen from `projectId` (default the frame's own project; a backend's or a
+command's, the Workspace project): `"project"` inside that project's folder, `"group"` inside the folder of a
+project of its group — the top-level group with all its sub-groups — and `"workspace"` anywhere else. The
+Workspace project has only the `"workspace"` level, an ungrouped project no `"group"` level. Matches come
+nearest level first; within a level a name written in the word's exact case first. A word answers at most
+`FIND_BY_NAME_MAX` (20) matches and `more: true` says there were more: the nearest level fills first, so a cut
+never hides a nearer match. `within` (project ids; `"__workspace__"` = everything) keeps only matches inside
+those projects' folders. At most `FIND_BY_NAME_WORDS_MAX` (200) words per call; an empty word answers no
+matches. An unknown project id is `not-found`.
+
+`pomade-kit/protocol` holds the rules both hosts apply: `nameScope` (the levels' folders),
+`parseNameWord` and `nameWordMatches` (what a word matches), `rankNameMatches` (the order and the cut), and
+`checkFindByNameParams`.
+
 ## Symlinks
 
 Capability `files.symlink`, plus the folders in the manifest:
@@ -768,7 +800,8 @@ detection), the Workspace scope as `WORKSPACE_PROJECT_ID` (`"__workspace__"`), P
 (`.git`, `node_modules`, `.DS_Store`; `ignore` option), the manifest's capabilities, every error
 code, and the events. An app's scope folders live per project in memory; `workspaceRoot` (default
 `/fake/workspace`) is the absolute folder the workspace stands for; `webLinksOpenIn` (`"pomade"`, the default, or
-`"default-browser"`) is the setting `tabs.openLink` follows. Test controls emit the events Pomade would:
+`"default-browser"`) is the setting `tabs.openLink` follows. `files.findByName` matches every file and folder the
+workspace lists (ignored items left out) by the same rules as Pomade's index. Test controls emit the events Pomade would:
 
 | Control | Emits |
 |---|---|
@@ -895,7 +928,7 @@ await pomade.close();                                 // Pomade quits: connectio
 - **A session** is the fake host's, with surface `backend` / `command`: `welcome` with `route: ""`,
   no icon and the active project; no event it did not subscribe to (`project.changed` too); the
   frame-only methods `capability-denied`; the Workspace scope wherever a call's project is
-  optional (`files.reveal`, `git.reveal`, `tabs.*`, `agentTabs.launch` / `resume`, a notice's action); the manifest's
+  optional (`files.reveal`, `files.findByName`, `git.reveal`, `tabs.*`, `agentTabs.launch` / `resume`, a notice's action); the manifest's
   capabilities. Its `api.serve` takes precedence over a frame's; when it ends, its pending requests
   answer `app-not-responding`.
 - **Lifetime:** a call before `welcome` is `not-ready`; a connection not welcomed within 5 s

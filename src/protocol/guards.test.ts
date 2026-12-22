@@ -312,6 +312,7 @@ describe("METHOD_CAPABILITY", () => {
       "files.removeSymlink": "files.symlink",
       "files.pickFolder": "files.read",
       "files.pickFile": "files.read",
+      "files.findByName": "files.read",
       "state.get": null,
       "state.set": null,
       "tabs.openApp": null,

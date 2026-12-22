@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { getBody } from "../frontmatter/index.js";
-import { FILES_DELETE_MAX_PATHS, SCOPE_FOLDERS_MAX, type FileChange, type HostToAppMessage } from "../protocol/index.js";
+import { FILES_DELETE_MAX_PATHS, FIND_BY_NAME_MAX, FIND_BY_NAME_WORDS_MAX, SCOPE_FOLDERS_MAX, type FileChange, type HostToAppMessage } from "../protocol/index.js";
 import { connect, HostError, type HostClient } from "../sdk/index.js";
 import { createFakeHost, type FakeHost, type FakeHostOptions } from "./fake-host.js";
 
@@ -649,6 +649,141 @@ describe("tabs.openLink", () => {
     backend.receive({ channel: "pomade", type: "call", id: "1", method: "tabs.openLink", params: { url: "https://example.com/" } });
     expect(got.at(-1)).toMatchObject({ ok: true });
     expect(fh.openedLinks).toEqual([{ url: "https://example.com/", place: "pomade", projectId: "__workspace__" }]);
+  });
+});
+
+describe("files.findByName", () => {
+  const SEARCH_FILES = {
+    "Projects/board/docs/VISION.md": "",
+    "Projects/board/notes/plan.md": "",
+    "Projects/runner/VISION.md": "",
+    "Projects/runner/docs/plan.md": "",
+    "Projects/quiz/docs/vision.md": "",
+    "Notes/VISION.md": "",
+    "Notes/LICENSE": "",
+    "node_modules/x/VISION.md": "",
+    ".pomade/VISION.md": "",
+  };
+  const GROUPS = [
+    { id: "tools", name: "Tools" },
+    { id: "tools-sub", name: "Sub", parent: "tools" },
+    { id: "apps", name: "Apps" },
+  ];
+  const PROJECTS = [
+    { id: "board", name: "Board", root: "Projects/board", group: "tools" },
+    { id: "runner", name: "Runner", root: "Projects/runner", group: "tools-sub" },
+    { id: "quiz", name: "Quiz", root: "Projects/quiz", group: "apps" },
+  ];
+  const search = (options: FakeHostOptions = {}) =>
+    fake({ files: SEARCH_FILES, projects: PROJECTS, groups: GROUPS, activeProject: "board", ...options });
+
+  it("answers each word, nearest first: the project, its group (sub-groups included), the workspace", async () => {
+    const host = await client(search());
+    expect(await host.files.findByName({ words: ["VISION.md", "plan", "docs/", "nothing.md", ""] })).toEqual([
+      {
+        word: "VISION.md",
+        matches: [
+          { path: "Projects/board/docs/VISION.md", kind: "file", level: "project" },
+          { path: "Projects/runner/VISION.md", kind: "file", level: "group" },
+          { path: "Notes/VISION.md", kind: "file", level: "workspace" },
+          { path: "Projects/quiz/docs/vision.md", kind: "file", level: "workspace" },
+        ],
+        more: false,
+      },
+      {
+        word: "plan",
+        matches: [
+          { path: "Projects/board/notes/plan.md", kind: "file", level: "project" },
+          { path: "Projects/runner/docs/plan.md", kind: "file", level: "group" },
+        ],
+        more: false,
+      },
+      {
+        word: "docs/",
+        matches: [
+          { path: "Projects/board/docs", kind: "dir", level: "project" },
+          { path: "Projects/runner/docs", kind: "dir", level: "group" },
+          { path: "Projects/quiz/docs", kind: "dir", level: "workspace" },
+        ],
+        more: false,
+      },
+      { word: "nothing.md", matches: [], more: false },
+      { word: "", matches: [], more: false },
+    ]);
+  });
+
+  it("starts from the project asked; another group's project is the workspace level", async () => {
+    const host = await client(search());
+    const [vision] = await host.files.findByName({ words: ["vision.md"], projectId: "quiz" });
+    expect(vision?.matches.map((m) => [m.path, m.level])).toEqual([
+      ["Projects/quiz/docs/vision.md", "project"],
+      ["Notes/VISION.md", "workspace"],
+      ["Projects/board/docs/VISION.md", "workspace"],
+      ["Projects/runner/VISION.md", "workspace"],
+    ]);
+  });
+
+  it("from the Workspace project every match is at the workspace level", async () => {
+    const host = await client(search({ activeProject: null }));
+    const [vision] = await host.files.findByName({ words: ["VISION.md"] });
+    expect(vision?.matches.every((m) => m.level === "workspace")).toBe(true);
+    expect(vision?.matches).toHaveLength(4);
+  });
+
+  it("within: only matches inside the projects named", async () => {
+    const host = await client(search());
+    const [vision] = await host.files.findByName({ words: ["VISION.md"], within: ["runner", "quiz"] });
+    expect(vision?.matches.map((m) => m.path)).toEqual(["Projects/runner/VISION.md", "Projects/quiz/docs/vision.md"]);
+    const [all] = await host.files.findByName({ words: ["VISION.md"], within: ["__workspace__"] });
+    expect(all?.matches).toHaveLength(4);
+  });
+
+  it("partial and whole paths, any case; a full workspace path finds its file", async () => {
+    const host = await client(search());
+    const results = await host.files.findByName({ words: ["DOCS/vision.md", "Projects/runner/VISION.md", "LICENSE"] });
+    expect(results.map((r) => r.matches.map((m) => m.path))).toEqual([
+      ["Projects/board/docs/VISION.md", "Projects/quiz/docs/vision.md"],
+      ["Projects/runner/VISION.md"],
+      ["Notes/LICENSE"],
+    ]);
+  });
+
+  it("cuts at FIND_BY_NAME_MAX after the nearer levels and says there is more", async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 30; i++) files[`Far/${i}/f.md`] = "";
+    files["Projects/board/f.md"] = "";
+    const host = await client(fake({ files, projects: PROJECTS, groups: GROUPS, activeProject: "board" }));
+    const [f] = await host.files.findByName({ words: ["f.md"] });
+    expect(f?.matches).toHaveLength(FIND_BY_NAME_MAX);
+    expect(f?.matches[0]).toEqual({ path: "Projects/board/f.md", kind: "file", level: "project" });
+    expect(f?.more).toBe(true);
+  });
+
+  it("a socket client searches from the Workspace project", () => {
+    const fh = search({
+      manifest: { id: "b1", name: "B", version: "1.0.0", hostApi: 0, capabilities: ["files.read"], backend: { entry: "b.mjs", mode: "with-pomade" } },
+    });
+    const got: HostToAppMessage[] = [];
+    const backend = fh.attach((m) => got.push(m), { surface: "backend" });
+    backend.receive({ channel: "pomade", type: "hello", hostApi: 0 });
+    backend.receive({ channel: "pomade", type: "call", id: "1", method: "files.findByName", params: { words: ["plan.md"] } });
+    expect(got.at(-1)).toMatchObject({
+      ok: true,
+      value: { results: [{ word: "plan.md", matches: [{ level: "workspace" }, { level: "workspace" }], more: false }] },
+    });
+  });
+
+  it("errors: bad params, an unknown project; needs files.read", () => {
+    const f = raw(search());
+    expect(f.errorOf("files.findByName", {})).toBe("invalid-params");
+    expect(f.errorOf("files.findByName", { words: "a.md" })).toBe("invalid-params");
+    expect(f.errorOf("files.findByName", { words: [1] })).toBe("invalid-params");
+    expect(f.errorOf("files.findByName", { words: Array(FIND_BY_NAME_WORDS_MAX + 1).fill("a") })).toBe("invalid-params");
+    expect(f.errorOf("files.findByName", { words: [], within: [] })).toBe("invalid-params");
+    expect(f.errorOf("files.findByName", { words: ["a"], projectId: "ghost" })).toBe("not-found");
+    expect(f.errorOf("files.findByName", { words: ["a"], within: ["ghost"] })).toBe("not-found");
+    const none = raw(search({ manifest: { id: "x1", name: "X", version: "1.0.0", hostApi: 0, capabilities: ["tabs.open"] } }));
+    expect(none.errorOf("files.findByName", { words: ["a"] })).toBe("capability-denied");
   });
 });
 
