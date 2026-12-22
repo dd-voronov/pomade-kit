@@ -54,7 +54,8 @@ export type ProjectChange = "group" | "agents" | "settings" | "icon";
 export const PROJECT_CHANGES: readonly ProjectChange[] = ["group", "agents", "settings", "icon"];
 
 /** `project.updated` — a project's place in the sidebar, its visible agents, its icon or the app's
- *  settings for it changed. `settings` reaches only the app whose settings changed. */
+ *  settings for it changed. `settings` reaches only the app whose settings changed; `icon` always
+ *  comes alone (`changes: ["icon"]`), so an app on an older kit, which drops it, loses nothing else. */
 export interface ProjectUpdatedPayload {
   /** The project as it is now. */
   project: ProjectInfo;

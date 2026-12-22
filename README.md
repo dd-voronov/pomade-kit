@@ -235,11 +235,12 @@ groups[0];     // { id, name, parentId, path: ["Building tools"], icon }
 ```
 
 **Icons.** `icon` is the project's or group's icon as the Projects panel shows it (`ProjectIcon`), or
-`null` when none is chosen — Pomade shows its default glyph there; draw your own default:
+`null` when none is chosen — Pomade shows its default glyph there; draw your own default. Absent =
+a Pomade that doesn't send icons (before 0.5.0): draw your default too.
 
 ```ts
-function drawIcon(icon: ProjectIcon | null, el: HTMLElement): void {
-  if (icon === null) el.textContent = initialsOf(name);            // your default
+function drawIcon(icon: ProjectIcon | null | undefined, el: HTMLElement): void {
+  if (icon == null) el.textContent = initialsOf(name);             // your default
   else if (icon.kind === "emoji") el.textContent = icon.text;      // a glyph, drawn as text
   else if (!icon.tint) el.style.backgroundImage = `url("${icon.url}")`;
   else {                                                           // a one-colour mark: your colour
@@ -254,7 +255,7 @@ Content-Security-Policy as long as its `img-src` allows `data:` (no policy, or n
 A picture the user chose comes as a square of `PROJECT_ICON_PICTURE_SIZE` (128) px, cropped to its
 middle as the panel crops it; a mark from Pomade's icon library comes as an SVG with `tint: true`, to
 be drawn in your own colour as Pomade draws it in its. A project's new icon is a `project.updated`
-with `"icon"` (below); a group's sends no event.
+with `changes: ["icon"]` (below), always alone; a group's sends no event.
 
 Project ids are stable: renames, moves and regrouping keep them, so store ids and look names and
 roots up with `project.list()` / `project.getActive()`. `project.onChange` fires when the user
@@ -759,7 +760,7 @@ host.events.onSubscribersChange((name, subscribed) => { /* first subscriber came
 | `project.removed` | `ProjectRef` — the project as it was | a project left the workspace (the user removed it); its id is never used again — drop what you keep for it |
 | `project.opened` | `ProjectRef` | a project (or the Workspace scope) became active for the first time since Pomade started |
 | `project.changed` | `ProjectRef` | the active project changed; every frame gets it without subscribing |
-| `project.updated` | `{ project: ProjectInfo, changes }` — `changes` ⊆ `"group"` · `"agents"` · `"settings"` · `"icon"` (`PROJECT_CHANGES` order) | a project moved to another group or its group path changed, its visible agents changed, its icon changed (chosen, changed or taken away), or the app's own settings for it changed. `settings` goes **only to the app whose settings changed**; a write by the app itself is heard too |
+| `project.updated` | `{ project: ProjectInfo, changes }` — `changes` ⊆ `"group"` · `"agents"` · `"settings"` · `"icon"` (`PROJECT_CHANGES` order) | a project moved to another group or its group path changed, its visible agents changed, its icon changed (chosen, changed or taken away; always its own event, `["icon"]`, so an app on an older kit, which drops it, loses nothing else), or the app's own settings for it changed. `settings` goes **only to the app whose settings changed**; a write by the app itself is heard too |
 | `agentTab.exited` | `{ tabId, projectId, agentId, sessionId \| null, reason }` | an agent process in a tab ended — `reason` `exit` · `crash` · `tab-closed` · `quit` |
 | `agentTab.promptDropped` | `{ tabId, projectId, agentId }` | a background launch's prompt was not handed over: the agent showed neither its input box nor a prompt of its own for 30 s. The tab stays. Delivered **only to the app whose launch opened the tab** (`EventBus.publishTo`) |
 | `attachedTab.action` | `{ session: { app, session }, action, projectId }` | a person clicked a header action the app contributed on an attached tab; delivered **only to the app that owns the session** (`EventBus.publishTo`) |

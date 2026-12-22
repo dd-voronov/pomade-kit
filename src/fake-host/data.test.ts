@@ -1043,7 +1043,7 @@ describe("project.updated — a project's group, visible agents or the app's set
     expect(seen).toEqual(["kit:Building tools:group,agents"]);
   });
 
-  it("a new icon, a changed one and one taken away each reach every subscribed frame as an icon change", async () => {
+  it("a new icon, a changed one and one taken away each reach every subscribed frame as an icon change, alone", async () => {
     const fh = fake({ groups: GROUPS, projects: PROJECTS, manifest: manifest("hello", ["project.updated"]) });
     const a = raw(fh);
     expect(a.call("events.subscribe", { name: "project.updated" }).ok).toBe(true);
@@ -1057,7 +1057,8 @@ describe("project.updated — a project's group, visible agents or the app's set
     const kit = { id: "kit", kind: "project", name: "pomade-kit", root: "Projects/pomade-kit", groupId: "g-life", groupPath: ["Life"] };
     expect(updated(a)).toEqual([
       { project: { ...kit, groupId: null, groupPath: [], icon: rocket }, changes: ["icon"] },
-      { project: { ...kit, icon: photo }, changes: ["group", "icon"] },
+      { project: { ...kit, icon: photo }, changes: ["group"] },
+      { project: { ...kit, icon: photo }, changes: ["icon"] },
       { project: { ...kit, icon: null }, changes: ["icon"] },
     ]);
 

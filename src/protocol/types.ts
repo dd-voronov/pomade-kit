@@ -453,8 +453,9 @@ export interface GroupInfo {
   parentId: string | null;
   /** Group names from the top level down to this group, e.g. `["Building tools", "Tools"]`. */
   path: string[];
-  /** The group's icon as the Projects panel shows it; `null` = none chosen. */
-  icon: ProjectIcon | null;
+  /** The group's icon as the Projects panel shows it; `null` = none chosen; absent = a Pomade that
+   *  doesn't send icons. */
+  icon?: ProjectIcon | null;
 }
 
 /** A project in the sidebar's tree. */
@@ -464,8 +465,9 @@ export interface ProjectInfo extends ProjectRef {
   groupId: string | null;
   /** Group names from the top level down to the project's group; `[]` when ungrouped. */
   groupPath: string[];
-  /** The project's icon as the Projects panel shows it; `null` = none chosen. */
-  icon: ProjectIcon | null;
+  /** The project's icon as the Projects panel shows it; `null` = none chosen; absent = a Pomade that
+   *  doesn't send icons. */
+  icon?: ProjectIcon | null;
 }
 
 /** `project.list` — groups and projects in sidebar order (a group, then its projects, then its sub-groups). */

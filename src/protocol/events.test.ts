@@ -243,11 +243,15 @@ describe("bus events on the wire", () => {
     const emoji = { ...info, icon: { kind: "emoji", text: "🚀" } };
     const picture = { ...info, icon: { kind: "picture", url: "data:image/webp;base64,AAAA", tint: false } };
     expect(ev("project.updated", { project: emoji, changes: ["icon"] })).toMatchObject({ payload: { project: emoji, changes: ["icon"] } });
-    expect(ev("project.updated", { project: { ...picture, icon: { ...picture.icon, size: 9 } }, changes: ["group", "icon"] })).toMatchObject({
-      payload: { project: picture, changes: ["group", "icon"] },
+    expect(ev("project.updated", { project: { ...picture, icon: { ...picture.icon, size: 9 } }, changes: ["icon"] })).toMatchObject({
+      payload: { project: picture, changes: ["icon"] },
     });
+    // A Pomade that doesn't send icons: the project is accepted, its icon absent (not null).
+    const { icon: _none, ...older } = info;
+    const fromOlder = ev("project.updated", { project: older, changes: ["group"] });
+    expect(fromOlder).toEqual({ channel: "pomade", type: "event", name: "project.updated", payload: { project: older, changes: ["group"] } });
+    expect("icon" in (fromOlder as { payload: { project: object } }).payload.project).toBe(false);
     for (const icon of [
-      undefined,
       "🚀",
       { kind: "emoji", text: "" },
       { kind: "emoji" },

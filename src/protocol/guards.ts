@@ -88,7 +88,7 @@ function isProjectInfo(v: unknown): v is ProjectInfo {
   return (
     (o.groupId === null || typeof o.groupId === "string") &&
     isStringArray(o.groupPath) &&
-    (o.icon === null || isProjectIcon(o.icon))
+    (o.icon === undefined || o.icon === null || isProjectIcon(o.icon))
   );
 }
 
@@ -329,7 +329,7 @@ function parseBusEvent(name: unknown, payload: unknown): HostToAppMessage | null
         type: "event",
         name: bus.name,
         payload: {
-          project: { id, kind, name, root, groupId, groupPath: [...groupPath], icon: pickProjectIcon(icon) },
+          project: { id, kind, name, root, groupId, groupPath: [...groupPath], ...(icon !== undefined ? { icon: pickProjectIcon(icon) } : {}) },
           changes: [...payload.changes],
         },
       };

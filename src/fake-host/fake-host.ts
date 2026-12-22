@@ -696,7 +696,7 @@ export class FakeHost {
 
   /** Rename, move or regroup a project, or change its visible agents or its icon, as the user does in
    *  Pomade; its id stays. Emits `project.renamed` for a new name or folder, `project.updated` for a new
-   *  group, agent list or icon, and `project.changed` when it is the active project and its name or
+   *  group or agent list and another, alone, for a new icon, and `project.changed` when it is the active project and its name or
    *  folder changed — as Pomade does. `icon: null` takes the icon away. */
   updateProject(
     id: string,
@@ -731,8 +731,9 @@ export class FakeHost {
     const changes: ProjectChange[] = [];
     if ((this.projectGroup.get(id) ?? null) !== previousGroup) changes.push("group");
     if (agents !== undefined && !sameList(previousAgents, agents)) changes.push("agents");
-    if (JSON.stringify(this.projectIcons.get(id) ?? null) !== previousIcon) changes.push("icon");
     if (changes.length > 0) this.publishProjectUpdated(id, changes);
+    // An icon change goes alone: an app on an older kit drops it and loses nothing else.
+    if (JSON.stringify(this.projectIcons.get(id) ?? null) !== previousIcon) this.publishProjectUpdated(id, ["icon"]);
     if (!renamed || this.active.id !== id) return;
     this.active = { ...project };
     this.bus.publish("project.changed", { ...project });
