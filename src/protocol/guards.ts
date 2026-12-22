@@ -11,6 +11,7 @@ import {
   type HelloMessage,
   type HostToAppMessage,
   type KeyMessage,
+  type ProjectIcon,
   type ProjectInfo,
   type ProjectRef,
   type FileChange,
@@ -68,10 +69,27 @@ function isStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((x) => typeof x === "string");
 }
 
+/** A well-formed project or group icon (`ProjectIcon`). */
+export function isProjectIcon(v: unknown): v is ProjectIcon {
+  if (!isObj(v)) return false;
+  if (v.kind === "emoji") return typeof v.text === "string" && v.text !== "";
+  return v.kind === "picture" && typeof v.url === "string" && v.url !== "" && typeof v.tint === "boolean";
+}
+
+/** The icon alone, without whatever else the object carries. */
+export function pickProjectIcon(icon: ProjectIcon | null): ProjectIcon | null {
+  if (icon === null) return null;
+  return icon.kind === "emoji" ? { kind: "emoji", text: icon.text } : { kind: "picture", url: icon.url, tint: icon.tint };
+}
+
 function isProjectInfo(v: unknown): v is ProjectInfo {
   if (!isProjectRef(v) || v.kind !== "project") return false;
   const o = v as unknown as Obj;
-  return (o.groupId === null || typeof o.groupId === "string") && isStringArray(o.groupPath);
+  return (
+    (o.groupId === null || typeof o.groupId === "string") &&
+    isStringArray(o.groupPath) &&
+    (o.icon === null || isProjectIcon(o.icon))
+  );
 }
 
 /** A well-formed `project.updated` payload: a project and at least one known change, each once. */
@@ -305,12 +323,15 @@ function parseBusEvent(name: unknown, payload: unknown): HostToAppMessage | null
         : null;
     case "project.updated": {
       if (!isProjectUpdated(payload)) return null;
-      const { id, kind, name, root, groupId, groupPath } = payload.project;
+      const { id, kind, name, root, groupId, groupPath, icon } = payload.project;
       return {
         channel: CHANNEL,
         type: "event",
         name: bus.name,
-        payload: { project: { id, kind, name, root, groupId, groupPath: [...groupPath] }, changes: [...payload.changes] },
+        payload: {
+          project: { id, kind, name, root, groupId, groupPath: [...groupPath], icon: pickProjectIcon(icon) },
+          changes: [...payload.changes],
+        },
       };
     }
     case "agentTab.exited":

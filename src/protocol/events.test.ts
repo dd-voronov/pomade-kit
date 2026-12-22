@@ -223,7 +223,7 @@ describe("bus events on the wire", () => {
     expect(ev("project.renamed", { project, previous: { ...project, name: "Old" } })).toMatchObject({
       payload: { project, previous: { ...project, name: "Old" } },
     });
-    const info = { ...project, groupId: "g1", groupPath: ["Tools"] };
+    const info = { ...project, groupId: "g1", groupPath: ["Tools"], icon: null };
     expect(ev("project.updated", { project: info, changes: ["group", "agents"] })).toMatchObject({
       name: "project.updated",
       payload: { project: info, changes: ["group", "agents"] },
@@ -239,6 +239,24 @@ describe("bus events on the wire", () => {
     expect(ev("project.updated", { project: info, changes: ["group", "group"] })).toBeNull();
     expect(ev("project.updated", { project, changes: ["group"] })).toBeNull();
     expect(ev("project.updated", { project: { ...info, kind: "workspace" }, changes: ["group"] })).toBeNull();
+    // The icon: emoji, picture or none, each carried as it is; extra keys dropped; a malformed one refuses the event.
+    const emoji = { ...info, icon: { kind: "emoji", text: "🚀" } };
+    const picture = { ...info, icon: { kind: "picture", url: "data:image/webp;base64,AAAA", tint: false } };
+    expect(ev("project.updated", { project: emoji, changes: ["icon"] })).toMatchObject({ payload: { project: emoji, changes: ["icon"] } });
+    expect(ev("project.updated", { project: { ...picture, icon: { ...picture.icon, size: 9 } }, changes: ["group", "icon"] })).toMatchObject({
+      payload: { project: picture, changes: ["group", "icon"] },
+    });
+    for (const icon of [
+      undefined,
+      "🚀",
+      { kind: "emoji", text: "" },
+      { kind: "emoji" },
+      { kind: "picture", url: "data:x" },
+      { kind: "picture", url: "", tint: false },
+      { kind: "library", id: "lib:x" },
+    ]) {
+      expect(ev("project.updated", { project: { ...info, icon }, changes: ["icon"] })).toBeNull();
+    }
     const exited = { tabId: "t1", projectId: "p1", agentId: "claude", sessionId: null, reason: "tab-closed" };
     expect(ev("agentTab.exited", exited)).toMatchObject({ payload: exited });
     expect(ev("agentTab.exited", { ...exited, reason: "killed" })).toBeNull();

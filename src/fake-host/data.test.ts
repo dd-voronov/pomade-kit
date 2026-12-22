@@ -805,17 +805,41 @@ describe("project.list and project ids", () => {
     expect(await host.project.list()).toEqual({
       workspace: { id: "__workspace__", kind: "workspace", name: "Workspace", root: "" },
       groups: [
-        { id: "g-build", name: "Building tools", parentId: null, path: ["Building tools"] },
-        { id: "g-tools", name: "Tools", parentId: "g-build", path: ["Building tools", "Tools"] },
-        { id: "g-life", name: "Life", parentId: null, path: ["Life"] },
+        { id: "g-build", name: "Building tools", parentId: null, path: ["Building tools"], icon: null },
+        { id: "g-tools", name: "Tools", parentId: "g-build", path: ["Building tools", "Tools"], icon: null },
+        { id: "g-life", name: "Life", parentId: null, path: ["Life"], icon: null },
       ],
       projects: [
-        { id: "p-kit", kind: "project", name: "pomade-kit", root: "Projects/pomade-kit", groupId: "g-build", groupPath: ["Building tools"] },
-        { id: "p-pomade", kind: "project", name: "Pomade", root: "Projects/Pomade", groupId: "g-tools", groupPath: ["Building tools", "Tools"] },
-        { id: "p-home", kind: "project", name: "Home", root: "Projects/home", groupId: "g-life", groupPath: ["Life"] },
-        { id: "p-loose", kind: "project", name: "Loose", root: "Projects/loose", groupId: null, groupPath: [] },
+        { id: "p-kit", kind: "project", name: "pomade-kit", root: "Projects/pomade-kit", groupId: "g-build", groupPath: ["Building tools"], icon: null },
+        { id: "p-pomade", kind: "project", name: "Pomade", root: "Projects/Pomade", groupId: "g-tools", groupPath: ["Building tools", "Tools"], icon: null },
+        { id: "p-home", kind: "project", name: "Home", root: "Projects/home", groupId: "g-life", groupPath: ["Life"], icon: null },
+        { id: "p-loose", kind: "project", name: "Loose", root: "Projects/loose", groupId: null, groupPath: [], icon: null },
       ],
     });
+  });
+
+  it("gives each project's and group's icon as the Projects panel shows it: emoji, picture, or null for none", async () => {
+    const rocket = { kind: "emoji", text: "🚀" } as const;
+    const mark = { kind: "picture", url: "data:image/svg+xml;base64,PHN2Zy8+", tint: true } as const;
+    const photo = { kind: "picture", url: "data:image/webp;base64,UklGRg==", tint: false } as const;
+    const host = await client(
+      fake({
+        groups: [{ ...GROUPS[0]!, icon: mark }, GROUPS[1]!, GROUPS[2]!],
+        projects: [{ ...TREE_PROJECTS[0]!, icon: rocket }, { ...TREE_PROJECTS[1]!, icon: photo }, TREE_PROJECTS[2]!, TREE_PROJECTS[3]!],
+      }),
+    );
+    const list = await host.project.list();
+    expect(list.groups.map((g) => [g.id, g.icon])).toEqual([
+      ["g-build", mark],
+      ["g-tools", null],
+      ["g-life", null],
+    ]);
+    expect(list.projects.map((p) => [p.id, p.icon])).toEqual([
+      ["p-kit", null],
+      ["p-pomade", photo],
+      ["p-home", null],
+      ["p-loose", rocket],
+    ]);
   });
 
   it("a rename or move keeps the id: a stored reference still resolves; the active project's change is an event", async () => {
@@ -995,11 +1019,11 @@ describe("project.updated — a project's group, visible agents or the app's set
     expect(b.call("events.subscribe", { name: "project.updated" }).ok).toBe(true);
 
     fh.updateProject("pomade", { group: "g-life" });
-    const moved = { id: "pomade", kind: "project", name: "Pomade", root: "Projects/Pomade", groupId: "g-life", groupPath: ["Life"] };
+    const moved = { id: "pomade", kind: "project", name: "Pomade", root: "Projects/Pomade", groupId: "g-life", groupPath: ["Life"], icon: null };
     fh.updateProject("pomade", { visibleAgents: ["claude", " claude"] });
     a.call("project.setAgents", { projectId: "kit", visibleAgents: ["codex"] });
     a.call("project.setSettings", { projectId: "kit", settings: { folder: "done" } });
-    const kit = { id: "kit", kind: "project", name: "pomade-kit", root: "Projects/pomade-kit", groupId: null, groupPath: [] };
+    const kit = { id: "kit", kind: "project", name: "pomade-kit", root: "Projects/pomade-kit", groupId: null, groupPath: [], icon: null };
     const expected = [
       { project: moved, changes: ["group"] },
       { project: moved, changes: ["agents"] },
@@ -1017,6 +1041,35 @@ describe("project.updated — a project's group, visible agents or the app's set
     fh.updateProject("kit", { group: "g-build", visibleAgents: ["*"] });
     await flush();
     expect(seen).toEqual(["kit:Building tools:group,agents"]);
+  });
+
+  it("a new icon, a changed one and one taken away each reach every subscribed frame as an icon change", async () => {
+    const fh = fake({ groups: GROUPS, projects: PROJECTS, manifest: manifest("hello", ["project.updated"]) });
+    const a = raw(fh);
+    expect(a.call("events.subscribe", { name: "project.updated" }).ok).toBe(true);
+    const rocket = { kind: "emoji", text: "🚀" } as const;
+    const photo = { kind: "picture", url: "data:image/webp;base64,UklGRg==", tint: false } as const;
+    fh.updateProject("kit", { icon: rocket });
+    fh.updateProject("kit", { icon: rocket });
+    fh.updateProject("kit", { icon: photo, group: "g-life" });
+    fh.updateProject("kit", { icon: null });
+    fh.updateProject("kit", { icon: null });
+    const kit = { id: "kit", kind: "project", name: "pomade-kit", root: "Projects/pomade-kit", groupId: "g-life", groupPath: ["Life"] };
+    expect(updated(a)).toEqual([
+      { project: { ...kit, groupId: null, groupPath: [], icon: rocket }, changes: ["icon"] },
+      { project: { ...kit, icon: photo }, changes: ["group", "icon"] },
+      { project: { ...kit, icon: null }, changes: ["icon"] },
+    ]);
+
+    // Through the SDK, typed.
+    const host = await client(fh);
+    const seen: string[] = [];
+    await host.events.subscribe("project.updated", ({ project, changes }) =>
+      seen.push(`${project.id}:${project.icon?.kind === "emoji" ? project.icon.text : String(project.icon?.kind)}:${changes.join(",")}`),
+    );
+    fh.updateProject("kit", { icon: rocket });
+    await flush();
+    expect(seen).toEqual(["kit:🚀:icon"]);
   });
 
   it("nothing is sent when nothing changed; a rename is project.renamed, not project.updated", () => {
