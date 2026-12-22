@@ -13,20 +13,24 @@
 //            with ✳. Background work goes while the footer (the last non-blank row) counts it:
 //            "⏵⏵ bypass permissions on · 1 shell · ← for agents · ↓ to manage".
 //            The empty prompt — the composer: a "❯" row with nothing typed in it, alone between
-//            two rules "────…"; its placeholder is faint, or gray (2.1.354).
+//            two rules "────…"; its placeholder is faint, or gray (2.1.354), its first letter under
+//            claude's cursor, an inverse cell (2.1.355).
 //            waiting — a dialog on screen: "Do you want to …" / "❯ 1. Yes" / "Esc to cancel"
 //            (permission), "Yes, I trust this folder" — or "this repository" in a subfolder of a
 //            git repository, "this repository and my home folder" when that repository is the
-//            home folder (2.1.355) — / "Enter to confirm · Esc to cancel" (trust; claude 2.1.354
-//            writes both footers in lower case, the permission's after other hints: "tab to
-//            amend · … · esc to cancel"), "Background work is running" / "❯ 1. …" / "Enter to confirm · Esc to
-//            cancel" (background: an exit asked while background work goes), or the question
-//            form of its AskUserQuestion tool: "☐ <header>" / "❯ 1. …" / "Enter to select · ↑/↓
-//            to navigate · Esc to cancel" (question), or the consent screen of Bypass Permissions
-//            mode, shown at start to a profile that never accepted it and before claude sets any
-//            title: "WARNING: Claude Code running in Bypass Permissions mode" / "❯ No, exit" /
-//            "Yes, I accept" / "Enter to confirm · Esc to cancel" (consent). The title stays ✳
-//            while a dialog is up. A dialog is read whatever the title says, none included.
+//            home folder (2.1.355) — / "Enter to confirm · Esc to cancel" (trust),
+//            "Background work is running" / "❯ 1. …" / "Enter to confirm · Esc to cancel"
+//            (background: an exit asked while background work goes), the question form of its
+//            AskUserQuestion tool: "☐ <header>" / "❯ 1. …" / "Enter to select · ↑/↓ to navigate ·
+//            Esc to cancel" — 2.1.355: "Ask · <header>" (several questions: "Ask  <header>  …
+//            Submit") / "❯ 1. …" / "↑/↓ to navigate · enter to select · esc to cancel"
+//            (question), or the consent screen of Bypass Permissions mode, shown at start to a
+//            profile that never accepted it and before claude sets any title: "WARNING: Claude Code
+//            running in Bypass Permissions mode" / "❯ No, exit" / "Yes, I accept" / "Enter to
+//            confirm · Esc to cancel" (consent). claude 2.1.354 and later write the footers in
+//            lower case, the permission's after other hints: "tab to amend · … · esc to cancel".
+//            The title stays ✳ while a dialog is up. A dialog is read whatever the title says, none
+//            included.
 //   codex    working — title starts with a braille spinner (U+2800–U+28FF); the title's idle —
 //            any other non-empty title, once a spinner has been seen (the title format is
 //            configurable in codex; without the spinner item the state stays unknown). The empty
@@ -51,7 +55,9 @@
 // dialog; codex: its first question row — down to the footer. A wait is reported when it starts,
 // and once more when its rows first show (codex's title may say it waits before the dialog is
 // drawn); a redraw of the same dialog (the selection moved) only updates `state`. A question form
-// that asks its next question (the form's rows above its options changed) is a new wait.
+// that asks its next question (the form's rows above its options changed) is a new wait, reported
+// once those rows hold for `NEXT_QUESTION_MS`: claude redraws only the cells that changed, and a read
+// that ends inside that redraw shows rows that are half the one question, half the next.
 //
 // Background work is read from claude's footer, not from the turn's closing line ("✻ Cooked for
 // 4s · done 10:14 PM · 1 shell still running"): the closing line is transcript text written when
@@ -104,6 +110,9 @@ export type AgentState =
 
 /** How many of the screen's last rows a wait at prompt `unknown` carries. */
 export const UNKNOWN_ROWS = 12;
+
+/** How long a question form's next question must hold before it is reported as a new wait. */
+export const NEXT_QUESTION_MS = 100;
 
 /** The agent's input box as the screen shows it now. `typed`: it holds text that has not been sent.
  *  `stash`: whether the agent can set that text aside with Ctrl+S and bring it back by itself after
@@ -165,8 +174,14 @@ const CLAUDE_RULE = { row: /^─{8,}$/, below: true };
 /** The footer's count of background shells: an item of its "·"-separated hints. */
 const CLAUDE_BACKGROUND = /(?:^|· )\d+ shells?(?= ·| {2}|$)/;
 /** The question form's header: one question's chip "☐ Permission", or the tab row of several
- *  ("←  ☐ Permission  ✔ Format  ✔ Submit  →"). */
-const CLAUDE_QUESTION_HEADER = /^(?:←\s+)?[☐☒✔]\s/;
+ *  ("←  ☐ Permission  ✔ Format  ✔ Submit  →"); 2.1.355: "Ask · Format", or "Ask  Format ✔   Size   Submit". */
+const CLAUDE_QUESTION_HEADER = /^(?:(?:←\s+)?[☐☒✔]\s|Ask(?: · | {2,})\S)/;
+/** The question form's footer: "Enter to select · ↑/↓ to navigate · Esc to cancel"; 2.1.355: "↑/↓ to
+ *  navigate · enter to select · esc to cancel", with "←/→ to switch ·" before "enter" for several. */
+const CLAUDE_QUESTION_FOOTER = /(?:^|· )enter to select\b/i;
+/** The footer of claude's trust, background and consent dialogs: "Enter to confirm · Esc to cancel", in
+ *  lower case in 2.1.354 and later. */
+const CLAUDE_CONFIRM_FOOTER = /^enter to confirm · esc to cancel$/i;
 /** The trust question's Yes, by what claude asks about: "Yes, I trust this folder", "… this repository"
  *  (started in a subfolder of a git repository), "… this repository and my home folder" (the
  *  repository is the home folder). */
@@ -183,14 +198,16 @@ const CLAUDE_STASHED = /(?:^|\s)draft stashed$/;
 /** claude's hint while a permission dialog waits and a message is typed next to it. */
 const CLAUDE_ANSWER_HINT = /^Send or clear your message to answer\b/;
 
-/** claude's composer: the last "❯" row right under a rule, with the rows down to the next rule
- *  (a prompt of several lines). Empty: that row alone, nothing but faint text after the "❯". */
+/** claude's composer: the last "❯" row right under a rule with a rule below it, with the rows down to
+ *  that rule (a prompt of several lines). Empty: that row alone, nothing but faint text after the "❯".
+ *  A "❯" row under a rule with none below is not it: the highlighted row of the command menu, which
+ *  2.1.355 opens right under the composer's closing rule while a "/" command is typed. */
 function claudePrompt(rows: string[], solid: (y: number) => string): PromptOnScreen {
   for (let y = rows.length - 2; y >= 1; y--) {
     if (!/^❯(?:\s|$)/.test(rows[y] ?? "") || !CLAUDE_RULE.row.test(rows[y - 1] ?? "")) continue;
     let end = y + 1;
     while (end < rows.length && !CLAUDE_RULE.row.test(rows[end] ?? "")) end++;
-    if (end === rows.length) return null;
+    if (end === rows.length) continue;
     return end === y + 1 && solid(y).replace(/^[❯›]/, "").trim() === "" ? "empty" : "typed";
   }
   return null;
@@ -210,26 +227,29 @@ function codexPrompt(rows: string[], solid: (y: number) => string): PromptOnScre
 const RULES: Record<AgentKind, AgentRules> = {
   claude: {
     dialogs: [
-      { prompt: "permission", footer: /(?:^|· )esc to cancel\b/i, option: /^(?:❯\s*)?1\.\s+Yes\b/, question: /^(?:Do you want|Would you like)\b/, top: CLAUDE_RULE },
-      { prompt: "trust", footer: /^enter to confirm · esc to cancel$/i, option: CLAUDE_TRUST_OPTION, top: CLAUDE_RULE },
-      {
-        prompt: "background",
-        footer: /^Enter to confirm · Esc to cancel$/,
-        option: /^(?:❯\s*)?1\.\s/,
-        question: /^Background work is running$/,
-        top: { row: /^▔{8,}$/, below: true },
-      },
+      // The question form's footer ends in "esc to cancel" too: its rule goes before the permission's, so a
+      // question that asks "Do you want …?" with a "1. Yes" is read as the question it is.
       {
         prompt: "question",
-        footer: /^Enter to select\b/,
+        footer: CLAUDE_QUESTION_FOOTER,
         option: NUMBERED_OPTION,
         question: CLAUDE_QUESTION_HEADER,
         top: { row: CLAUDE_QUESTION_HEADER, below: false },
         highlight: HIGHLIGHTED_OPTION,
       },
+      { prompt: "permission", footer: /(?:^|· )esc to cancel\b/i, option: /^(?:❯\s*)?1\.\s+Yes\b/, question: /^(?:Do you want|Would you like)\b/, top: CLAUDE_RULE },
+      { prompt: "trust", footer: CLAUDE_CONFIRM_FOOTER, option: CLAUDE_TRUST_OPTION, top: CLAUDE_RULE },
+      {
+        prompt: "background",
+        footer: CLAUDE_CONFIRM_FOOTER,
+        option: /^(?:❯\s*)?1\.\s/,
+        question: /^Background work is running$/,
+        // Over its rows: a rule of "▔", or (2.1.355) claude's own "─".
+        top: { row: /^(?:▔{8,}|─{8,})$/, below: true },
+      },
       {
         prompt: "consent",
-        footer: /^Enter to confirm · Esc to cancel$/,
+        footer: CLAUDE_CONFIRM_FOOTER,
         option: /^(?:❯\s*)?(?:\d+\.\s+)?Yes, I accept$/,
         question: /^WARNING: Claude Code running in Bypass Permissions mode$/,
         top: CLAUDE_RULE,
@@ -339,6 +359,8 @@ export class AgentStateScanner {
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The held state the running `idleTimer` reports: the screen's latest. */
   private pending: AgentState = { kind: "idle", background: false };
+  /** Reports the question form's next question, `current`, once it holds. */
+  private nextQuestionTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     options: AgentStateScannerOptions,
@@ -386,6 +408,7 @@ export class AgentStateScanner {
 
   dispose(): void {
     clearTimeout(this.idleTimer);
+    clearTimeout(this.nextQuestionTimer);
     this.term.dispose();
   }
 
@@ -455,6 +478,17 @@ export class AgentStateScanner {
     }
     clearTimeout(this.idleTimer);
     this.idleTimer = undefined;
+    if (state.kind === "waiting" && state.prompt === "question" && this.current.kind === "waiting" && this.current.prompt === "question") {
+      // The form's next question: `state` follows the screen; the new wait is reported once it holds.
+      if (!sameState(state, this.current) || this.nextQuestionTimer !== undefined) {
+        this.current = state;
+        this.nextQuestionTimer ??= setTimeout(() => {
+          this.nextQuestionTimer = undefined;
+          this.change(this.current);
+        }, NEXT_QUESTION_MS);
+        return;
+      }
+    }
     if (!sameState(state, this.current)) return this.change(state);
     // The same wait: its rows are reported when they first show (codex's title can say it waits
     // before the dialog is drawn); later redraws (a moved selection) update `state` silently, and
@@ -465,22 +499,29 @@ export class AgentStateScanner {
   }
 
   private change(state: AgentState): void {
+    clearTimeout(this.nextQuestionTimer);
+    this.nextQuestionTimer = undefined;
     this.current = state;
     this.onState(state);
   }
 
-  /** Screen row `y`, trimmed, its hint cells (`isHint`) blanked. */
+  /** Screen row `y`, trimmed, its hint cells (`isHint`) blanked. claude draws its cursor as an inverse
+   *  cell in the terminal's own color: over a placeholder it covers the placeholder's first letter
+   *  (`❯ \e[7mT\e[27m\e[38;5;240mry "edit…`), so an inverse cell right before a hint is a hint too. */
   private solid(y: number): string {
     const buffer = this.term.buffer.active;
     const line = buffer.getLine(buffer.baseY + y);
     if (line === undefined) return "";
-    let text = "";
+    const cells: IBufferCell[] = [];
     for (let x = 0; x < line.length; x++) {
       const cell = line.getCell(x);
-      if (cell === undefined || cell.getWidth() === 0) continue;
-      text += isHint(cell) ? " " : cell.getChars() || " ";
+      if (cell !== undefined && cell.getWidth() !== 0) cells.push(cell);
     }
-    return text.trim();
+    const hint = cells.map(isHint);
+    return cells
+      .map((cell, i) => (hint[i] || (cell.isInverse() !== 0 && hint[i + 1]) ? " " : cell.getChars() || " "))
+      .join("")
+      .trim();
   }
 
   /** The screen's rows, right-trimmed, as drawn. */

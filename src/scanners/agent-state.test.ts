@@ -4,7 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentStateScanner, UNKNOWN_ROWS, type AgentKind, type AgentState } from "./agent-state.js";
+import { AgentStateScanner, NEXT_QUESTION_MS, UNKNOWN_ROWS, type AgentKind, type AgentState } from "./agent-state.js";
 
 interface Fixture {
   provenance: { captured: string; cli: string; command: string; how: string; scenario: string };
@@ -181,6 +181,49 @@ const REAL: { name: string; agent: AgentKind; timeline: string[] }[] = [
     // input: Down 2000, Enter 2600 (trust), the message 5000 + Enter 5600
     timeline: ["70 waiting:trust", "2604 unknown", "3315 idle", "5626 working", "6736 idle"],
   },
+  {
+    name: "claude-question-ask",
+    agent: "claude",
+    // input: Down 2003, Enter 2602 (trust), the message 5003 + Enter 5603, Enter 10001 (picks JSON)
+    timeline: ["86 waiting:trust", "2608 unknown", "3184 idle", "5641 working", "6257 waiting:question", "10025 working", "11147 idle"],
+  },
+  {
+    name: "claude-question-ask-tabs",
+    agent: "claude",
+    // input: Down 2002, Enter 2602 (trust), the message 5001 + Enter 5602, Enter 10001 (JSON), 12002
+    // (Small), 14002 (Submit answers): each question, and the form's review, is a wait of its own,
+    // reported once the next question's rows hold for NEXT_QUESTION_MS.
+    timeline: [
+      "283 waiting:trust",
+      "2608 unknown",
+      "3168 idle",
+      "5646 working",
+      "6280 waiting:question",
+      "10109 waiting:question",
+      "12110 waiting:question",
+      "14036 working",
+      "15165 idle",
+    ],
+  },
+  {
+    name: "claude-consent-background",
+    agent: "claude",
+    // input: Down 2003, Enter 2603 (trust), Down 4003, Enter 4603 (Yes, I accept), the message 7003 +
+    // Enter 7603, "/exit" 11003 + Enter 11603, Esc 14003 (stay). The composer's placeholder under
+    // claude's cursor is the empty prompt: idle 500 ms after the idle title; the command menu
+    // typing "/exit" opens keeps the idle with background work.
+    timeline: [
+      "81 waiting:trust",
+      "2610 unknown",
+      "2642 waiting:consent",
+      "4607 unknown",
+      "5170 idle",
+      "7643 working",
+      "9492 idle:background",
+      "11622 waiting:background",
+      "14583 idle:background",
+    ],
+  },
 ];
 
 describe("AgentStateScanner — real captures", () => {
@@ -206,9 +249,13 @@ describe("AgentStateScanner — real captures", () => {
   }
 
   it("reports the same state changes in order when reads within 50 ms are merged into one", async () => {
+    // A screen-only `unknown` that lasts less than the window — claude 2.1.355 clears the trust question
+    // 32 ms before it draws the consent screen — is gone with the reads it showed in.
+    const brief = (events: string[]): string[] =>
+      events.filter((e, i) => !(e.endsWith(" unknown") && Number(events[i + 1]?.split(" ")[0]) - Number(e.split(" ")[0]) < 50));
     for (const { name, agent, timeline } of REAL) {
       const fx = fixture(name);
-      expect(changes(kinds(await replay(agent, { ...fx, chunks: coalesce(fx.chunks, 50) })))).toEqual(changes(kinds(timeline)));
+      expect(changes(kinds(await replay(agent, { ...fx, chunks: coalesce(fx.chunks, 50) })))).toEqual(changes(kinds(brief(timeline))));
     }
   });
 });
@@ -237,6 +284,37 @@ describe("AgentStateScanner — the input box", () => {
     }
     scanner.dispose();
     expect(seen).toEqual(["none", "empty free", "typed free", "empty taken", "typed taken", "typed free", "empty free", "empty free", "none", "none", "empty free"]);
+  });
+
+  it("claude 2.1.355, a real first start: none at the trust and consent screens; empty at the placeholder under the cursor; typed with the message and with a command; none at the background dialog", async () => {
+    const fx = fixture("claude-consent-background");
+    const scanner = new AgentStateScanner({ agent: "claude", cols: fx.cols, rows: fx.rows }, () => {});
+    const at = [1000, 3000, 4800, 6990, 7300, 10_000, 11_300, 12_000, 14_800];
+    const seen: string[] = [];
+    let i = 0;
+    for (const t of at) {
+      for (let c = fx.chunks[i]; c && c[0] <= t; c = fx.chunks[++i]) scanner.push(c[1]);
+      seen.push(await boxOf(scanner));
+    }
+    scanner.dispose();
+    expect(seen).toEqual(["none", "none", "empty free", "empty free", "typed free", "empty free", "typed free", "none", "empty free"]);
+  });
+
+  it("claude: its cursor is an inverse cell — over a placeholder's first letter the box is empty; over typed text, or after it, typed", async () => {
+    const INV = (c: string): string => `\x1b[7m${c}\x1b[27m`;
+    expect(await screen("claude", composer(`${INV("T")}\x1b[38;5;240mry "edit <filepath> to…"\x1b[39m`))).toBe("empty free");
+    expect(await screen("claude", composer(`${INV("T")}\x1b[2mry "fix lint errors"\x1b[22m`))).toBe("empty free");
+    expect(await screen("claude", composer(INV(" ")))).toBe("empty free");
+    expect(await screen("claude", composer(`hello${INV(" ")}`))).toBe("typed free");
+    expect(await screen("claude", composer(`${INV("h")}ello`))).toBe("typed free");
+    expect(await screen("claude", composer(`hell${INV("o")}`))).toBe("typed free");
+    expect(await screen("claude", composer(INV("h")))).toBe("typed free");
+    expect(await screen("claude", composer(`\x1b[38;5;153m${INV("h")}ello\x1b[39m`))).toBe("typed free");
+  });
+
+  it("claude: the command menu opened under the composer's closing rule is not the composer: the command typed is", async () => {
+    const menu = composer("/ex") + row(12, "  ❯ /exit        Exit the CLI");
+    expect(await screen("claude", menu)).toBe("typed free");
   });
 
   it("needs no title and no idle: what the screen shows counts, at once", async () => {
@@ -351,7 +429,7 @@ describe("AgentStateScanner — background work (real captures)", () => {
 
   it("every idle in the captures without background work is without it", async () => {
     // The consent capture never leaves its screen: it has no idle.
-    for (const { name, agent } of REAL.filter((r) => !r.name.startsWith("claude-background-") && r.name !== "claude-bypass-consent")) {
+    for (const { name, agent } of REAL.filter((r) => !r.name.includes("background") && r.name !== "claude-bypass-consent")) {
       const idles = (await states(agent, fixture(name))).filter((s) => s.kind === "idle");
       expect(idles.length).toBeGreaterThan(0);
       expect(idles).toEqual(idles.map(() => ({ kind: "idle", background: false })));
@@ -497,6 +575,62 @@ describe("AgentStateScanner — the Bypass Permissions consent screen (real capt
   it("claude: held on the screen for minutes, it stays the one wait", async () => {
     const fx = fixture("claude-bypass-consent");
     expect(await replay("claude", { ...fx, chunks: [...fx.chunks, [180_000, ""]] })).toEqual(["0 waiting:consent"]);
+  });
+});
+
+describe("AgentStateScanner — claude 2.1.355 (real captures)", () => {
+  it("the question form: header \"Ask · Format\", footer \"↑/↓ to navigate · enter to select · esc to cancel\"", async () => {
+    const all = await states("claude", fixture("claude-question-ask"));
+    expect(all.find((s) => s.kind === "waiting" && s.prompt === "question")).toEqual({
+      kind: "waiting",
+      prompt: "question",
+      highlighted: "JSON",
+      lines: [
+        "Ask · Format",
+        "",
+        "Which format?",
+        "❯ 1. JSON",
+        "     Plain JSON",
+        "  2. YAML",
+        "     Plain YAML",
+        "  3. Type something else",
+        "",
+        "↑/↓ to navigate · enter to select · esc to cancel",
+      ],
+    });
+  });
+
+  it("the form of several questions: each question, and the review of the answers, is a wait of its own under the tab row", async () => {
+    const questions = (await waits("claude", fixture("claude-question-ask-tabs"))).filter((s) => s.prompt === "question");
+    expect(questions.map((s) => [s.lines[0], s.lines[2], s.highlighted, s.lines.at(-1)])).toEqual([
+      ["Ask  Format   Size   Submit", "Which format?", "JSON", "↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"],
+      ["Ask  Format ✔   Size   Submit", "Which size?", "Small", "↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"],
+      ["Ask  Format ✔   Size ✔   Submit", "Format:  JSON", "Submit answers", "↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"],
+    ]);
+  });
+
+  it("the consent screen and the background dialog, their footers in lower case", async () => {
+    const [, consent, background] = await waits("claude", fixture("claude-consent-background"));
+    expect(consent?.prompt).toBe("consent");
+    expect(consent?.highlighted).toBe("No, exit");
+    expect(consent?.lines[0]).toBe("WARNING: Claude Code running in Bypass Permissions mode");
+    expect(consent?.lines.slice(-4)).toEqual(["❯ No, exit", "  Yes, I accept", "", "enter to confirm · esc to cancel"]);
+    expect(background).toEqual({
+      kind: "waiting",
+      prompt: "background",
+      lines: [
+        "Background work is running",
+        "The following will stop when you exit:",
+        "",
+        "shell · Start the probe job",
+        "",
+        "❯ 1. Exit and stop tasks",
+        "  2. Move to background and exit",
+        "  3. Stay",
+        "",
+        "enter to confirm · esc to cancel",
+      ],
+    });
   });
 });
 
@@ -776,11 +910,60 @@ describe("AgentStateScanner — claude: idle at the empty prompt, else a wait", 
     expect(states.map((s) => (s.kind === "waiting" ? s.lines[2] : s.kind))).toEqual(["working", "Which format?", "Which file?"]);
   });
 
+  it("the next question drawn over two reads is one new wait, reported once its rows hold for NEXT_QUESTION_MS; state follows the screen meanwhile", async () => {
+    const out: string[] = [];
+    const start = Date.now();
+    const scanner = new AgentStateScanner({ agent: "claude", cols: 60, rows: 12 }, (s) => out.push(`${Date.now() - start} ${s.kind === "waiting" ? s.lines[2] : s.kind}`));
+    scanner.push(title("◐ x") + title("✳ x") + QUESTION(1));
+    await vi.advanceTimersByTimeAsync(1000);
+    scanner.push(row(4, "Which fi"));
+    await vi.advanceTimersByTimeAsync(5);
+    expect(scanner.state.kind === "waiting" && scanner.state.lines[2]).toBe("Which fi");
+    scanner.push(row(4, "Which file?"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(out).toEqual(["0 working", "0 Which format?", `${1000 + NEXT_QUESTION_MS} Which file?`]);
+    scanner.dispose();
+  });
+
+  it("a question form answered before its next question holds reports no wait for it", async () => {
+    const states = await play([title("◐ x") + title("✳ x") + QUESTION(1), 1000, row(4, "Which file?"), NEXT_QUESTION_MS / 2, "\x1b[2J" + title("◐ x")]);
+    expect(states.map((s) => (s.kind === "waiting" ? s.lines[2] : s.kind))).toEqual(["working", "Which format?", "working"]);
+  });
+
   it("the form of several questions: its tab row is the header", async () => {
     const tabs = QUESTION(1) + row(2, " ←  ☐ Format  ☐ File  ✔ Submit  →");
     const states = await play([title("◐ x") + title("✳ x") + tabs]);
     expect(states[1]).toMatchObject({ kind: "waiting", prompt: "question", highlighted: "Markdown (Recommended)" });
     expect(states[1]?.kind === "waiting" && states[1].lines[0]).toBe(" ←  ☐ Format  ☐ File  ✔ Submit  →");
+  });
+
+  it("claude 2.1.355: the form's header \"Ask · <header>\" (several: \"Ask  <header>  …\"), and its footer in lower case, hints first", async () => {
+    for (const [header, footer] of [
+      ["  Ask · Format", "  ↑/↓ to navigate · enter to select · esc to cancel"],
+      // The tabs' footer adds "←/→ to switch ·", wider than this screen: the real capture reads it.
+      ["  Ask  Format ✔   File   Submit", "  ↑/↓ to navigate · enter to select · esc to cancel"],
+    ] as const) {
+      const form = QUESTION(1) + row(2, header) + row(10, footer);
+      const states = await play([title("◐ x") + title("✳ x") + form]);
+      expect(states[1]).toMatchObject({ kind: "waiting", prompt: "question", highlighted: "Markdown (Recommended)" });
+      expect(states[1]?.kind === "waiting" && [states[1].lines[0], states[1].lines.at(-1)]).toEqual([header, footer]);
+    }
+  });
+
+  it("a question that asks \"Do you want …?\" with a \"1. Yes\" is the question form, not a permission, whichever its footer", async () => {
+    for (const [header, footer] of [
+      [" ☐ Format", "Enter to select · ↑/↓ to navigate · Esc to cancel"],
+      ["Ask · Format", "↑/↓ to navigate · enter to select · esc to cancel"],
+    ] as const) {
+      const form = "\x1b[2J" + row(1, RULE) + row(2, header) + row(4, "Do you want JSON?") + row(6, "❯ 1. Yes") + row(7, "  2. No") + row(10, footer);
+      const states = await play([title("◐ x") + title("✳ x") + form]);
+      expect(states[1]).toMatchObject({ kind: "waiting", prompt: "question", highlighted: "Yes" });
+    }
+  });
+
+  it("a header row that only starts with \"Ask\" is no question form's", async () => {
+    const form = QUESTION(1) + row(2, " Asking about formats");
+    expect(labels(await play([title("◐ x"), form + title("✳ x")]))).toEqual(["working", "waiting:unknown"]);
   });
 
   it("options over the form's footer without its header are no question form", async () => {
