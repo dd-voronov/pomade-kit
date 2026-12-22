@@ -387,7 +387,7 @@ is `invalid-params`.
 ## Agent tabs
 
 Pomade's agent tabs (pomade:E-033; HOST-API §4 `agentTabs`): the session bound to each, its title,
-what the agent is doing — and focus, launch, resume.
+what the agent is doing — and focus, launch, resume, send a text, close.
 
 ```ts
 const tabs = await host.agentTabs.list({ projectId: "p1" });   // AgentTabInfo[] (agentTabs.read)
@@ -424,6 +424,24 @@ result, not an error — keep the text and try again on `agentTab.changed` of th
 `null` binding counts), `draft` (the person's unsent text is in the way; no event says it is gone).
 A closed or unknown tab rejects with `not-found`. In the fake host `updateAgentTab` sets the state and
 the session, `setAgentDraft` a draft, and `sentAgentTexts` lists what was sent.
+
+**`close`** ends the agent in a tab the app opened and closes the tab (pomade:T-393, `agentTabs.write`), as
+the person's own close does but without asking them — for an app that is done with an agent it started:
+
+```ts
+const r = await host.agentTabs.close(tabId);
+if (!r.closed) report(r.reason);   // "unknown-tab" | "not-yours" | "working" | "needs-you" | "draft": the tab stays as it was
+```
+
+An app may close only a tab it opened: one its `launch` started, or its `resume` opened (not a tab
+`resume` only returned or focused). Pomade keeps that with the tab across restarts. Closing kills the
+agent's process; `agentTab.changed` says `closed`. A refusal is a result, not an error, and there is no
+way to force one: `unknown-tab` (no agent tab has the id — closed already, or a plain terminal now),
+`not-yours` (the person or another app opened it), `working` (on a turn, or work its turn started still
+runs), `needs-you` (it waits at a prompt for the person), `draft` (the person's unsent text is in its input
+box). An agent that has exited closes at once. Wait for `agentTab.changed` with `state: "idle"` and try
+again. In the fake host the app's own `launch` and `resume` tabs are its own, a seed with
+`openedByApp: true` is too, and `closedAgentTabs` lists what it closed.
 
 A change that includes `session` also says why (`session`, absent otherwise): `{ cause, previousSessionId }`
 — `cause` is `"first"` (the first session of an agent launched in the tab, no resume), `"clear"` (a
@@ -678,7 +696,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.clickNotice(index?)` | — (the user clicks a notice the app posted, default the last: its action runs as in Pomade, landing in `openedTabs`). `fake.notices` lists the notices posted, normalized: a key once, a withdrawn one gone |
 | `fake.ready()` | `pomade.ready` with the `startId` option, default `"fake-start"` (sticky: later subscriptions get it at once) |
 | `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened (a tab opened with `background: true` has `background: true` there and does not switch the active project). A folder under `.pomade/worktrees` counts as a worktree when it, or a folder above it, holds a `.git` file |
-| `fake.setAgentDraft(tabId, draft)` | — (the person has unsent text in the agent's input box, or it is gone: `agentTabs.sendText` answers `draft` meanwhile). `fake.sentAgentTexts` lists every text sent, `{ tabId, text }` |
+| `fake.setAgentDraft(tabId, draft)` | — (the person has unsent text in the agent's input box, or it is gone: `agentTabs.sendText` and `agentTabs.close` answer `draft` meanwhile). `fake.sentAgentTexts` lists every text sent, `{ tabId, text }`; `fake.closedAgentTabs` every tab the app closed |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |
 | `fake.subscribeAs(appId, name, heard?)` | — (another app subscribes to this app's event `name`: `hasSubscribers` turns true and `events.subscribersChanged` fires; what it hears is pushed to `heard`; returns its unsubscribe). `fake.published` lists every `events.publish` (`{ name, payload }`), `fake.subscriptions` the names the frames subscribe to |
 | `fake.readFile(path)` | — (returns the file's text: what the app's writes left) |

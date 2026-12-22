@@ -144,6 +144,23 @@ export const AGENT_TAB_SEND_REFUSALS: readonly AgentTabSendRefusal[] = ["needs-y
 /** `sent`: the text and its Enter were typed into the agent. */
 export type AgentTabsSendTextResult = { sent: true } | { sent: false; reason: AgentTabSendRefusal };
 
+/** `agentTabs.close` — end the agent in a tab the calling app opened, and close the tab. */
+export interface AgentTabsCloseParams {
+  tabId: string;
+}
+
+/** Why a tab was not closed; it is as it was. `unknown-tab`: no agent tab has the id (closed already,
+ *  or never one); `not-yours`: the calling app did not open the tab — the person or another app did;
+ *  `working`: the agent is on a turn, or work its turn started still runs; `needs-you`: the agent waits
+ *  for the person (a permission, folder-trust or question prompt); `draft`: the agent's input box holds
+ *  text the person has not sent. */
+export type AgentTabCloseRefusal = "unknown-tab" | "not-yours" | "working" | "needs-you" | "draft";
+
+export const AGENT_TAB_CLOSE_REFUSALS: readonly AgentTabCloseRefusal[] = ["unknown-tab", "not-yours", "working", "needs-you", "draft"];
+
+/** `closed`: the agent was ended and its tab closed. */
+export type AgentTabsCloseResult = { closed: true } | { closed: false; reason: AgentTabCloseRefusal };
+
 export interface AgentTabsOpenResult {
   /** The tab the agent runs in. */
   tabId: string;
@@ -160,7 +177,7 @@ const ID_RE = /^[^\s/\\][^/\\\r\n]{0,127}$/;
 /** A session id as agent CLIs write them (uuids, codex rollout ids). */
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
-export type AgentTabsMethod = "agentTabs.list" | "agentTabs.setTitle" | "agentTabs.focus" | "agentTabs.launch" | "agentTabs.resume" | "agentTabs.sendText";
+export type AgentTabsMethod = "agentTabs.list" | "agentTabs.setTitle" | "agentTabs.focus" | "agentTabs.launch" | "agentTabs.resume" | "agentTabs.sendText" | "agentTabs.close";
 
 export interface AgentTabsParamsMap {
   "agentTabs.list": AgentTabsListParams;
@@ -169,6 +186,7 @@ export interface AgentTabsParamsMap {
   "agentTabs.launch": AgentTabsLaunchParams;
   "agentTabs.resume": AgentTabsResumeParams;
   "agentTabs.sendText": AgentTabsSendTextParams;
+  "agentTabs.close": AgentTabsCloseParams;
 }
 
 type Checked<M extends AgentTabsMethod> = { ok: true; params: AgentTabsParamsMap[M] } | { ok: false; error: ErrorPayload };
@@ -278,6 +296,8 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
         }
         case "agentTabs.sendText":
           return { tabId: str(o, "tabId"), text: agentText(o, "text"), ...(o.sessionId !== undefined ? { sessionId: session(o) } : {}) };
+        case "agentTabs.close":
+          return { tabId: str(o, "tabId") };
       }
     })();
     return { ok: true, params: out as AgentTabsParamsMap[M] };

@@ -64,6 +64,8 @@ import {
   type RequestMessage,
   type AgentsLiveInResult,
   type AgentTabInfo,
+  type AgentTabsCloseParams,
+  type AgentTabsCloseResult,
   type AgentTabsLaunchParams,
   type AgentTabsListParams,
   type AgentTabsOpenResult,
@@ -290,6 +292,11 @@ export interface HostClient {
      *  (`agentTabs.write`). `sent: false` says why nothing was typed: keep the text, and try again on
      *  `agentTab.changed`. Rejects with `not-found` for a tab that is closed or unknown. */
     sendText(params: AgentTabsSendTextParams): Promise<AgentTabsSendTextResult>;
+    /** End the agent in a tab this app opened (`launch`, or `resume` into a new tab) and close the tab,
+     *  as the person's own close does, without asking them (`agentTabs.write`). `closed: false` says why
+     *  the tab stays: another app's or the person's tab, an agent that works, waits for the person or
+     *  holds their unsent text, or no such tab. */
+    close(tabId: string): Promise<AgentTabsCloseResult>;
   };
   readonly api: {
     /** Serve this app's API (the manifest's `api` methods) from this client; resolves with the
@@ -655,6 +662,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       launch: (params) => call("agentTabs.launch", params),
       resume: (params) => call("agentTabs.resume", params),
       sendText: (params) => call("agentTabs.sendText", params),
+      close: (tabId) => call("agentTabs.close", { tabId } satisfies AgentTabsCloseParams),
     },
     api: {
       serve(handlers) {
