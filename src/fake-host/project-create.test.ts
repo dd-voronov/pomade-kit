@@ -65,7 +65,7 @@ describe("project.create", () => {
     expect(created).toEqual([project]);
     expect(await app.files.readFolder({ path: "Projects/new" })).toMatchObject({ entries: [{ path: "Projects/new/quizlab", kind: "dir" }] });
     const list = await app.project.list();
-    expect(list.projects.find((p) => p.id === project.id)).toEqual({ ...project, groupId: "inner", groupPath: ["Tools", "Inner"] });
+    expect(list.projects.find((p) => p.id === project.id)).toEqual({ ...project, groupId: "inner", groupPath: ["Tools", "Inner"], icon: null });
     expect(await app.project.getAgents({ projectId: project.id })).toEqual({ visibleAgents: ["*"] });
     expect(host.startedRepos).toEqual([{ root: "Projects/new/quizlab", message: "Start QuizLab" }]);
     expect(host.activeProject.id).toBe("alpha");
