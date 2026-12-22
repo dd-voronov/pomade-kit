@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { cardFileText, cardPaths, type SavedCard, threadLineText } from "../index.js";
+import { CARD_REPLY_MAX_CHARS, cardFileText, cardPaths, type SavedCard, threadLineText } from "../index.js";
 import { addCardMessage, answerCardFile, readCardFile, readCardThread, reviseCardFile, withdrawCardFile, writeCardFile } from "./index.js";
 
 const first: SavedCard = {
@@ -142,6 +142,13 @@ describe("answering and withdrawing", () => {
     expect(withdrawCardFile(folder, place, { at: 3000 })).toMatchObject({ ok: false, problem: "not-open" });
     expect(readCardFile(folder, place)).toEqual({ status: "ok", saved: answered.ok && answered.saved });
     expect(names()).toEqual(["card-shelf-flour.card.json"]);
+  });
+
+  it("keeps an open card as it is when the answer is too long", () => {
+    writeCardFile(folder, first);
+    const words = "w".repeat(CARD_REPLY_MAX_CHARS + 1);
+    expect(answerCardFile(folder, place, { button: "buy", revision: 1, words, at: 2000 })).toMatchObject({ ok: false, problem: "too-long" });
+    expect(readCardFile(folder, place)).toEqual({ status: "ok", saved: first });
   });
 
   it("withdraws with a reason", () => {

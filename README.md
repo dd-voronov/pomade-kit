@@ -1398,6 +1398,8 @@ rule in `cardKind`, so every card already saved stays valid.
 | `cardSchema`, `Card`, `CardAction`, `CardPicture`, `CardFile`, `LiveAttachment` | the card and its parts |
 | `mergeEffectOf`, `settleEffectOf`, `requestWriteEffectOf` | the effect an action carries, if it is that one |
 | `cardMessageSchema`, `cardThreadSchema`, `CardMessage`, `CardThread` | the lines of a card's thread |
+| `CardAnswer`, `CARD_REPLY_MAX_CHARS` | the answer to one of the body's questions; the most characters the Owner's words and a written-in answer may have, 4,000 |
+| `choiceCarriedRecordSchema`, `ChoiceCarriedRecord` | what a choice carried beside its words: notes, text files, pictures, kept files |
 | `requiredActionSchema`, `requiredActionsSchema` | a step only the captain can do, as a card keeps it |
 | `declaredRequiredActionsSchema`, `newRequiredActionsSchema`, `copiedRequiredActionsSchema` | the same as an author declares it on a card, on a change's story, and as copied from another card |
 | `captainActionSchema`, `captainActionResult`, `requiredActionStatusSchema`, `stepWayBackWords` | a step under way, and the words for how it ended and what brings its card back |
@@ -1486,14 +1488,18 @@ card, `newer` for a format this kit does not know yet, or `broken` with the reas
 content disagree. Show both of the last two: neither is a card to skip.
 
 `pomade-kit/cards/node` keeps the files. Each function takes the cards folder first; one that cannot do its work
-returns `{ ok: false, problem, message }`.
+returns `{ ok: false, problem, message }`, its `message` words an agent or a person can act on. `answerCard` is the
+same answer on a card in memory.
+
+**A note's button** is saved under `note-done` with the label it shows: "Done" when the card's `noteDone.closesTask`
+says its press closes the task, "Got it" otherwise.
 
 | Function | What |
 |---|---|
 | `readCardFile(folder, place)` | the card, `newer`, `broken` or `missing`; `place` is `{ owner, cardId }`, and `cardPlaceOf(path)` reads it from a file's path under the cards folder |
 | `writeCardFile(folder, saved)` | a new card; never over a file that is there |
 | `reviseCardFile(folder, saved)` | the next revision: the version on disk goes into the thread whole, then the file is replaced |
-| `answerCardFile(folder, place, { button, revision, words?, answers?, at })` | closes an open card with a button of its own, the app's Decline or a note's `note-done`; refused for an older revision |
+| `answerCardFile(folder, place, { button, revision, words?, answers?, at })` | closes an open card with a button of its own, the app's Decline or a note's `note-done`; refused for an older revision, and as `too-long` for words or a written-in answer over `CARD_REPLY_MAX_CHARS` |
 | `withdrawCardFile(folder, place, { reason?, at })` | closes an open card without an answer |
 | `addCardMessage(folder, place, message)` | adds a line to the thread and gives its number |
 | `readCardThread(folder, place)` | every line of the thread |

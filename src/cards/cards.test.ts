@@ -14,6 +14,8 @@ import {
   cardSchema,
   cardThreadSchema,
   cardWord,
+  type ChoiceCarriedRecord,
+  choiceCarriedRecordSchema,
   copiedRequiredActionsSchema,
   declaredRequiredActionsSchema,
   mergeEffectOf,
@@ -124,6 +126,27 @@ describe("a card's thread", () => {
     ["an unknown field", { ...line, mood: "good" }],
   ])("refuses a line with %s", (_what, message) => {
     expect(cardMessageSchema.safeParse(message).success).toBe(false);
+  });
+});
+
+describe("what a choice carried", () => {
+  const picture = {
+    id: "pic-1",
+    kind: "image",
+    name: "shelf.png",
+    mimeType: "image/png",
+    bytes: 2048,
+    sha256: "a".repeat(64),
+    file: "m-1/shelf.png",
+  } as const;
+  const carried: ChoiceCarriedRecord = { files: "shopping.txt\nflour, two bags", pictures: [picture] };
+
+  it("holds its files and pictures", () => {
+    expect(choiceCarriedRecordSchema.parse(carried)).toEqual(carried);
+  });
+
+  it("refuses a field it does not have", () => {
+    expect(choiceCarriedRecordSchema.safeParse({ ...carried, mood: "good" }).success).toBe(false);
   });
 });
 
