@@ -961,8 +961,9 @@ export class FakeHost {
 
   /** Pomade restarted and the agent tab's project is not opened since (`true`): the tab waits to come
    *  back, listed `exited` (`agentTab.changed` when it was not). `agentTabs.focus` brings it back as a click
-   *  would: its project active, the tab `idle` with `agentTab.changed`; `agentTabs.sendText` answers
-   *  `exited` and leaves it waiting. `false`: its session ended for good — focus leaves it `exited`. */
+   *  would: its project active, the tab `idle` with `agentTab.changed`; `agentTabs.resume` of its session
+   *  brings it back too and returns it, in front unless `background`; `agentTabs.sendText` answers `exited`
+   *  and leaves it waiting. `false`: its session ended for good — focus leaves it `exited`, resume opens a new tab. */
   setAgentWaitingToComeBack(tabId: string, waiting: boolean): void {
     this.agentTabModel.setWaitingToComeBack(tabId, waiting);
   }

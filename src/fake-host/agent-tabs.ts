@@ -32,7 +32,7 @@ import type { Workspace } from "./workspace.js";
 /** An agent tab a test seeds (`FakeHostOptions.agentTabs`); unset fields take a fresh tab's values.
  *  `openedByApp`: the app opened it (a launch or resume before the test began), so it may close it.
  *  `waitingToComeBack`: a tab of an earlier run, its project not opened since the restart — listed
- *  `exited` until `agentTabs.focus` brings it back. */
+ *  `exited` until `agentTabs.focus` or a `resume` of its session brings it back. */
 export type FakeAgentTabSeed = Pick<AgentTabInfo, "tabId" | "projectId" | "agentId"> &
   Partial<AgentTabInfo> & { openedByApp?: boolean; waitingToComeBack?: boolean };
 
@@ -317,12 +317,16 @@ export class FakeAgentTabs {
           throw new CallError("invalid-params", `Agent ${JSON.stringify(agent.id)} has no mode ${JSON.stringify(p.mode)}`);
         }
         const cwd = this.folder(p.cwd, project);
-        const bound = this.tabs.find((t) => t.agentId === p.agentId && t.sessionId === p.sessionId && t.state !== "exited");
+        // A live tab on the session, or one waiting to come back with it, is the session's tab: never a second one.
+        const bound = this.tabs.find(
+          (t) => t.agentId === p.agentId && t.sessionId === p.sessionId && (t.state !== "exited" || this.waiting.has(t.tabId)),
+        );
         if (bound) {
           if (!p.background && bound.groupId === undefined) {
             this.ctx.activate(bound.projectId);
             this.focused.push(bound.tabId);
           }
+          if (this.waiting.has(bound.tabId)) this.change(bound, { state: "idle" });
           return { tabId: bound.tabId };
         }
         const known = this.sessions.some((s) => s.agentId === p.agentId && s.sessionId === p.sessionId && (s.cwd === undefined || s.cwd === cwd));
@@ -427,7 +431,8 @@ export class FakeAgentTabs {
   }
 
   /** Pomade restarted and the tab's project is not opened since (`true`): the tab waits to come back,
-   *  listed `exited`, until `agentTabs.focus` brings it back `idle`. `false`: its session ended for good. */
+   *  listed `exited`, until `agentTabs.focus` or a `resume` of its session brings it back `idle`.
+   *  `false`: its session ended for good. */
   setWaitingToComeBack(tabId: string, waiting: boolean): void {
     const tab = this.require(tabId);
     if (waiting) {

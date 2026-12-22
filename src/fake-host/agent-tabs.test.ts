@@ -392,6 +392,43 @@ describe("agent tabs in the fake host", () => {
     expect(fake.sentAgentTexts).toEqual([]);
   });
 
+  it("resume of the session a waiting tab holds brings that tab back, no second tab: in front, or left where it is with background", async () => {
+    const { host, fake } = await client({
+      sessions: [{ agentId: "claude", sessionId: "s1" }, { agentId: "claude", sessionId: "s2" }],
+      agentTabs: [
+        { tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s1", waitingToComeBack: true },
+        { tabId: "t2", projectId: "p-beta", agentId: "claude", sessionId: "s2", waitingToComeBack: true },
+      ],
+    });
+    const heard = await changes(host);
+    expect(await host.agentTabs.resume({ agentId: "claude", sessionId: "s2", background: true })).toEqual({ tabId: "t2" });
+    await tick();
+    expect(fake.activeProject.id).toBe("p-alpha");
+    expect(fake.focusedAgentTabs).toEqual([]);
+    expect(await host.agentTabs.resume({ agentId: "claude", sessionId: "s1" })).toEqual({ tabId: "t1" });
+    await tick();
+    expect(fake.activeProject.id).toBe("p-beta");
+    expect(fake.focusedAgentTabs).toEqual(["t1"]);
+    expect(fake.openedAgentTabs).toEqual([]);
+    expect(fake.agentTabs.map((t) => [t.tabId, t.state])).toEqual([["t1", "idle"], ["t2", "idle"]]);
+    expect(heard.map((h) => [h.tab.tabId, h.changes, h.tab.state])).toEqual([
+      ["t2", ["state"], "idle"],
+      ["t1", ["state"], "idle"],
+    ]);
+  });
+
+  it("resume of the session of a tab whose session ended opens a new tab", async () => {
+    const { host, fake } = await client({
+      sessions: [{ agentId: "claude", sessionId: "s1" }],
+      agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s1", waitingToComeBack: true }],
+    });
+    fake.setAgentWaitingToComeBack("t1", false);
+    const { tabId } = await host.agentTabs.resume({ agentId: "claude", sessionId: "s1", projectId: "p-beta" });
+    expect(tabId).not.toBe("t1");
+    expect(fake.openedAgentTabs.map((t) => t.tabId)).toEqual([tabId]);
+    expect(fake.agentTabs.map((t) => [t.tabId, t.state])).toEqual([["t1", "exited"], [tabId, "idle"]]);
+  });
+
   it("focus leaves a tab whose session ended exited", async () => {
     const { host, fake } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s1", waitingToComeBack: true }] });
     fake.setAgentWaitingToComeBack("t1", false);
