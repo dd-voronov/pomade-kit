@@ -151,6 +151,15 @@ test.describe("the quick-note overlay", () => {
     expect(await page.evaluate(() => window.fakeHost.state)).toEqual({ lastNote: "call the bank" });
   });
 
+  test("opens at the shortcut's declared height and keeps it while it opens", async ({ page }) => {
+    await page.goto(OVERLAY);
+    await expect(overlay(page).getByTestId("note")).toBeFocused();
+    const frame = page.locator('iframe[data-surface="overlay"]');
+    expect(await frame.evaluate((el) => (el as HTMLIFrameElement).style.height)).toBe("120px");
+    expect(await overlay(page).locator("body").evaluate(() => window.innerHeight)).toBe(120);
+    expect(await page.evaluate(() => window.fakeHost.overlayResizes)).toEqual([]);
+  });
+
   test("the note field asks the host for more height as its text grows", async ({ page }) => {
     await page.goto(OVERLAY);
     const note = overlay(page).getByTestId("note");

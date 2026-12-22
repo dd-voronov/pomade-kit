@@ -344,6 +344,13 @@ describe("parseManifest — shortcuts", () => {
     ["action unknown", [{ ...quick, action: "popup" }], "shortcuts[0].action"],
     ["action missing", [{ ...quick, action: undefined }], "shortcuts[0].action"],
     ["route not a string", [{ ...quick, route: 1 }], "shortcuts[0].route"],
+    ["height on a tab shortcut", [{ ...quick, height: 200 }], "shortcuts[0].height"],
+    ["height zero", [{ ...quick, action: "overlay", height: 0 }], "shortcuts[0].height"],
+    ["height negative", [{ ...quick, action: "overlay", height: -5 }], "shortcuts[0].height"],
+    ["height a string", [{ ...quick, action: "overlay", height: "228" }], "shortcuts[0].height"],
+    ["height null", [{ ...quick, action: "overlay", height: null }], "shortcuts[0].height"],
+    ["height not finite", [{ ...quick, action: "overlay", height: Infinity }], "shortcuts[0].height"],
+    ["height NaN", [{ ...quick, action: "overlay", height: NaN }], "shortcuts[0].height"],
   ])("rejects %s", (_label, shortcuts, field) => {
     const r = parseManifest({ ...valid, shortcuts });
     expect(!r.ok && r.errors.map((e) => e.field)).toEqual([field]);
@@ -364,6 +371,22 @@ describe("parseManifest — shortcuts", () => {
     expect(resolveOverlayTarget(r.manifest.shortcuts ?? [], "quick-add")).toEqual({ surface: "overlay", route: "quick-add" });
     expect(resolveOverlayTarget(r.manifest.shortcuts ?? [], "nope")).toEqual({ surface: "overlay", route: "" });
     expect(resolveOverlayTarget([])).toEqual({ surface: "overlay", route: "" });
+  });
+
+  it("an overlay shortcut keeps its height as declared (Pomade rounds and clamps it); absent when none", () => {
+    const overlay = { id: "quick-add", title: "Quick add", key: "Cmd+Shift+J", action: "overlay", route: "quick-add" };
+    const r = parseManifest({ ...valid, shortcuts: [{ ...overlay, height: 228 }, { ...overlay, id: "tiny", key: "Cmd+Shift+K", height: 0.5 }, { ...overlay, id: "plain", key: "Cmd+Shift+L" }] });
+    if (!r.ok) throw new Error(r.message);
+    expect(r.manifest.shortcuts?.map((k) => k.height)).toEqual([228, 0.5, undefined]);
+    expect(r.manifest.shortcuts?.[2]).not.toHaveProperty("height");
+  });
+
+  it("a bad height names the rule and the value received", () => {
+    const r = parseManifest({ ...valid, shortcuts: [{ ...quick, height: 200 }, { ...quick, id: "b", key: "Cmd+B", action: "overlay", height: -1 }] });
+    expect(!r.ok && r.errors.map((e) => e.message)).toEqual([
+      '"shortcuts[0].height" is only for action "overlay" (got 200)',
+      '"shortcuts[1].height" must be a positive number (got -1)',
+    ]);
   });
 
   it("a repeated id or chord is reported on the later shortcut; chords compare canonically", () => {

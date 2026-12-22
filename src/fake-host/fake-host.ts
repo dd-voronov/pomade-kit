@@ -252,6 +252,8 @@ export interface FrameConnection {
   navigate(route: string): void;
   /** Hide or show the frame, as Pomade does when the user switches tabs or panels. */
   setHidden(hidden: boolean): void;
+  /** An overlay frame opened for a shortcut: the height the shortcut declares (`AppShortcut.height`); absent otherwise. */
+  readonly shortcutHeight?: number;
 }
 
 
@@ -492,7 +494,7 @@ export class FakeHost {
     };
     this.frames.add(frame);
     tab?.frames.add(frame);
-    return {
+    const connection: FrameConnection = {
       receive: (data) => {
         if (this.frames.has(frame)) this.handle(frame, data);
       },
@@ -513,6 +515,8 @@ export class FakeHost {
         else this.navigateFrame(frame, route);
       },
     };
+    const shortcutHeight = surface === "overlay" ? this.shortcuts.find((s) => s.id === open.shortcut)?.height : undefined;
+    return shortcutHeight === undefined ? connection : { ...connection, shortcutHeight };
   }
 
   /** A new in-memory frame opened for `open` (default: a tab from the new-tab menu): pass it to `connect({ transport })`. Messages are cloned and delivered asynchronously, like postMessage. */
