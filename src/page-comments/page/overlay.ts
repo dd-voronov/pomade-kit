@@ -179,6 +179,12 @@ export class Overlay {
     return this.host !== null && document.activeElement === this.host;
   }
 
+  /** Whether the keys come to it: the element has the focus and so does its frame, which the page's document can have
+   *  while the element is still its focused one. */
+  get hasKeys(): boolean {
+    return this.hasFocus && (this.frame?.contentDocument?.hasFocus() ?? true);
+  }
+
   /** Whether it got the focus: a page may hold on to it. */
   takeFocus(): boolean {
     (this.frame?.contentDocument?.documentElement ?? this.shield)?.focus({ preventScroll: true });
