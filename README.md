@@ -1500,7 +1500,10 @@ pty.onExit(() => agent.dispose());
   dialog over it (`claude-consent-background`), of claude 2.1.354 taking messages over a draft (`claude-message-draft`), of
   claude 2.1.321 and codex-cli 0.153.2 answering permission prompts,
   of claude 2.1.331 ending turns with a background shell — asked to exit, staying with Esc,
-  going on by itself when the shell ends — of claude 2.1.332 asking with its question form, and
+  going on by itself when the shell ends — of claude 2.1.332 asking with its question form, of
+  claude 2.1.356 and codex-cli 0.153.2 interrupted with Esc while working, at a permission or
+  question prompt, with a queued message, a draft, and (claude) a message not yet answered that
+  comes back into the input box (`*-interrupt-*`), and
   Runner's pty log of claude's consent screen (`src/scanners/fixtures/`, provenance in each
   file), replay in the unit suite with their recorded timing (`claude-background-exit`'s,
   `claude-question-form`'s and `claude-bypass-consent`'s are reconstructed, as their provenance
