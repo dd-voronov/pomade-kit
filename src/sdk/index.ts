@@ -45,6 +45,7 @@ export type {
   RevealParams,
   OpenTerminalParams,
   OpenAttachedParams,
+  OpenLinkParams,
   GroupInfo,
   ProjectInfo,
   ProjectListResult,

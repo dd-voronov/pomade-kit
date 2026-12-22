@@ -298,6 +298,7 @@ describe("METHOD_CAPABILITY", () => {
       "tabs.openFile": "tabs.open",
       "tabs.openTerminal": "tabs.open",
       "tabs.openAttached": "tabs.open",
+      "tabs.openLink": "tabs.open",
       "project.list": "project.read",
       "project.getSettings": "project.read",
       "project.setSettings": "project.write",

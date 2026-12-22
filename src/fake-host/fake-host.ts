@@ -82,9 +82,11 @@ import {
   sameList,
   type DataContext,
   type FakeGroup,
+  type FakeOpenedLink,
   type FakeOpenedTab,
   type FakePickRequest,
   type FakeReveal,
+  type FakeWebLinksOpenIn,
   type FakeWriteFailure,
 } from "./data.js";
 import { repoAt, reposInScope, scriptedRepos, type FakeGitReveal, type GitWatchState } from "./git.js";
@@ -155,6 +157,8 @@ export interface FakeHostOptions {
   sessions?: FakeSession[];
   /** The absolute folder the fake workspace stands for, in `AgentTabInfo.cwd` and for absolute scope folders (stored relative inside it). Default `/fake/workspace`. */
   workspaceRoot?: string;
+  /** The person's "Web links open in" setting `tabs.openLink` follows. Default `"pomade"`, Pomade's own default. */
+  webLinksOpenIn?: FakeWebLinksOpenIn;
 }
 
 /** Another app as `apps.call` reaches it in the fake host. */
@@ -297,6 +301,7 @@ const WORKSPACE_DEFAULT_METHODS: readonly string[] = [
   "tabs.openFile",
   "tabs.openTerminal",
   "tabs.openAttached",
+  "tabs.openLink",
   "tabs.openApp",
   "agentTabs.launch",
   "agentTabs.resume",
@@ -317,6 +322,8 @@ export class FakeHost {
   readonly openedTabs: FakeOpenedTab[] = [];
   /** Every `files.reveal`, in order: the project whose Files panel shows the path, and the path. */
   readonly reveals: FakeReveal[] = [];
+  /** Every web link the app opened (`tabs.openLink`), in order: the address, where it opened, the project. */
+  readonly openedLinks: FakeOpenedLink[] = [];
   /** Every `git.reveal`, in order: the project whose Git panel shows the repo, and the repo's root as passed. */
   readonly gitReveals: FakeGitReveal[] = [];
   /** Every overlay the app opened (`overlay.open`), in order. */
@@ -428,6 +435,8 @@ export class FakeHost {
       tabKinds: parsed.manifest.tabKinds,
       openedTabs: this.openedTabs,
       reveals: this.reveals,
+      openedLinks: this.openedLinks,
+      webLinksOpenIn: options.webLinksOpenIn ?? "pomade",
       listProjects: () => listProjects(this.groupList, this.projects, this.projectGroup),
       projectAgents: this.projectAgents,
       projectSettings: this.projectSettings,
@@ -1087,6 +1096,7 @@ export class FakeHost {
       case "tabs.openFile":
       case "tabs.openTerminal":
       case "tabs.openAttached":
+      case "tabs.openLink":
       case "tabs.openApp":
         return dispatchTabs(this.data, method, params);
       case "project.list":

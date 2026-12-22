@@ -39,6 +39,7 @@ import {
   type RevealParams,
   type OpenTerminalParams,
   type OpenAttachedParams,
+  type OpenLinkParams,
   type ProjectListResult,
   type ProjectAgentsResult,
   type ProjectIdParams,
@@ -221,6 +222,10 @@ export interface HostClient {
     openTerminal(params: OpenTerminalParams): Promise<void>;
     /** Open (or focus) a terminal tab attached to a session an app's keeper holds (`tabs.open`). */
     openAttached(params: OpenAttachedParams): Promise<void>;
+    /** Open a web link (`http:` / `https:`; any other scheme is `invalid-params`) as a link in Pomade's own views
+     *  opens: a browser tab right of the active tab of `projectId` (default the active project), or the default
+     *  browser — the person's "Web links open in" setting decides (`tabs.open`). */
+    openLink(params: OpenLinkParams): Promise<void>;
     /** Open or focus this app's own tab at `route` (default ""), in `projectId` (default the active project).
      *  With `key`: the keyed tab for that key — opened right of the active tab, or focused and navigated to `route`;
      *  `title` and `kind` give it its title and app tab kind (manifest `tabKinds`). */
@@ -571,6 +576,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       },
       async openAttached(params) {
         await call("tabs.openAttached", params);
+      },
+      async openLink(params) {
+        await call("tabs.openLink", params);
       },
       async openTerminal(params) {
         await call("tabs.openTerminal", params);
