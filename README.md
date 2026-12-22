@@ -434,13 +434,14 @@ if (!r.closed) report(r.reason);   // "unknown-tab" | "not-yours" | "working" | 
 ```
 
 An app may close only a tab it opened: one its `launch` started, or its `resume` opened (not a tab
-`resume` only returned or focused). Pomade keeps that with the tab across restarts. Closing kills the
-agent's process; `agentTab.changed` says `closed`. A refusal is a result, not an error, and there is no
-way to force one: `unknown-tab` (no agent tab has the id — closed already, or a plain terminal now),
-`not-yours` (the person or another app opened it), `working` (on a turn, or work its turn started still
-runs), `needs-you` (it waits at a prompt for the person), `draft` (the person's unsent text is in its input
-box). An agent that has exited closes at once. Wait for `agentTab.changed` with `state: "idle"` and try
-again. In the fake host the app's own `launch` and `resume` tabs are its own, a seed with
+`resume` only returned or focused); in Pomade also a terminal it opened in which an agent then started.
+Pomade keeps that with the tab across restarts. Closing kills the agent's process; `agentTab.changed` says
+`closed`. A refusal is a result, not an error, and there is no way to force one: `unknown-tab` (no agent
+tab has the id — closed already, or a plain terminal now), `not-yours` (the person or another app opened
+it), `working` (on a turn, work its turn started still runs, or not settled yet after a start),
+`needs-you` (it waits at a prompt for the person), `draft` (the person's unsent text is in its input box).
+An agent that has exited closes at once. For `working` and `needs-you`, try again on `agentTab.changed`
+with `state: "idle"`; no event says a draft is gone. In the fake host the app's own `launch` and `resume` tabs are its own, a seed with
 `openedByApp: true` is too, and `closedAgentTabs` lists what it closed.
 
 A change that includes `session` also says why (`session`, absent otherwise): `{ cause, previousSessionId }`
