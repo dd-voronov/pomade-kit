@@ -33,6 +33,7 @@ tags (`vX.Y.Z`); pin one. A breaking change is a major version.
 | `pomade-kit/cards` | the card an agent writes and an app shows: its schema, the parameters of `emit_card`, the checks and `createCard`, the card file's format, its index entry | browser and Node |
 | `pomade-kit/cards/node` | the card files and threads on disk | Node |
 | `pomade-kit/cards/react` | the chart of a merge card's risk ratings, `RiskChart`. Needs React 18 or 19 (an optional peer dependency) | browser |
+| `pomade-kit/page-comments` | comments on the text of a rendered page: the script that reports a selection in a page or a frame and draws the marks (`pageCommentsScript`), and the host's side of talking to it (`readPageMessages`) | browser and Node; the script in a page |
 | `pomade-kit/node` | the Host API over Pomade's socket for backends and commands (`connectSocket`, `stayConnected`, `launchPomade`), `resolveWorkspace()`, `appStateDir()`; `postNotice()`, `withdrawNotice()` — a notice from a backend or command, and taking it back, with Pomade open or closed; the attach protocol's client (`connectKeeper`, `followSession`, `startKeeper`) | Node |
 | `pomade-kit/keeper` | the keeper: holds an app's terminal sessions so they outlive Pomade, and serves the attach protocol (`runKeeper`). Needs `node-pty` (a peer dependency) | Node |
 
@@ -1563,6 +1564,98 @@ npm run cards:pin     # the verbatim copies equal Infinitary at the pin, byte fo
 
 Both take `-- --repo <Infinitary checkout>` (default: `../Infinitary`). `cards:port` needs the checkout only for an
 upstream file the kit has no copy of yet. The upstream copies are not in the published package.
+
+## Comments on a page
+
+`pomade-kit/page-comments` lets a host comment on the text of a rendered page. A script runs in the page or the
+frame: it reports what is selected there, with an **anchor** from which the same text is found again after a
+reload, and draws the marks. The host keeps the comments; the page gets ids and anchors, never the words. The
+host's side is pure and runs in Node and in the browser; the script is for Chromium.
+
+Two kinds of host, one script and the same messages:
+
+**`pull`: a host that can only run code in the page,** like Pomade's browser tab. The script lives in an isolated
+world, where the page can neither see nor change it.
+
+```ts
+import { PAGE_COMMENTS_NEXT, pageCommentsCall, pageCommentsScript, readPageMessages, type HostMessage } from "pomade-kit/page-comments";
+
+const run = (code: string): Promise<unknown> => page.executeJavaScriptInIsolatedWorld(WORLD, [{ code }]);
+const send = (message: HostMessage) => run(pageCommentsCall(message));
+
+// Once per document (`dom-ready`), not at a change of route inside the page.
+async function watch(isCurrent: () => boolean) {
+  await run(pageCommentsScript({ host: "pull" }));
+  while (isCurrent()) {
+    const next = await run(PAGE_COMMENTS_NEXT);      // resolves once there is something
+    if (next === null || !isCurrent()) return;       // the script was stopped, or the page is another
+    for (const message of readPageMessages(next)) handle(message);
+  }
+}
+```
+
+When the page loads anew, Electron never settles the promise that was waiting: start a new loop for the new document
+and drop the old one, as `isCurrent` does. Of two loops on one document the newer gets the messages.
+
+**`parent`: the page around a frame,** like a card's body in a sandboxed frame. `allow-scripts` is all it needs.
+
+```ts
+import { pageCommentsPost, pageCommentsScript, readPageMessages, type HostMessage } from "pomade-kit/page-comments";
+
+frame.srcdoc = `<script>${pageCommentsScript({ host: "parent" })}</script>${body}`;
+const send = (message: HostMessage) => frame.contentWindow?.postMessage(pageCommentsPost(message), "*");
+addEventListener("message", (event) => {
+  if (event.source !== frame.contentWindow) return;
+  for (const message of readPageMessages(event.data)) handle(message);
+});
+```
+
+Here the script shares its world with the frame's own scripts: they can disturb it and send messages in its name. The
+host's check of the messages holds all the same.
+
+**What the script tells** (`PageMessage`):
+
+| `type` | When | Fields |
+|---|---|---|
+| `ready` | the script runs; send the marks now. Again when it is injected a second time | |
+| `selection` | text was selected (with the mouse: at the release), or the selection went away | `selection`: `{ address, text, heading, anchor, place }` or `null` |
+| `moved` | the same selection is in another place: the page was scrolled, resized or changed | `place` |
+| `marks` | after each `marks` of the host, and when an answer changes | `address`, `marks`: `[{ id, found }]` |
+| `click` | a click on a mark, the shortest one where several overlap; the page gets the click too | `id` |
+
+`place` is `{ box, view }` in the page's CSS pixels: `box` is the part of the selection in sight, `null` when none is;
+`view` is the size of the page's view, so the host's own size divided by it gives the zoom.
+
+**What the host tells it** (`HostMessage`):
+
+| `type` | Effect | Fields |
+|---|---|---|
+| `marks` | draws these marks and no others | `marks`: `[{ id, anchor, look }]`, `look` is `comment`, `active` or `draft` |
+| `reveal` | scrolls the page, and the scrolled parts in it, until the mark is in sight | `id` |
+| `stop` | takes the marks and the script out of the page without a trace | |
+
+- **Found or not.** An anchor holds the text's own words (its ends and a hash when it is long), the words around it, and
+  how like it the other occurrences of the same words were. White space and markup do not count, so reformatted html is
+  the same text. Where the words around do not settle which of several occurrences it was, the answer is
+  `found: false`, never a guess. A short word that occurs several times is therefore lost as soon as the text right
+  beside it changes. Text that is folded away or hidden is found.
+- **Live pages.** Marks follow a framework that draws its nodes again, and come back when their text does; `found` is
+  about the page as it is now, so a page that is loading says `false` first. At most a tenth of a page's time goes into
+  reading it.
+- **Single-page apps.** When the route changes, send the marks of the new page: `marks` replaces the whole list. Until
+  then the old ones are looked for in the new page, so ignore a `marks` whose `address` is not the page they belong to.
+- **Untrusted.** Read what a page sends with `readPageMessages` only: it drops whatever is not a message in shape or
+  size (`SELECTION_TEXT_MAX`, `SELECTION_HEADING_MAX`, `PAGE_ADDRESS_MAX`, `PAGE_MARKS_MAX`, `MARK_ID_MAX`). `text`,
+  `heading` and `address` are still the page's words: clean them before they reach an agent. Look ids up in your own
+  list. An anchor goes into a file as JSON; `readPageAnchor` checks one read back, `null` when it is none.
+- **The page is not changed.** Marks are CSS custom highlights: no element, attribute or layout changes. A page's script
+  can see in `CSS.highlights` and `document.adoptedStyleSheets` that marks are drawn and where, not what they say. Marks
+  the page removes are drawn again within a second.
+- **Limits.** Text in the document itself only: none in shadow roots, in frames inside the page, or in form fields.
+  Revealing a mark in a folded part does not unfold it.
+
+The script is `src/page-comments/page/`; `npm run page-comments:build` bundles it into `script.generated.ts`, which is
+committed. A unit test fails when it is not up to date.
 
 ## Calling other apps — the broker
 
