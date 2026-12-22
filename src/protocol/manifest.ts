@@ -7,10 +7,12 @@ import { PLATFORM_CLIENT_ID } from "./socket.js";
 import { API_METHOD_MAX_LENGTH, API_METHOD_RE } from "./broker.js";
 import { TAB_KIND_ID_RE } from "./app-tabs.js";
 import { checkOverlayHeight } from "./overlay.js";
+import { SCREEN_ID_RE } from "./screen.js";
 import {
   CAPABILITIES,
   SHORTCUT_ACTIONS,
   STRIP_ACTIONS,
+  type AppScreen,
   type AppShortcut,
   type AppTabKind,
   type Capability,
@@ -63,6 +65,8 @@ export interface Manifest {
   /** The paths outside the workspace the app reads or writes, as written (`~/.claude/`,
    *  `/etc/hosts`): Pomade shows them at install. For people, not a sandbox; absent when none. */
   outsideWorkspace?: string[];
+  /** The app's screens (`screen.open`), by id, in manifest order; absent when the manifest declares none. */
+  screens?: Record<string, AppScreen>;
 }
 
 /** One command an app ships (manifest `commands[]`, HOST-API §1). */
@@ -134,6 +138,7 @@ const KNOWN_KEYS = new Set([
   "calls",
   "commands",
   "outsideWorkspace",
+  "screens",
 ]);
 
 /** One invalid field. */
@@ -232,6 +237,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   const calls = m.calls === undefined ? undefined : parseCalls(m.calls, m.id, errors);
   const commands = m.commands === undefined ? undefined : parseCommands(m.commands, m.id, errors);
   const outsideWorkspace = m.outsideWorkspace === undefined ? undefined : parseOutsideWorkspace(m.outsideWorkspace, errors);
+  const screens = m.screens === undefined ? undefined : parseScreens(m.screens, errors);
 
   if (errors.length > 0) return { ok: false, errors, ...errors[0]! };
 
@@ -256,6 +262,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   if (calls !== undefined) manifest.calls = calls;
   if (commands !== undefined) manifest.commands = commands;
   if (outsideWorkspace !== undefined) manifest.outsideWorkspace = outsideWorkspace;
+  if (screens !== undefined) manifest.screens = screens;
   const unsupportedKeys = Object.keys(m).filter((k) => !KNOWN_KEYS.has(k));
   return { ok: true, manifest, unsupportedKeys };
 }
@@ -344,6 +351,33 @@ function parseTabKinds(raw: unknown, errors: ManifestError[]): Record<string, Ap
     const kind: AppTabKind = { title: (item.title as string).trim() };
     if (item.icon !== undefined) kind.icon = item.icon as string;
     out[id] = kind;
+  }
+  return out;
+}
+
+/** `screens` (HOST-API §1): an object of app screens by id. Errors name the screen by id
+ *  (`"screens.first-mate.title"`); keys a screen carries beyond the known ones are ignored. */
+function parseScreens(raw: unknown, errors: ManifestError[]): Record<string, AppScreen> {
+  if (!isObject(raw)) {
+    errors.push({ field: "screens", message: `"screens" must be an object of screens by id ${received(raw)}` });
+    return {};
+  }
+  const out: Record<string, AppScreen> = {};
+  for (const [id, item] of Object.entries(raw)) {
+    const at = `screens.${id}`;
+    if (!SCREEN_ID_RE.test(id)) {
+      errors.push({ field: at, message: `"${at}": the id must match ${SCREEN_ID_RE.source}` });
+      continue;
+    }
+    if (!isObject(item)) {
+      errors.push({ field: at, message: `"${at}" must be an object ${received(item)}` });
+      continue;
+    }
+    if (typeof item.title !== "string" || item.title.trim() === "") {
+      errors.push({ field: `${at}.title`, message: `"${at}.title" must be a non-empty string ${received(item.title)}` });
+      continue;
+    }
+    out[id] = { title: item.title.trim() };
   }
   return out;
 }

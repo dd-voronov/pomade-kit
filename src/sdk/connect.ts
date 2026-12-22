@@ -61,7 +61,7 @@ export function connect(options: ConnectOptions = {}): Promise<ConnectResult> {
       if (msg?.type === "reject") {
         settle({ status: "rejected", reason: msg.reason, hostApi: msg.hostApi });
       } else if (msg?.type === "welcome") {
-        const { hostApi, pomadeVersion, appId, surface, icon, route, key, kind, project, theme } = msg;
+        const { hostApi, pomadeVersion, appId, surface, icon, route, key, kind, screen, project, theme } = msg;
         const welcome = {
           hostApi,
           pomadeVersion,
@@ -71,6 +71,7 @@ export function connect(options: ConnectOptions = {}): Promise<ConnectResult> {
           route,
           ...(key !== undefined ? { key } : {}),
           ...(kind !== undefined ? { kind } : {}),
+          ...(screen !== undefined ? { screen } : {}),
           project,
           theme,
         };

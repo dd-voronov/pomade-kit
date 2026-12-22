@@ -28,6 +28,7 @@ import {
   type OpenOverlayParams,
   type ResizeOverlayParams,
   type ShowPanelParams,
+  type OpenScreenParams,
   type ReadFileParams,
   type ReadFileResult,
   type RemoveFieldParams,
@@ -272,6 +273,16 @@ export interface HostClient {
      *  panel of `icon` (default the app's first icon with action `panel` or `both`), at `route` when given. Keyboard focus
      *  stays where it is. From any of the app's frames, shown or hidden. An icon with no panel is `not-found`. */
     show(params?: ShowPanelParams): Promise<void>;
+  };
+  readonly screen: {
+    /** Show one of this app's screens (manifest `screens`) in the whole area beside the Projects panel: the icon strip,
+     *  side panel and tabs give way until the user goes to a project. `screen` default the first declared; with `key`, that
+     *  keyed frame (one per screen and key); `route` navigates it. A screen shown before comes back as it was left. Only
+     *  from a visible frame of the app; the screen frame takes the keyboard. An undeclared screen is `not-found`. */
+    open(params?: OpenScreenParams): Promise<void>;
+    /** Close this screen frame: it goes away, and when it was in front the project comes back. Only for
+     *  `welcome.surface === "screen"`. */
+    close(): Promise<void>;
   };
   readonly pictures: {
     /** Show pictures over Pomade's window, `paths[start]` first (`tabs.open`); the arrow keys step through them. Only from a
@@ -654,6 +665,14 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
     panel: {
       async show(params = {}) {
         await call("panel.show", params);
+      },
+    },
+    screen: {
+      async open(params = {}) {
+        await call("screen.open", params);
+      },
+      async close() {
+        await call("screen.close", {});
       },
     },
     pictures: {

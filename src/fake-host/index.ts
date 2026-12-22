@@ -10,6 +10,7 @@ export {
   type FakeBadge,
   type FakeOpenedOverlay,
   type FakeShownPanel,
+  type FakeOpenedScreen,
   type FakePublishedEvent,
   type FakeHostOptions,
   type FrameOptions,

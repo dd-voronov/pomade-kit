@@ -1202,6 +1202,123 @@ describe("panel.show", () => {
   });
 });
 
+describe("screens", () => {
+  const SCREEN_MANIFEST = {
+    id: "crew",
+    name: "Crew",
+    version: "0.1.0",
+    hostApi: 0,
+    capabilities: ["tabs.open"],
+    strip: [{ id: "crew", title: "Crew", action: "panel" }],
+    shortcuts: [{ id: "quick-add", title: "Quick add", key: "Cmd+Shift+J", action: "overlay" }],
+    screens: { "first-mate": { title: "First mate" }, board: { title: "Board" } },
+    backend: { entry: "b.mjs", mode: "with-pomade" },
+  };
+
+  it("a screen frame is welcomed with its screen and key, in the Workspace scope; host.info says so", async () => {
+    const host = fake({ activeProject: "pomade", manifest: SCREEN_MANIFEST });
+    const keyed = await connect({ transport: host.createTransport({ surface: "screen", screen: "board", key: "group:7", route: "card/3" }), keySource: null });
+    const first = await connect({ transport: host.createTransport({ surface: "screen" }), keySource: null });
+    if (keyed.status !== "connected" || first.status !== "connected") throw new Error("not connected");
+    expect(keyed.host.welcome).toMatchObject({ surface: "screen", screen: "board", key: "group:7", route: "card/3", project: WORKSPACE_SCOPE });
+    expect(first.host.welcome).toMatchObject({ surface: "screen", screen: "first-mate", route: "", project: WORKSPACE_SCOPE });
+    expect(first.host.welcome).not.toHaveProperty("key");
+    expect(await keyed.host.info()).toMatchObject({ surface: "screen", screen: "board", key: "group:7", route: "card/3" });
+  });
+
+  it("a call from a screen frame that names no project acts in the Workspace scope", async () => {
+    const host = fake({ activeProject: "pomade", manifest: SCREEN_MANIFEST, files: { ...FILES, "notes.md": "x" } });
+    const screen = await connect({ transport: host.createTransport({ surface: "screen" }), keySource: null });
+    if (screen.status !== "connected") throw new Error("not connected");
+    await screen.host.tabs.openFile({ path: "notes.md" });
+    expect(host.openedTabs.at(-1)).toMatchObject({ path: "notes.md", projectId: WORKSPACE_SCOPE.id });
+  });
+
+  it("screen.open records the screen (default the first), its key and route, from a tab, a panel, an overlay or a screen", async () => {
+    const host = fake({ manifest: SCREEN_MANIFEST });
+    const opened = await Promise.all(
+      [
+        host.createTransport(),
+        host.createTransport({ surface: "panel", icon: "crew" }),
+        host.createTransport({ surface: "overlay", shortcut: "quick-add" }),
+        host.createTransport({ surface: "screen", screen: "board" }),
+      ].map((transport) => connect({ transport, keySource: null })),
+    );
+    const [tab, panel, overlay, screen] = opened.map((r) => {
+      if (r.status !== "connected") throw new Error("not connected");
+      return r.host;
+    });
+    await tab!.screen.open();
+    await panel!.screen.open({ key: "group:7" });
+    await overlay!.screen.open({ screen: "board", route: "card/3" });
+    await screen!.screen.open({ screen: "first-mate", key: "group:7", route: "" });
+    expect(host.screenOpens).toEqual([
+      { screen: "first-mate" },
+      { screen: "first-mate", key: "group:7" },
+      { screen: "board", route: "card/3" },
+      { screen: "first-mate", key: "group:7", route: "" },
+    ]);
+  });
+
+  it("the screen opened is shown and navigated; the app's other screen frames are hidden", async () => {
+    const host = fake({ manifest: SCREEN_MANIFEST });
+    const a = await connect({ transport: host.createTransport({ surface: "screen", key: "a" }), keySource: null });
+    const b = await connect({ transport: host.createTransport({ surface: "screen", key: "b", hidden: true }), keySource: null });
+    if (a.status !== "connected" || b.status !== "connected") throw new Error("not connected");
+    const bRoutes: string[] = [];
+    b.host.onRouteChange((r) => bRoutes.push(r));
+    await a.host.screen.open({ key: "b", route: "card/1" });
+    await flush();
+    expect(bRoutes).toEqual(["card/1"]);
+    // Shown now: b may open a screen; a, hidden by the switch, may not.
+    await b.host.screen.open({ key: "b" });
+    await expect(a.host.screen.open({ key: "a" })).rejects.toMatchObject({ code: "invalid-params" });
+    await flush();
+    expect(bRoutes).toEqual(["card/1"]);
+  });
+
+  it("a hidden frame's call is invalid-params; an undeclared screen not-found; a bad param invalid-params; a socket client's capability-denied", async () => {
+    const host = fake({ manifest: SCREEN_MANIFEST });
+    const hidden = await connect({ transport: host.createTransport({ hidden: true }), keySource: null });
+    const tab = await connect({ transport: host.createTransport(), keySource: null });
+    if (hidden.status !== "connected" || tab.status !== "connected") throw new Error("not connected");
+    await expect(hidden.host.screen.open()).rejects.toMatchObject({ code: "invalid-params" });
+    await expect(tab.host.screen.open({ screen: "nope" })).rejects.toMatchObject({ code: "not-found" });
+    await expect(tab.host.screen.open({ key: "" })).rejects.toMatchObject({ code: "invalid-params" });
+    await expect(tab.host.screen.open({ route: 7 as unknown as string })).rejects.toMatchObject({ code: "invalid-params" });
+    const bare = fake({ manifest: { ...SCREEN_MANIFEST, screens: undefined } });
+    const bareTab = await connect({ transport: bare.createTransport(), keySource: null });
+    if (bareTab.status !== "connected") throw new Error("not connected");
+    await expect(bareTab.host.screen.open()).rejects.toMatchObject({ code: "not-found" });
+    const got: HostToAppMessage[] = [];
+    const backend = host.attach((m) => got.push(m), { surface: "backend" });
+    backend.receive({ channel: "pomade", type: "hello", hostApi: 0 });
+    backend.receive({ channel: "pomade", type: "call", id: "1", method: "screen.open", params: {} });
+    backend.receive({ channel: "pomade", type: "call", id: "2", method: "screen.close", params: {} });
+    expect(got.slice(1)).toMatchObject([
+      { ok: false, error: { code: "capability-denied" } },
+      { ok: false, error: { code: "capability-denied" } },
+    ]);
+    expect([...host.screenOpens, ...bare.screenOpens]).toEqual([]);
+  });
+
+  it("screen.close answers {} and then calls onClose; any other frame is invalid-params", async () => {
+    const host = fake({ manifest: SCREEN_MANIFEST });
+    const onClose = vi.fn();
+    const got: HostToAppMessage[] = [];
+    const frame = host.attach((m) => got.push(m), { surface: "screen", onClose });
+    frame.receive({ channel: "pomade", type: "hello", hostApi: 0 });
+    frame.receive({ channel: "pomade", type: "call", id: "1", method: "screen.close" });
+    expect(got[1]).toEqual({ channel: "pomade", type: "result", id: "1", ok: true, value: {} });
+    expect(onClose).not.toHaveBeenCalled();
+    await flush();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const tab = await connect({ transport: host.createTransport(), keySource: null });
+    if (tab.status !== "connected") throw new Error("not connected");
+    await expect(tab.host.screen.close()).rejects.toMatchObject({ code: "invalid-params" });
+  });
+});
+
 describe("files.readFolder", () => {
   it("lists direct children, sorted by path, with kind, size (UTF-8 bytes) and mtime", async () => {
     const host = await client(fake());

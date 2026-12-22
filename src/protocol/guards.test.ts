@@ -22,6 +22,10 @@ describe("isSurface", () => {
     ["tab", true],
     ["panel", true],
     ["overlay", true],
+    ["screen", true],
+    ["backend", true],
+    ["command", true],
+    ["Screen", false],
     ["Tab", false],
     ["both", false],
     ["", false],
@@ -345,6 +349,8 @@ describe("METHOD_CAPABILITY", () => {
       "agentTabs.sendText": "agentTabs.write",
       "agentTabs.close": "agentTabs.write",
       "agentTabs.interrupt": "agentTabs.write",
+      "screen.open": null,
+      "screen.close": null,
     });
     expect(METHOD_NAMES).toEqual(Object.keys(METHOD_CAPABILITY));
   });
