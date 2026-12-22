@@ -6,6 +6,7 @@ import { parseManifestEvents, type ManifestEvents } from "./events.js";
 import { PLATFORM_CLIENT_ID } from "./socket.js";
 import { API_METHOD_MAX_LENGTH, API_METHOD_RE } from "./broker.js";
 import { TAB_KIND_ID_RE } from "./app-tabs.js";
+import { checkOverlayHeight } from "./overlay.js";
 import {
   CAPABILITIES,
   SHORTCUT_ACTIONS,
@@ -369,7 +370,8 @@ function parseSymlinkScopes(raw: unknown, errors: ManifestError[]): string[] {
 }
 
 /** `shortcuts` (HOST-API §1): an array of shortcuts. Errors name the shortcut by index; keys a
- *  shortcut carries beyond the known ones are ignored. A repeated id or chord is reported on the
+ *  shortcut carries beyond the known ones are ignored. An overlay shortcut's `height` follows
+ *  `overlay.open`'s rule (`checkOverlayHeight`); a tab shortcut may not carry one. A repeated id or chord is reported on the
  *  later shortcut. */
 function parseShortcuts(raw: unknown, errors: ManifestError[]): AppShortcut[] {
   if (!Array.isArray(raw)) {
@@ -413,6 +415,10 @@ function parseShortcuts(raw: unknown, errors: ManifestError[]): AppShortcut[] {
       fail("action", `must be one of ${SHORTCUT_ACTIONS.join(", ")}`, item.action);
     }
     if (item.route !== undefined && typeof item.route !== "string") fail("route", "must be a string", item.route);
+    if (item.height !== undefined) {
+      if (item.action !== "overlay") fail("height", 'is only for action "overlay"', item.height);
+      else if (checkOverlayHeight(item.height) !== null) fail("height", "must be a positive number", item.height);
+    }
     if (errors.length > before || !chord) return;
     out.push({
       id: item.id as string,
@@ -420,6 +426,7 @@ function parseShortcuts(raw: unknown, errors: ManifestError[]): AppShortcut[] {
       key: formatChord(chord),
       action: item.action as ShortcutAction,
       route: (item.route as string | undefined) ?? "",
+      ...(item.height !== undefined ? { height: item.height as number } : {}),
     });
   });
   return out;

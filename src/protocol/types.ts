@@ -117,6 +117,9 @@ export interface AppShortcut {
   action: ShortcutAction;
   /** The route the opened surface renders; "" = the app's default view. */
   route: string;
+  /** Action `overlay` only: the frame's height in px when it opens, as `OpenOverlayParams.height` (a positive number,
+   *  rounded and clamped by Pomade); absent = 220. */
+  height?: number;
 }
 
 /** `ProjectRef.id` of the Workspace scope (Pomade's pseudo-project). */

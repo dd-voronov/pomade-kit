@@ -929,6 +929,25 @@ describe("overlay frames", () => {
     expect(got[1]).toMatchObject({ ok: true, value: { surface: "overlay", route: "quick-add" } });
   });
 
+  it("shortcutHeight is the height the overlay's shortcut declares; undefined without one, and for any other frame", () => {
+    const host = fake({
+      manifest: {
+        ...OVERLAY_MANIFEST,
+        strip: [{ id: "planner", title: "Planner", action: "panel" }],
+        shortcuts: [
+          { id: "quick-add", title: "Quick add", key: "Cmd+Shift+J", action: "overlay", route: "quick-add", height: 228 },
+          { id: "plain", title: "Plain", key: "Cmd+Shift+K", action: "overlay" },
+        ],
+      },
+    });
+    const post = (): void => {};
+    expect(host.attach(post, { surface: "overlay", shortcut: "quick-add" }).shortcutHeight).toBe(228);
+    expect(host.attach(post, { surface: "overlay", shortcut: "plain" }).shortcutHeight).toBeUndefined();
+    expect(host.attach(post, { surface: "overlay", shortcut: "nope" }).shortcutHeight).toBeUndefined();
+    expect(host.attach(post, { surface: "overlay" }).shortcutHeight).toBeUndefined();
+    expect(host.attach(post, { surface: "panel", icon: "planner", shortcut: "quick-add" }).shortcutHeight).toBeUndefined();
+  });
+
   it("overlay.close answers {} and then calls onClose; any other surface is invalid-params", async () => {
     const host = fake({ manifest: OVERLAY_MANIFEST });
     const onClose = vi.fn();

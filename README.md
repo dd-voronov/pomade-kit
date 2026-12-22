@@ -872,7 +872,8 @@ included, and from inside any app frame:
 
 ```jsonc
 "shortcuts": [
-  { "id": "today", "title": "Open Today", "key": "Cmd+Shift+Y", "action": "tab", "route": "today" }
+  { "id": "today", "title": "Open Today", "key": "Cmd+Shift+Y", "action": "tab", "route": "today" },
+  { "id": "quick-add", "title": "Quick add", "key": "Cmd+Shift+A", "action": "overlay", "route": "quick-add", "height": 228 }
 ]
 ```
 
@@ -881,8 +882,10 @@ chord — `Cmd`, then any of `Ctrl`, `Alt`, `Shift`, then one letter or digit (`
 case-insensitive; kept in its canonical spelling `formatChord`: `Cmd+Ctrl+Alt+Shift+K`) — unique
 within the app; `action` `"tab"` opens or focuses the app's tab at `route` (default `""`) in the
 active project, exactly like `host.tabs.openApp({ route })`; `action` `"overlay"` opens a small
-frame of the app (about 420×220) centred over whatever tab is active — even when the app was never
-opened — on `surface: "overlay"` at `route` (a quick-add form). It closes on Escape (the SDK
+frame of the app (420 wide, `height` px high) centred over whatever tab is active — even when the app
+was never opened — on `surface: "overlay"` at `route` (a quick-add form). `height` (overlay shortcuts
+only — a `tab` shortcut with one is invalid; default 220) follows `overlay.open`'s rule below: declare the form's own height, so the frame
+opens at it and never resizes while it opens. It closes on Escape (the SDK
 forwards an unhandled plain Escape from an overlay frame) or on `host.overlay.close()`, and focus
 returns exactly where it was; the next press opens a fresh frame. Keep anything it must remember
 in `host.state`. Pomade matches the physical key
@@ -890,8 +893,8 @@ in `host.state`. Pomade matches the physical key
 another app took first, is reported at install and does nothing — Pomade wins. In the fake host a
 `tab` shortcut's target is a frame opened at its route: `fake.createTransport({ route })`; an
 overlay is `fake.createTransport({ surface: "overlay", shortcut: "quick-add", onClose })` (or
-`mountApp(fake, { src, surface: "overlay", shortcut })`, which mounts it as Pomade shows it — see below) —
-`onClose` runs after `overlay.close` is answered, or on a forwarded Escape.
+`mountApp(fake, { src, surface: "overlay", shortcut })`, which mounts it as Pomade shows it, at the
+shortcut's `height` — see below; `connection.shortcutHeight` is that height) — `onClose` runs after `overlay.close` is answered, or on a forwarded Escape.
 
 The app's own tab or panel frame opens the same overlay with `host.overlay.open({ route, height?, anchor? })`
 (route default `""`; no overlay shortcut needed) — the Planner panel's **+**. Only while that frame is
@@ -921,8 +924,8 @@ standalone: a fresh `<iframe data-surface="overlay">` of the same page at the ca
 its top-left corner), over a dimming scrim, with keyboard focus. It closes on `overlay.close`, a
 forwarded Escape or a click on the scrim, and focus returns to the frame that called `overlay.open`
 (where the SDK puts it back on the button); a new `overlay.open` replaces the open one. An overlay
-mounted directly (`surface: "overlay"`) is placed the same way and gives focus back to what had it
-before. Without `mountApp`, `attach(post, { onOverlayOpen, onOverlayResize })` hands the open
+mounted directly (`surface: "overlay"`) is placed the same way, at its shortcut's `height`, and gives
+focus back to what had it before. Without `mountApp`, `attach(post, { onOverlayOpen, onOverlayResize })` hands the open
 (`{ route, height?, anchor }`, after its result) and each resize to the test.
 
 **Pictures over the window.**

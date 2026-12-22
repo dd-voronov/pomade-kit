@@ -41,9 +41,10 @@ const OVERLAY_MAX_HEIGHT_SHARE = 0.6;
  * (`allow="clipboard-write"`), as Pomade's app frames may.
  *
  * An overlay frame (`surface: "overlay"`, or the one a tab or panel frame opens with `overlay.open`)
- * is mounted as Pomade shows it: 420 wide, as high as the app asks (rounded, between 120 and 60% of
- * the window), centred in the window (`anchor: "panel"`: in its top-left corner), over a dimming
- * scrim, and it takes focus. It closes on `overlay.close`, a forwarded Escape or a click on the
+ * is mounted as Pomade shows it: 420 wide, as high as the app asks — `overlay.open`'s `height`, or
+ * the `height` of the shortcut it is mounted for (rounded, between 120 and 60% of the window) —
+ * centred in the window (`anchor: "panel"`: in its top-left corner), over a dimming scrim, and it
+ * takes focus. It closes on `overlay.close`, a forwarded Escape or a click on the
  * scrim; focus then returns to the frame that called `overlay.open` (an overlay mounted directly:
  * to what had focus before). One overlay per opener: a new `overlay.open` replaces the open one.
  */
@@ -114,7 +115,7 @@ function mount(
     scrim.addEventListener("click", (event) => {
       if (event.target === scrim) dismiss();
     });
-    place(height);
+    place(height ?? frame.shortcutHeight);
     scrim.appendChild(iframe);
     parent.appendChild(scrim);
     // The overlay takes keyboard focus, as Pomade gives it.

@@ -38,7 +38,8 @@
       "title": "Quick note",
       "key": "Cmd+Shift+J",
       "action": "overlay",
-      "route": "note"
+      "route": "note",
+      "height": 120
     }
   ],
   "skills": [
