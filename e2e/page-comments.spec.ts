@@ -3,6 +3,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import {
+  MENU_WORD_MS,
   pageCommentsPost,
   pageCommentsScript,
   readPageMessages,
@@ -167,6 +168,45 @@ test.describe("a selection", () => {
     expect(host.all("selection")).toEqual([]);
     await select(page, "Check");
     await expect.poll(() => host.selection?.text).toBe("Check");
+  });
+
+  test("made right after a menu opens is reported: away from the menu's word, or with a press of its own, the word too", async ({ page }) => {
+    await page.setContent(REPORT);
+    // macOS selects the word under the pointer as the menu opens; here on every system. The page keeps the times.
+    await page.evaluate(() => {
+      const times = { menu: 0, press: 0 };
+      Object.assign(window, { times });
+      addEventListener("contextmenu", (event) => {
+        times.menu = event.timeStamp;
+        const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
+        const selection = getSelection();
+        if (!caret || !selection) return;
+        selection.collapse(caret.startContainer, caret.startOffset);
+        selection.modify("move", "backward", "word");
+        selection.modify("extend", "forward", "word");
+      });
+      addEventListener("dblclick", (event) => (times.press = event.timeStamp));
+    });
+    const times = (): Promise<{ menu: number; press: number; now: number }> =>
+      page.evaluate(() => ({ ...(window as unknown as { times: { menu: number; press: number } }).times, now: performance.now() }));
+    const host = await inject(page);
+    const beds = await middleOf(page, "Beds");
+    const texts = (): (string | undefined)[] => host.all("selection").map(({ selection }) => selection?.text);
+
+    await page.mouse.click(beds.x, beds.y, { button: "right" });
+    await select(page, "Stock");
+    const away = await times();
+    expect(away.now - away.menu).toBeLessThan(MENU_WORD_MS);
+    await expect.poll(texts).toEqual(["Stock"]);
+
+    // The same word again, with a double click right after the menu's.
+    await page.mouse.click(beds.x, beds.y, { button: "right" });
+    await expect.poll(texts).toEqual(["Stock", undefined]);
+    expect(await page.evaluate(() => getSelection()?.toString())).toBe("Beds");
+    await page.mouse.dblclick(beds.x, beds.y);
+    const pressed = await times();
+    expect(pressed.press - pressed.menu).toBeLessThan(MENU_WORD_MS);
+    await expect.poll(() => host.selection?.text).toBe("Beds");
   });
 
   test("its place follows scrolling, a scrolled part, a new size and a page that moves it", async ({ page }) => {

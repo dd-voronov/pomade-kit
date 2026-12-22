@@ -164,6 +164,9 @@ export const BLOCK_PATH_MAX = 1000;
 export const BLOCK_LABEL_MAX = 200;
 /** The most blocks an area names. */
 export const AREA_BLOCKS_MAX = 50;
+/** macOS selects the word under the pointer as a menu opens, this long after the press at most. A selection of that
+ *  word in this time is not reported; one anywhere else, or made with a press after the menu's, is. */
+export const MENU_WORD_MS = 500;
 
 /** The messages one delivery holds at most; the script sends one of each type. */
 const DELIVERY_MAX = 16;

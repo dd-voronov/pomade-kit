@@ -1748,6 +1748,9 @@ none is; `view` is the size of the page's view, so the host's own size divided b
 - **The page is not changed.** Marks of text are CSS custom highlights: no element, attribute or layout changes. A page's script
   can see in `CSS.highlights` and `document.adoptedStyleSheets` that marks are drawn and where, not what they say. Marks
   the page removes are drawn again within a second.
+- **The menu's word.** macOS selects the word under the pointer as a menu opens. A selection that lies under the
+  press of a right-click or Ctrl-click, made within `MENU_WORD_MS` of it, is that word and is not reported; a selection
+  anywhere else, or one made with a press after the menu's, is the person's, the same word too.
 - **Limits.** Text in the document itself only: none in shadow roots, in frames inside the page, or in form fields.
   Revealing a mark in a folded part does not unfold it.
 
@@ -1810,14 +1813,17 @@ async function picked(pick: PagePick) {
 - **What the page can notice.** While an outline is drawn or the mode is on, there is one more element,
   `<pomade-comments>`, at the end of `<html>`, with a closed shadow root: page scripts see that it is there and nothing of
   what is in it, and no layout changes. In comment mode the page's window loses the focus and what was hovered no
-  longer is, as when the pointer goes to another window; a listener that was on the page's window before the script
+  longer is, as when the pointer goes to another window. When the host hands the focus back, Chromium at times gives it
+  to the page's own document: the mode takes it back in a task right after the page's `focus` event, before a key that
+  follows, and the page hears a `blur`; a listener that was on the page's window before the script
   gets one `pointerover` and `mouseover` on that element each time the pointer comes in. A page that opens a dialog in the mode may see the pointer over it
-  for a moment. Only over a modal dialog, a fullscreen element or a page that takes the focus back does the script open a
-  modal dialog of its own: that closes the page's `popover="auto"` elements. `stop` leaves nothing.
+  for a moment. Only over a modal dialog, a fullscreen element or a page whose document has taken the focus does the
+  script open a modal dialog of its own: that closes the page's `popover="auto"` elements. `stop` leaves nothing.
 - **Limits.** No blocks inside shadow roots or inside frames of the page: the component or the frame is the block.
   Outlines lie over a sticky header their block scrolls under. A page under the policy `sandbox` without
   `allow-same-origin`, in a `pull` host: listeners that were on its window before the script still hear the pointer
-  and the keys.
+  and the keys. In a `pull` host, a key that comes together with the focus the page's document got, before the task
+  after its `focus` event, reaches such listeners too.
 
 The script is `src/page-comments/page/`; `npm run page-comments:build` bundles it into `script.generated.ts`, which is
 committed. A unit test fails when it is not up to date.
