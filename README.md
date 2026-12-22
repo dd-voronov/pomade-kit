@@ -1385,13 +1385,13 @@ pty.onExit(() => agent.dispose());
 | | claude | codex |
 |---|---|---|
 | working | title starts with ◐ ◓ ◑ ◒ | title starts with a braille spinner |
-| idle | title starts with ✳, and the empty prompt on screen: the composer "❯" row with nothing typed in it, alone between two rules "────…" | any other title, once a spinner has been seen, and the empty prompt on screen: the last "›" row, at most its footer under it, nothing but its faint placeholder after the "›" |
+| idle | title starts with ✳, and the empty prompt on screen: the composer "❯" row with nothing typed in it, alone between two rules "────…" (a "❯" row with no rule below — the command menu's, under the composer — is not it) | any other title, once a spinner has been seen, and the empty prompt on screen: the last "›" row, at most its footer under it, nothing but its faint placeholder after the "›" |
 | idle with `background: true` | idle, and the footer (the last non-blank row) counts background shells: "⏵⏵ bypass permissions on · 1 shell · ← for agents · ↓ to manage" | never |
 | waiting: permission | dialog "Do you want to …" · "❯ 1. Yes" · "Esc to cancel", or "… · esc to cancel" | title "[ ! ] Action Required" or dialog "› 1. Yes, proceed" · "Press enter to confirm or esc to cancel" |
 | waiting: trust | "Yes, I trust this folder", "Yes, I trust this repository" (started in a subfolder of a git repository) or "Yes, I trust this repository and my home folder" · "Enter to confirm · Esc to cancel" in either case | "› 1. Yes, continue" · "Press enter to continue" |
-| waiting: background | "Background work is running" · "❯ 1. Exit and stop tasks" · "Enter to confirm · Esc to cancel" | never |
-| waiting: question | the AskUserQuestion form: "☐ <header>" (several questions: a tab row "←  ☐ … ✔ Submit  →") · "❯ 1. …" · "Enter to select · ↑/↓ to navigate · Esc to cancel" | never |
-| waiting: consent | the Bypass Permissions consent screen, at start of a profile that never accepted it, before any title: "WARNING: Claude Code running in Bypass Permissions mode" · "❯ No, exit" / "Yes, I accept" · "Enter to confirm · Esc to cancel" | never |
+| waiting: background | "Background work is running" · "❯ 1. Exit and stop tasks" · "Enter to confirm · Esc to cancel" in either case | never |
+| waiting: question | the AskUserQuestion form: "☐ <header>" (several questions: a tab row "←  ☐ … ✔ Submit  →") · "❯ 1. …" · "Enter to select · ↑/↓ to navigate · Esc to cancel"; 2.1.355: "Ask · <header>" (several: "Ask  <header>  …  Submit") · "❯ 1. …" · "↑/↓ to navigate · enter to select · esc to cancel" (several: "←/→ to switch ·" before "enter") | never |
+| waiting: consent | the Bypass Permissions consent screen, at start of a profile that never accepted it, before any title: "WARNING: Claude Code running in Bypass Permissions mode" · "❯ No, exit" / "Yes, I accept" · "Enter to confirm · Esc to cancel" in either case | never |
 | waiting: unknown | the idle title over any other screen | the idle title over any other screen |
 
 - **Idle only on positive evidence: the agent's empty prompt on screen.** The idle title over a
@@ -1402,7 +1402,9 @@ pty.onExit(() => agent.dispose());
   dialog, where the Enter would pick the highlighted option. Text typed into the prompt — the
   person's, or the consumer's own command on its way — keeps an `idle` already reported; before
   one, the prompt with text in it is `unknown` too. Faint or gray text in the prompt is a
-  placeholder: the prompt is empty.
+  placeholder: the prompt is empty. claude draws its cursor as an inverse cell, which covers the
+  placeholder's first letter (`❯ ` + inverse "T" + gray `ry "edit <filepath> to…"`): an inverse cell
+  right before faint or gray text is the placeholder's too.
 - **`agent.inputBox()` — may a message be typed now?** `{ typed, stash } | null`, read from the screen
   when asked (`await agent.settled()` first), whatever the title says: a working agent takes a
   message too. `null`: no input box that takes one — a dialog or a menu is up, or claude shows its
@@ -1413,7 +1415,9 @@ pty.onExit(() => agent.dispose());
 - **`waiting.highlighted`** (prompts `question` and `consent`): the option the screen highlights —
   the one Enter picks — as its row shows it, without the "❯" and the number ("Yes, append
   (Recommended)", "No, exit"). A moved highlight updates `agent.state` without a new event; the
-  form's next question (its rows above the options changed) is a new `waiting` event.
+  form's next question (its rows above the options changed) is a new `waiting` event, reported
+  once those rows hold for `NEXT_QUESTION_MS` (100 ms) — a read can end inside claude's redraw of
+  the question, its rows half the one, half the next; `agent.state` follows the screen meanwhile.
 - **Dialogs are read whatever the title says, none included.** claude draws the consent screen
   before it sets any title, so `consent` is the first state a run of such a profile reports; its
   `lines` run from the warning to the footer. "Yes, I accept" replaces it with claude's start
@@ -1451,7 +1455,8 @@ pty.onExit(() => agent.dispose());
   idle, or asks the person on a wait, never sees that flash; a redraw of the unnamed screen
   updates the wait's rows without a new event. A change of `background` while idle — the work ended without a
   new turn, or started — is reported the same way, once it has held: a read can end in the
-  middle of the footer's redraw. Working and waiting are reported at once. A finished turn is a
+  middle of the footer's redraw. Working and waiting are reported at once (a question form's next
+  question aside: above). A finished turn is a
   `working → idle` change.
 - Push text decoded with a streaming decoder (node-pty's own string output is): a multi-byte
   character cut across two chunks, each decoded alone, becomes replacement characters that
@@ -1464,7 +1469,10 @@ pty.onExit(() => agent.dispose());
   screen still holds whatever the CLI left there.
 - Evidence: real captures of claude 2.1.355 asking for trust in a folder, a repository and a
   repository that is the home folder (`claude-trust-folder`, `claude-trust-repository`,
-  `claude-trust-home`), of claude 2.1.354 taking messages over a draft (`claude-message-draft`), of
+  `claude-trust-home`), asking with its question form, one question and two
+  (`claude-question-ask`, `claude-question-ask-tabs`), and starting first in Bypass Permissions
+  mode — its consent screen, the placeholder under its cursor, a background shell and the exit
+  dialog over it (`claude-consent-background`), of claude 2.1.354 taking messages over a draft (`claude-message-draft`), of
   claude 2.1.321 and codex-cli 0.153.2 answering permission prompts,
   of claude 2.1.331 ending turns with a background shell — asked to exit, staying with Esc,
   going on by itself when the shell ends — of claude 2.1.332 asking with its question form, and

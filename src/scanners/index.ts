@@ -12,5 +12,6 @@ export {
   type AgentPrompt,
   type AgentState,
   type AgentStateScannerOptions,
+  NEXT_QUESTION_MS,
   UNKNOWN_ROWS,
 } from "./agent-state.js";

@@ -71,7 +71,7 @@
 // once it, too, has held for `idleAfterMs`, and idle is reported with the screen's latest: a read
 // can end in the middle of the footer's redraw (claude drops the dialog after Esc and draws the
 // footer's count 11 ms later).
-// Working and waiting are reported at once.
+// Working and waiting are reported at once (a question form's next question aside: above).
 //
 // `inputBox()` answers another question, for a consumer that submits a message: is the input box on
 // screen now, whatever the agent does (a working claude takes a message too), and does it hold a
