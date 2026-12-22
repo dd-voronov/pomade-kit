@@ -72,6 +72,19 @@ export interface AgentTabChangedPayload {
   session?: AgentTabSessionChange;
 }
 
+/** `agentTab.promptDropped` — the launch prompt of a tab opened in the background
+ *  (`agentTabs.launch` with `prompt` and `background`) was not handed over, and will not be: the
+ *  agent showed neither its input box nor a prompt of its own within the time Pomade waits for it.
+ *  The tab stays, and its agent may still start: `agentTabs.sendText` hands the text over once it
+ *  takes one. Delivered only to the app whose launch opened the tab. */
+export interface AgentTabPromptDroppedPayload {
+  tabId: string;
+  /** The tab's project (`"__workspace__"` for the Workspace scope). */
+  projectId: string;
+  /** The agent's roster id. */
+  agentId: string;
+}
+
 // ── Methods ─────────────────────────────────────────────────────────────────
 
 /** `agentTabs.list` — every agent tab, or one project's. */
@@ -395,6 +408,11 @@ export function isAgentTabChanged(v: unknown): v is AgentTabChangedPayload {
     v.changes.every((c) => (AGENT_TAB_CHANGES as readonly unknown[]).includes(c)) &&
     (v.session === undefined || (v.changes.includes("session") && isAgentTabSessionChange(v.session)))
   );
+}
+
+/** True for a well-formed `agentTab.promptDropped` payload. */
+export function isAgentTabPromptDropped(v: unknown): v is AgentTabPromptDroppedPayload {
+  return isObj(v) && typeof v.tabId === "string" && typeof v.projectId === "string" && typeof v.agentId === "string";
 }
 
 /** A copy of an `agentTab.changed` payload with only its own fields. */

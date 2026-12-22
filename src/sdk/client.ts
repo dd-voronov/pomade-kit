@@ -448,6 +448,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
         case "project.updated":
         case "agentTab.exited":
         case "agentTab.changed":
+        case "agentTab.promptDropped":
         case "attachedTab.action":
           break;
         default:

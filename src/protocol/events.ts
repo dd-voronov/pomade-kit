@@ -5,7 +5,7 @@
 import { APP_ID_RE } from "./manifest.js";
 import { isJsonValue } from "./state.js";
 import type { AttachedTabActionPayload } from "./attach.js";
-import type { AgentTabChangedPayload } from "./agent-tabs.js";
+import type { AgentTabChangedPayload, AgentTabPromptDroppedPayload } from "./agent-tabs.js";
 import type { JsonValue, ProjectInfo, ProjectRef, ThemeChangedPayload } from "./types.js";
 
 /** The events Pomade itself publishes, in the order they are documented. */
@@ -20,6 +20,7 @@ export const PLATFORM_EVENTS = [
   "theme.changed",
   "agentTab.exited",
   "agentTab.changed",
+  "agentTab.promptDropped",
   "attachedTab.action",
 ] as const;
 export type PlatformEventName = (typeof PLATFORM_EVENTS)[number];
@@ -91,6 +92,9 @@ export interface PlatformEvents {
   "agentTab.exited": AgentTabExitedPayload;
   /** An agent tab joined or left the list, or its session, title, state or project changed (pomade:E-033). */
   "agentTab.changed": AgentTabChangedPayload;
+  /** A background launch's prompt was not handed over: its agent did not take input in time.
+   *  Delivered only to the app whose launch opened the tab. */
+  "agentTab.promptDropped": AgentTabPromptDroppedPayload;
   /** A person clicked a header action the app contributed on an attached tab (pomade:E-034).
    *  Delivered only to the app that owns the session. */
   "attachedTab.action": AttachedTabActionPayload;

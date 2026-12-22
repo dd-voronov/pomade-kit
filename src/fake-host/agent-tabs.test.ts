@@ -289,6 +289,19 @@ describe("agent tabs in the fake host", () => {
     expect(fake.agentTabs).toEqual([]);
   });
 
+  it("a background launch's dropped prompt is heard with the tab; the tab stays", async () => {
+    const manifest = { ...MANIFEST, events: { subscribe: ["agentTab.changed", "agentTab.promptDropped"] } };
+    const { host, fake } = await client({}, manifest);
+    const heard: unknown[] = [];
+    await host.events.subscribe("agentTab.promptDropped", (p) => heard.push(p));
+    const { tabId } = await host.agentTabs.launch({ agentId: "claude", projectId: "p-beta", prompt: "Plan the beds.", background: true });
+    fake.dropAgentPrompt(tabId);
+    await tick();
+    expect(heard).toEqual([{ tabId, projectId: "p-beta", agentId: "claude" }]);
+    expect(fake.agentTabs.map((t) => t.tabId)).toEqual([tabId]);
+    expect(() => fake.dropAgentPrompt("gone")).toThrow(/no agent tab "gone"/);
+  });
+
   it("a session change says why and what the tab was bound to before", async () => {
     const { host, fake } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude" }] });
     const heard = await changes(host);

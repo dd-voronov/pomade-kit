@@ -855,6 +855,14 @@ export class FakeHost {
     this.agentTabModel.close(tabId, state);
   }
 
+  /** The agent in a tab the app launched with a prompt in the background did not take input in time:
+   *  `agentTab.promptDropped` — the prompt was not handed over. The tab stays as it is. */
+  dropAgentPrompt(tabId: string): void {
+    const tab = this.agentTabModel.list().find((t) => t.tabId === tabId);
+    if (!tab) throw new Error(`fake host: no agent tab ${JSON.stringify(tabId)}`);
+    this.bus.publish("agentTab.promptDropped", { tabId, projectId: tab.projectId, agentId: tab.agentId });
+  }
+
   /** The bus event names the app's frames subscribe to now (each once), `project.changed` and `theme.changed` included. */
   get subscriptions(): string[] {
     const names = new Set<string>();

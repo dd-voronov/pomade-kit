@@ -421,7 +421,11 @@ await host.events.subscribe("agentTab.changed", ({ tab, changes, session }) => {
 `background: true` on `launch` and `resume` opens the tab without bringing it to the front: the active
 project, the active tab and the keyboard focus stay as they are, and a tab already bound to the session is
 returned without being focused. The answer comes when the tab is open, before the prompt is submitted: the
-session is known when `agentTab.changed` says so. `cwd` may be a git worktree Pomade made under the
+session is known when `agentTab.changed` says so. When the agent shows neither its input box nor a prompt of
+its own (folder trust, a permission) for 30 s, the prompt is dropped: the launching app hears
+`agentTab.promptDropped` `{ tabId, projectId, agentId }` (declare it in the manifest's `events.subscribe`),
+and the person a toast. The tab stays; `sendText` hands the text over once the agent takes it. An agent that
+ends first drops it too, and `agentTab.changed` says `closed`. `cwd` may be a git worktree Pomade made under the
 workspace's own `.pomade/worktrees` (`isPomadeWorktreePath`), or a folder inside one; any other path under
 `.pomade` is `capability-denied`.
 
@@ -635,6 +639,7 @@ host.events.onSubscribersChange((name, subscribed) => { /* first subscriber came
 | `project.changed` | `ProjectRef` | the active project changed; every frame gets it without subscribing |
 | `project.updated` | `{ project: ProjectInfo, changes }` — `changes` ⊆ `"group"` · `"agents"` · `"settings"` (`PROJECT_CHANGES` order) | a project moved to another group or its group path changed, its visible agents changed, or the app's own settings for it changed. `settings` goes **only to the app whose settings changed**; a write by the app itself is heard too |
 | `agentTab.exited` | `{ tabId, projectId, agentId, sessionId \| null, reason }` | an agent process in a tab ended — `reason` `exit` · `crash` · `tab-closed` · `quit` |
+| `agentTab.promptDropped` | `{ tabId, projectId, agentId }` | a background launch's prompt was not handed over: the agent showed neither its input box nor a prompt of its own for 30 s. The tab stays. Delivered **only to the app whose launch opened the tab** (`EventBus.publishTo`) |
 | `attachedTab.action` | `{ session: { app, session }, action, projectId }` | a person clicked a header action the app contributed on an attached tab; delivered **only to the app that owns the session** (`EventBus.publishTo`) |
 
 **App events** travel as `<appId>:<event>` (`pomade-runner:run.finished`); an event name is
@@ -756,6 +761,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.clickNotice(index?)` | — (the user clicks a notice the app posted, default the last: its action runs as in Pomade, landing in `openedTabs`). `fake.notices` lists the notices posted, normalized: a key once, a withdrawn one gone |
 | `fake.ready()` | `pomade.ready` with the `startId` option, default `"fake-start"` (sticky: later subscriptions get it at once) |
 | `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened (a tab opened with `background: true` has `background: true` there and does not switch the active project; a launch or resume with a `model` or an `effort` has it there). A folder under `.pomade/worktrees` counts as a worktree when it, or a folder above it, holds a `.git` file |
+| `fake.dropAgentPrompt(tabId)` | `agentTab.promptDropped` for the tab: its background launch's prompt was not handed over; the tab stays |
 | `fake.setAgentDraft(tabId, draft)` | — (the person has unsent text in the agent's input box, or it is gone: `agentTabs.sendText` and `agentTabs.close` answer `draft` meanwhile). `fake.sentAgentTexts` lists every text sent, `{ tabId, text }`; `fake.closedAgentTabs` every tab the app closed |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |
 | `fake.subscribeAs(appId, name, heard?)` | — (another app subscribes to this app's event `name`: `hasSubscribers` turns true and `events.subscribersChanged` fires; what it hears is pushed to `heard`; returns its unsubscribe). `fake.published` lists every `events.publish` (`{ name, payload }`), `fake.subscriptions` the names the frames subscribe to |

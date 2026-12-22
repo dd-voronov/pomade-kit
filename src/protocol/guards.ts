@@ -22,7 +22,7 @@ import { isGitRepoState } from "./git.js";
 import { AGENT_EXIT_REASONS, PROJECT_CHANGES, parseBusEventName, type AgentTabExitedPayload, type ProjectUpdatedPayload } from "./events.js";
 import { checkSessionRef } from "./attach.js";
 import { commandTabOf } from "./socket.js";
-import { isAgentTabChanged, pickAgentTabChanged } from "./agent-tabs.js";
+import { isAgentTabChanged, isAgentTabPromptDropped, pickAgentTabChanged } from "./agent-tabs.js";
 
 type Obj = Record<string, unknown>;
 
@@ -324,6 +324,15 @@ function parseBusEvent(name: unknown, payload: unknown): HostToAppMessage | null
     case "agentTab.changed":
       return isAgentTabChanged(payload)
         ? { channel: CHANNEL, type: "event", name: bus.name, payload: pickAgentTabChanged(payload) }
+        : null;
+    case "agentTab.promptDropped":
+      return isAgentTabPromptDropped(payload)
+        ? {
+            channel: CHANNEL,
+            type: "event",
+            name: bus.name,
+            payload: { tabId: payload.tabId, projectId: payload.projectId, agentId: payload.agentId },
+          }
         : null;
     case "attachedTab.action": {
       if (!isObj(payload) || typeof payload.action !== "string" || typeof payload.projectId !== "string") return null;

@@ -21,7 +21,7 @@ const BASE = { id: "pomade-runner", name: "Runner", version: "0.1.0", hostApi: 0
 const DECLARED: ManifestEvents = { publish: ["run.started", "run.finished"], subscribe: ["project.renamed", "pomade-agents:session.closed"] };
 
 describe("event names", () => {
-  it("platform events are the documented eleven", () => {
+  it("platform events are the documented twelve", () => {
     expect(PLATFORM_EVENTS).toEqual([
       "pomade.ready",
       "project.created",
@@ -33,6 +33,7 @@ describe("event names", () => {
       "theme.changed",
       "agentTab.exited",
       "agentTab.changed",
+      "agentTab.promptDropped",
       "attachedTab.action",
     ]);
   });
@@ -241,6 +242,11 @@ describe("bus events on the wire", () => {
     const exited = { tabId: "t1", projectId: "p1", agentId: "claude", sessionId: null, reason: "tab-closed" };
     expect(ev("agentTab.exited", exited)).toMatchObject({ payload: exited });
     expect(ev("agentTab.exited", { ...exited, reason: "killed" })).toBeNull();
+    const dropped = { tabId: "t1", projectId: "p1", agentId: "claude" };
+    expect(ev("agentTab.promptDropped", { ...dropped, extra: 1 })).toEqual({ channel: "pomade", type: "event", name: "agentTab.promptDropped", payload: dropped });
+    expect(ev("agentTab.promptDropped", { tabId: "t1", projectId: "p1" })).toBeNull();
+    expect(ev("agentTab.promptDropped", { ...dropped, tabId: 1 })).toBeNull();
+    expect(ev("agentTab.promptDropped", null)).toBeNull();
     expect(ev("project.created", { id: "p1" })).toBeNull();
     expect(ev("pomade.ready", null)).toBeNull();
   });

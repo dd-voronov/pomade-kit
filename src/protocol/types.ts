@@ -18,6 +18,7 @@ import type { AttachedTabActionPayload, SessionRef } from "./attach.js";
 import type { LiveAgentState } from "./agent-sessions.js";
 import type {
   AgentTabChangedPayload,
+  AgentTabPromptDroppedPayload,
   AgentTabsCloseParams,
   AgentTabsCloseResult,
   AgentTabsFocusParams,
@@ -844,6 +845,7 @@ export interface HostEvents {
   "project.updated": ProjectUpdatedPayload;
   "agentTab.exited": AgentTabExitedPayload;
   "agentTab.changed": AgentTabChangedPayload;
+  "agentTab.promptDropped": AgentTabPromptDroppedPayload;
   "attachedTab.action": AttachedTabActionPayload;
   "events.subscribersChanged": SubscribersChangedPayload;
 }
