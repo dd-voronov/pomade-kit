@@ -4,9 +4,9 @@
 import { z } from "zod";
 
 import { type CardKind, cardKind } from "./kinds.js";
-import { cardGotIt } from "./local/shared/i18n/messages.generated.js";
+import { cardAnswerDone, cardGotIt } from "./local/shared/i18n/messages.generated.js";
 import { withAppDecline } from "./ported/shared/cardDecline.js";
-import { type CardAnswer, cardAnswersSchema } from "./ported/shared/cardAnswers.js";
+import { CARD_REPLY_MAX_CHARS, type CardAnswer, cardAnswersSchema } from "./ported/shared/cardAnswers.js";
 import { NOTE_DONE_ACTION_ID } from "./ported/shared/cardLeave.js";
 import { cardSchema } from "./ported/shared/cards.js";
 import { zodRefusal } from "./ported/shared/zodRefusal.js";
@@ -133,7 +133,7 @@ export function cardFileText(saved: SavedCard): string {
 /** Why a card could not be written, revised, answered or withdrawn; `message` is for a person. */
 export type CardProblem = {
   ok: false;
-  problem: "missing" | "exists" | "newer" | "broken" | "not-open" | "old-revision" | "no-such-button";
+  problem: "missing" | "exists" | "newer" | "broken" | "not-open" | "old-revision" | "no-such-button" | "too-long";
   message: string;
 };
 export type CardChange = { ok: true; saved: SavedCard } | CardProblem;
@@ -143,7 +143,9 @@ export type NewAnswer = {
   button: string;
   /** The revision the Owner saw. */
   revision: number;
+  /** The Owner's own words, at most CARD_REPLY_MAX_CHARS once trimmed. */
   words?: string;
+  /** What the Owner chose in the body's questions; each one's `written` is at most CARD_REPLY_MAX_CHARS. */
   answers?: CardAnswer[];
   at: number;
 };
@@ -161,18 +163,46 @@ const fieldsOf = ({ format, owner, relatedProjects, session, revision, revisedAt
   card,
 });
 
+const characters = (count: number): string => count.toLocaleString("en-US");
+
+/** An answer's words over the bound a reply has, the words and each question's written-in text alike. */
+function tooLong(words: string | undefined, answers: CardAnswer[] | undefined): CardProblem | undefined {
+  const limit = characters(CARD_REPLY_MAX_CHARS);
+  if (words !== undefined && words.length > CARD_REPLY_MAX_CHARS) {
+    return problem("too-long", `The words are ${characters(words.length)} characters, over the ${limit}-character limit of an answer. Shorten them and send the answer again.`);
+  }
+  const written = answers?.find((answer) => (answer.written?.length ?? 0) > CARD_REPLY_MAX_CHARS);
+  if (written?.written === undefined) return undefined;
+  return problem(
+    "too-long",
+    `The words written in for "${written.name}" are ${characters(written.written.length)} characters, over the ${limit}-character limit of an answer. Shorten them and send the answer again.`,
+  );
+}
+
+/**
+ * The buttons an answer may name: a decision's own and the app's Decline; a note's one button, which says
+ * "Done" when its press closes the note's task (`noteDone.closesTask`) and "Got it" otherwise. The label saved
+ * is the English one, as Infinitary's past card saves it, and not `noteDone.label`, worded in the language
+ * the app spoke.
+ */
+function buttonsOf({ card }: SavedCard): { id: string; label: string }[] {
+  if (card.actions.length > 0) return withAppDecline(card).actions;
+  return [{ id: NOTE_DONE_ACTION_ID, label: card.noteDone?.closesTask === true ? cardAnswerDone() : cardGotIt() }];
+}
+
 export function answerCard(saved: SavedCard, { button, revision, words, answers, at }: NewAnswer): CardChange {
   if (saved.state !== "open") return problem("not-open", `The card is already ${saved.state}.`);
   if (revision !== saved.revision) {
     return problem("old-revision", `The answer is to revision ${revision}, and the card is at revision ${saved.revision}.`);
   }
-  const buttons =
-    saved.card.actions.length > 0 ? withAppDecline(saved.card).actions : [{ id: NOTE_DONE_ACTION_ID, label: cardGotIt() }];
-  const pressed = buttons.find(({ id }) => id === button);
+  const pressed = buttonsOf(saved).find(({ id }) => id === button);
   if (!pressed) return problem("no-such-button", `The card has no button "${button}".`);
+  const kept = words?.trim();
+  const over = tooLong(kept, answers);
+  if (over) return over;
   const answered: CardAnswered = {
     button: { id: pressed.id, label: pressed.label },
-    ...(words?.trim() ? { words: words.trim() } : {}),
+    ...(kept ? { words: kept } : {}),
     ...(answers?.length ? { answers } : {}),
     at,
     revision,

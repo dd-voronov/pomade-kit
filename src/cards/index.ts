@@ -33,7 +33,8 @@ export {
   type CardMessageWho,
   type CardThread,
 } from "./ported/shared/cards.js";
-export { type CardAnswer } from "./ported/shared/cardAnswers.js";
+export { CARD_REPLY_MAX_CHARS, type CardAnswer } from "./ported/shared/cardAnswers.js";
+export { type ChoiceCarriedRecord, choiceCarriedRecordSchema } from "./ported/shared/choiceCarriedRecord.js";
 
 // Required actions
 export {

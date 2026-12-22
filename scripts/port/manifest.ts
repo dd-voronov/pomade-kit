@@ -51,6 +51,7 @@ export const ENTRIES: Readonly<Record<string, readonly string[]>> = {
   "src/shared/cardFiles.ts": ["CardFile"],
   "src/shared/cardLeave.ts": ["NOTE_DONE_ACTION_ID"],
   "src/shared/cardSize.ts": ["cardSizeRefusal"],
+  "src/shared/choiceCarriedRecord.ts": ["ChoiceCarriedRecord", "choiceCarriedRecordSchema"],
   "src/shared/requiredActions.ts": [
     "CaptainAction",
     "REQUIRED_ACTION_TEXT_FIELDS",
