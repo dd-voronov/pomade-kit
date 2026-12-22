@@ -54,10 +54,12 @@ export class Shield {
   /** Adding a listener that is there already changes nothing. */
   listen(): void {
     for (const type of CAUGHT) addEventListener(type, this.onEvent, true);
+    addEventListener("focus", this.onFocus, true);
   }
 
   stop(): void {
     for (const type of CAUGHT) removeEventListener(type, this.onEvent, true);
+    removeEventListener("focus", this.onFocus, true);
   }
 
   get isUp(): boolean {
@@ -97,10 +99,11 @@ export class Shield {
     if (hadFocus) this.takeFocus(overlay);
   }
 
-  /** Runs with every frame: takes the focus once the page has it, never from the host. */
+  /** Runs with every frame, and once the page's window has got the focus: takes the focus once the page has it, never
+   *  from the host. */
   hold(overlay: Overlay): void {
     if (overlay.isCovered) overlay.raise();
-    if (document.hasFocus() && !overlay.hasFocus) this.takeFocus(overlay);
+    if (document.hasFocus() && !overlay.hasKeys) this.takeFocus(overlay);
   }
 
   private takeFocus(overlay: Overlay): void {
@@ -114,6 +117,17 @@ export class Shield {
     }
     this.hadFocus = true;
   }
+
+  /** The page's window got the focus: from the host, or late after the host gave it back. A key that comes before the
+   *  next frame would reach the page's own document, so the shield takes the focus right after this event: during it,
+   *  Chromium is still moving the focus and takes no other move. */
+  private readonly onFocus = (event: FocusEvent): void => {
+    const { overlay } = this;
+    if (!overlay || !event.isTrusted || event.target !== window) return;
+    setTimeout(() => {
+      if (this.overlay === overlay) this.hold(overlay);
+    });
+  };
 
   private readonly onEvent = (event: Event): void => {
     const { gestures } = this;

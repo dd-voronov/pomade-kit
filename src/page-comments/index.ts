@@ -9,6 +9,7 @@ export {
   BLOCK_PATH_MAX,
   BLOCK_ROLES,
   MARK_ID_MAX,
+  MENU_WORD_MS,
   PAGE_ADDRESS_MAX,
   PAGE_MARKS_MAX,
   pictureBox,

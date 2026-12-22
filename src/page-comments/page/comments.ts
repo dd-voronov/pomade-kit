@@ -3,6 +3,7 @@
 
 import { findText, textAnchor, type Span } from "../anchor.js";
 import {
+  MENU_WORD_MS,
   PAGE_ADDRESS_MAX,
   SELECTION_HEADING_MAX,
   SELECTION_TEXT_MAX,
@@ -34,8 +35,6 @@ const REREAD_COSTS = 10;
 const NO_FRAME_MS = 250;
 /** How often the script checks that the page has not dropped its listeners or marks: `document.write` does. */
 const CHECK_MS = 1000;
-/** macOS selects the word under the pointer as a menu opens, this long after the press at most. */
-const MENU_WORD_MS = 500;
 /** Outlines are placed anew with every frame for this long after something has moved. */
 const MOVING_MS = 500;
 /** What may move a part of the page without changing its text. */
@@ -80,8 +79,12 @@ export class Comments {
   private selected: { said: string; range: Range; place: string } | null = null;
   private settling: ReturnType<typeof setTimeout> | undefined;
   private pressed = false;
-  private menuAt = -Infinity;
+  /** When and where the last menu was asked for: by a press with the right button or Ctrl, or a `contextmenu`. */
+  private menu: { at: number; x: number; y: number } | null = null;
+  /** The word macOS selected as that menu opened: nobody's selection. */
   private menuWord: Ends | null = null;
+  /** A press came after the menu: the next change of the selection is the person's, even to the menu's word. */
+  private pressedAfterMenu = false;
   private frame = 0;
 
   constructor(
@@ -438,8 +441,12 @@ export class Comments {
   private readonly onPointer = (event: PointerEvent): void => {
     if (!event.isTrusted) return;
     if (event.type === "pointerdown") {
-      if (event.button === 2 || event.ctrlKey) this.menuAt = event.timeStamp;
-      else this.pressed = true;
+      if (event.button === 2 || event.ctrlKey) this.onMenu(event);
+      else {
+        this.pressed = true;
+        this.menu = null;
+        this.pressedAfterMenu = this.menuWord !== null;
+      }
       return;
     }
     // A move with no button down: the release was outside, or the page kept it.
@@ -449,11 +456,13 @@ export class Comments {
   };
 
   private readonly onMenu = (event: MouseEvent): void => {
-    if (event.isTrusted) this.menuAt = event.timeStamp;
+    if (event.isTrusted) this.menu = { at: event.timeStamp, x: event.clientX, y: event.clientY };
   };
 
   private readonly onSelection = (event: Event): void => {
-    if (event.timeStamp - this.menuAt < MENU_WORD_MS) this.menuWord = ends();
+    if (this.pressedAfterMenu) this.menuWord = null;
+    this.pressedAfterMenu = false;
+    if (this.menu && event.timeStamp - this.menu.at < MENU_WORD_MS && isUnder(this.menu)) this.menuWord = ends();
     if (getSelection()?.isCollapsed !== false) this.settle(0);
     else if (!this.pressed) this.settle(SETTLE_MS);
   };
@@ -532,6 +541,14 @@ function ends(): Ends {
     selection?.focusNode ?? null,
     selection?.focusOffset ?? 0,
   ];
+}
+
+/** Whether the selection lies under a point of the view. */
+function isUnder({ x, y }: { x: number; y: number }): boolean {
+  const selection = getSelection();
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
+  const rects = selection.getRangeAt(0).getClientRects();
+  return [...rects].some((rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
 }
 
 const placeOf = (range: Range): SelectionPlace =>

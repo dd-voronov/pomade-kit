@@ -292,6 +292,29 @@ test.describe("the page in comment mode", () => {
     await page.keyboard.press("Escape");
     await expect.poll(() => host.all("mode").at(-1)?.on).toBe(false);
   });
+
+  test("a page whose own document gets the focus back does not get a key that comes before its next frame", async ({ page }) => {
+    await page.setContent(`${LISTENING}<p>Text</p><script>
+      window.focused = 0; addEventListener("focus", (event) => { if (event.target === window) focused++ }, true);
+    </script>`);
+    const host = await inject(page);
+    await enter(host);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.localName)).toBe("pomade-comments");
+    // The script's frames stop, as a page's do when it is out of sight or its window is busy: the key comes first.
+    await host.run("globalThis.heldFrame = requestAnimationFrame; requestAnimationFrame = () => 0");
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await heard(page);
+    // As Chromium does at times when a host hands the focus back: the page's document has it, not the mode's frame.
+    expect(await page.evaluate(() => (window.focus(), document.activeElement?.localName))).toBe("body");
+    await page.keyboard.press("x");
+    expect(await heard(page)).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as { focused: number }).focused)).toBe(1);
+    expect(await page.evaluate(() => document.activeElement?.localName)).toBe("pomade-comments");
+
+    await host.run("requestAnimationFrame = globalThis.heldFrame");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => host.all("mode").at(-1)?.on).toBe(false);
+  });
 });
 
 test.describe("a block", () => {
