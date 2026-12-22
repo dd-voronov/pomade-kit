@@ -12,6 +12,7 @@ import {
   CAPABILITIES,
   SHORTCUT_ACTIONS,
   STRIP_ACTIONS,
+  type AppGroupRow,
   type AppScreen,
   type AppShortcut,
   type AppTabKind,
@@ -67,6 +68,9 @@ export interface Manifest {
   outsideWorkspace?: string[];
   /** The app's screens (`screen.open`), by id, in manifest order; absent when the manifest declares none. */
   screens?: Record<string, AppScreen>;
+  /** The app's row first in every top-level group of the Projects panel (`groupRow.setCount`), its `screen`
+   *  resolved; absent when the manifest declares none. */
+  groupRow?: AppGroupRow;
 }
 
 /** One command an app ships (manifest `commands[]`, HOST-API §1). */
@@ -139,6 +143,7 @@ const KNOWN_KEYS = new Set([
   "commands",
   "outsideWorkspace",
   "screens",
+  "groupRow",
 ]);
 
 /** One invalid field. */
@@ -238,6 +243,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   const commands = m.commands === undefined ? undefined : parseCommands(m.commands, m.id, errors);
   const outsideWorkspace = m.outsideWorkspace === undefined ? undefined : parseOutsideWorkspace(m.outsideWorkspace, errors);
   const screens = m.screens === undefined ? undefined : parseScreens(m.screens, errors);
+  const groupRow = m.groupRow === undefined ? undefined : parseGroupRow(m.groupRow, screens, errors);
 
   if (errors.length > 0) return { ok: false, errors, ...errors[0]! };
 
@@ -263,6 +269,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   if (commands !== undefined) manifest.commands = commands;
   if (outsideWorkspace !== undefined) manifest.outsideWorkspace = outsideWorkspace;
   if (screens !== undefined) manifest.screens = screens;
+  if (groupRow !== undefined) manifest.groupRow = groupRow;
   const unsupportedKeys = Object.keys(m).filter((k) => !KNOWN_KEYS.has(k));
   return { ok: true, manifest, unsupportedKeys };
 }
@@ -380,6 +387,35 @@ function parseScreens(raw: unknown, errors: ManifestError[]): Record<string, App
     out[id] = { title: item.title.trim() };
   }
   return out;
+}
+
+/** `groupRow` (HOST-API §1): the app's row in every top-level group. `screen` names one of `screens`
+ *  (default the first declared); an app without screens has nothing for the row to open. Keys beyond the
+ *  known ones are ignored. */
+function parseGroupRow(raw: unknown, screens: Record<string, AppScreen> | undefined, errors: ManifestError[]): AppGroupRow | undefined {
+  if (!isObject(raw)) {
+    errors.push({ field: "groupRow", message: `"groupRow" must be an object ${received(raw)}` });
+    return undefined;
+  }
+  const before = errors.length;
+  if (typeof raw.title !== "string" || raw.title.trim() === "") {
+    errors.push({ field: "groupRow.title", message: `"groupRow.title" must be a non-empty string ${received(raw.title)}` });
+  }
+  if (raw.icon !== undefined && (typeof raw.icon !== "string" || !isInnerPath(raw.icon))) {
+    errors.push({ field: "groupRow.icon", message: `"groupRow.icon" must be a relative path inside the build folder ${received(raw.icon)}` });
+  }
+  const ids = Object.keys(screens ?? {});
+  if (raw.screen !== undefined && typeof raw.screen !== "string") {
+    errors.push({ field: "groupRow.screen", message: `"groupRow.screen" must be a screen id ${received(raw.screen)}` });
+  } else if (raw.screen === undefined && ids.length === 0) {
+    errors.push({ field: "groupRow.screen", message: '"groupRow" needs a screen for its click to open (manifest "screens")' });
+  } else if (raw.screen !== undefined && !ids.includes(raw.screen)) {
+    errors.push({ field: "groupRow.screen", message: `"groupRow.screen" must name one of "screens" ${received(raw.screen)}` });
+  }
+  if (errors.length > before) return undefined;
+  const row: AppGroupRow = { title: (raw.title as string).trim(), screen: (raw.screen as string | undefined) ?? ids[0]! };
+  if (raw.icon !== undefined) row.icon = raw.icon as string;
+  return row;
 }
 
 /** `symlinks` (HOST-API §1): workspace-relative folder patterns; a `*` segment matches any one

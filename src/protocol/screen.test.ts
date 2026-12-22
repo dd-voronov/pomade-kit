@@ -27,14 +27,21 @@ describe("screen.open params", () => {
     bad({ screen: 1 }, '"screen" must be a screen id');
     bad({ route: 7 }, '"route" must be a string');
     bad({ route: null }, '"route" must be a string');
-    bad({ key: "" }, '"key" must match ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$');
-    bad({ key: "-x" }, '"key" must match ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$');
-    bad({ key: "a".repeat(129) }, '"key" must match ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$');
-    bad({ key: 3 }, '"key" must match ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$');
+    bad({ key: "" }, '"key" must match ^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$');
+    bad({ key: ".x" }, '"key" must match ^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$');
+    bad({ key: "a b" }, '"key" must match ^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$');
+    bad({ key: "a".repeat(129) }, '"key" must match ^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$');
+    bad({ key: 3 }, '"key" must match ^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$');
   });
 
   it("a key of 128 characters is a key", () => {
     expect(checkOpenScreenParams({ key: "a".repeat(128) }, screens).ok).toBe(true);
+  });
+
+  it("every group id Pomade makes is a key: one may start with _ or -", () => {
+    for (const key of ["_V1StGXR8_Z5jdHi6B-myT", "-x", "V1StGXR8_Z5jdHi6B-myT"]) {
+      expect(checkOpenScreenParams({ key }, screens)).toEqual({ ok: true, value: { screen: "first-mate", key } });
+    }
   });
 
   it("an undeclared screen, or an app without screens, is not-found", () => {

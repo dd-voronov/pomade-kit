@@ -840,6 +840,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.pictureShows` | — (every `pictures.show`, in order: `{ paths, start }` — the paths normalized, `start` 0 when none was given) |
 | `fake.panelShows` | — (every `panel.show`, in order: `{ icon, route? }` — the icon shown, the call's or the app's first panel icon; `route` as given, absent when none) |
 | `fake.screenOpens` | — (every `screen.open`, in order: `{ screen, key?, route? }` — the screen shown, the call's or the app's first; `key` and `route` as given, absent when none) |
+| `fake.groupRowCounts` | — (the numbers the app set with `groupRow.setCount`, by top-level group id; a cleared group is absent) |
 
 **The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab`)
 opens or focuses the app's tab as Pomade does: a route that a strip icon's tab renders (an icon with
@@ -866,7 +867,8 @@ A frame opened with `attach(post, { route })` / `mountApp(fake, { src, route })`
 and `connection.navigate(route)` / `mounted.navigate(route)` sends `route.changed` as Pomade
 does. `createFakeHost({ state: { pins: ["a"] } })` seeds the app state and `fake.state` reads it back
 (a snapshot; unset keys are absent); `fake.keys` lists the forwarded keys; `fake.badges` holds the badges the app set
-(`{ board: { count: 3, urgent: true } }`; a cleared icon is absent); `fake.createTransport()` gives
+(`{ board: { count: 3, urgent: true } }`; a cleared icon is absent), `fake.groupRowCounts` the group rows'
+numbers (`{ "g-top": 3 }`); `fake.createTransport()` gives
 another frame; `createFakeHost({ hostApi: 1 })` makes the handshake reject.
 
 A frame opens as a tab from the new-tab menu by default. Open it for a strip icon or as a panel
@@ -1122,8 +1124,9 @@ await host.screen.close();                                // from the screen fra
 
 `host.screen.open({ screen?, key?, route? })` brings one of the app's screens in front. `screen` names a
 `screens` id (default the first declared; `SCREEN_ID_RE`, as a tab kind's id); none declared or an unknown
-id → `not-found`. `key` (`SCREEN_KEY_RE`, a keyed tab's rule) picks a keyed frame — one per (screen, key),
-so a screen per group; without it, the screen's one unkeyed frame. A frame is created at `route` (default
+id → `not-found`. `key` (`SCREEN_KEY_RE`: a keyed tab's rule, but it may also start with `_` or `-`, so every
+group id Pomade makes is a key) picks a keyed frame — one per (screen, key), so a screen per group; without
+it, the screen's one unkeyed frame. A frame is created at `route` (default
 `""`); a frame shown before is kept, as the user left it, while Pomade runs, and comes back as it was —
 navigated (`route.changed`) only when `route` is given and differs. The screen frame takes the keyboard.
 It stays in front until the user goes to a project — a click in the Projects panel — or a call brings
@@ -1143,6 +1146,36 @@ records each open in `fake.screenOpens` (`{ screen, key?, route? }`), shows that
 app's other screen frames are hidden, the route given reaches it as `route.changed` — and runs a screen
 frame's `onClose` after `screen.close` is answered. It keeps no layout behind the screen: tab and panel
 frames stay as they are.
+
+**The group row — the app's row in every top-level group.** An app with a screen per group (Crew's first
+mate) declares a `groupRow`: Pomade draws it first in every top-level group of the Projects panel —
+sub-groups, Ungrouped and the Workspace get none — with the app's number on it, and a click opens the
+app's `screen` keyed by the group's id, exactly as `host.screen.open({ screen, key: groupId })` would:
+
+```jsonc
+"screens": { "first-mate": { "title": "First mate" } },
+"groupRow": { "title": "First mate", "icon": "wheel.svg", "screen": "first-mate" }
+```
+
+```ts
+const { groups } = await host.project.list();
+for (const g of groups.filter((g) => g.parentId === null)) {
+  await host.groupRow.setCount({ groupId: g.id, count: waitingCards(g.id) });   // 0 clears it
+}
+```
+
+`title` (non-empty) is the row's text; `icon` (a path in the build, as a strip icon's; default the app's
+icon) is drawn in Pomade's accent; `screen` names one of `screens` (default the first) — a `groupRow`
+without a screen to open makes the manifest invalid (`"groupRow.screen"`). The row is drawn in bold accent
+text with a line under it, and with an accent border while its screen is in front. The user hides or shows
+it per group from the group's menu; that changes nothing else. `host.groupRow.setCount({ groupId, count })`
+sets the red number on the row in one top-level group, from any frame or the backend: a group that is no
+group is `not-found`, a sub-group `invalid-params`, an app without a `groupRow` `not-found`. A folded group
+shows the rows' numbers in its red bubble — also while the row is hidden — and the rest of its unread count
+as a small `+N` at the bubble's corner. Pomade clears the numbers when the app's frames reload, as it clears
+badges; the app sets them again. `checkSetGroupRowCountParams` and `groupRowGroupProblem` hold the rules;
+the fake host serves the call against its `groups` (`createFakeHost({ groups })`) and keeps the numbers in
+`fake.groupRowCounts` (`{ "g-top": 3 }`; a cleared group is absent).
 
 `skills` lists the agent skills the app ships — folders inside the build, each holding a
 `SKILL.md`; a folder's last segment is the skill's name (`SKILL_NAME_RE`, unique):
