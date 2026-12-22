@@ -14,6 +14,7 @@ import type {
 } from "./events.js";
 import type { NoticeParams, WithdrawNoticeParams } from "./notices.js";
 import type { ShowPicturesParams } from "./pictures.js";
+import type { FindByNameParams, FindByNameResult } from "./name-search.js";
 import type { AttachedTabActionPayload, SessionRef } from "./attach.js";
 import type { LiveAgentState } from "./agent-sessions.js";
 import type {
@@ -699,6 +700,7 @@ export interface HostMethods {
   "files.removeSymlink": { params: RemoveSymlinkParams; result: Record<string, never> };
   "files.pickFolder": { params: PickFolderParams; result: PickFolderResult };
   "files.pickFile": { params: PickFileParams; result: PickFileResult };
+  "files.findByName": { params: FindByNameParams; result: FindByNameResult };
   "state.get": { params: StateGetParams; result: StateGetResult };
   "state.set": { params: StateSetParams; result: Record<string, never> };
   "tabs.openApp": { params: OpenAppParams; result: Record<string, never> };
@@ -770,6 +772,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "files.removeSymlink": "files.symlink",
   "files.pickFolder": "files.read",
   "files.pickFile": "files.read",
+  "files.findByName": "files.read",
   "state.get": null,
   "state.set": null,
   "tabs.openApp": null,

@@ -6,7 +6,12 @@ import {
   checkOpenAppParams,
   checkSessionRef,
   checkWebLink,
+  checkFindByNameParams,
   isInside,
+  nameScope,
+  nameWordMatches,
+  parseNameWord,
+  rankNameMatches,
   isMarkdownPath,
   readFrontmatter,
   jsonProblem,
@@ -31,6 +36,7 @@ import {
   type ProjectRef,
   type SessionRef,
   type JsonValue,
+  type WordMatches,
 } from "../protocol/index.js";
 import { booleanParam, CallError, entryParam, pathParam, requestPath, requireAllowedTarget, stringParam, type Obj } from "./params.js";
 import type { Workspace } from "./workspace.js";
@@ -315,6 +321,33 @@ export function dispatchReveal(ctx: DataContext, p: Obj): unknown {
   ctx.activate(shown);
   ctx.reveals.push({ projectId: shown, path });
   return {};
+}
+
+/** `files.findByName` (`files.read`, pomade:T-400): each word matched against every entry of the workspace the
+ *  index would hold (the tree's ignored items and `.pomade` left out), ranked nearest first from the target
+ *  project — the frame's own (the active project) by default. */
+export function dispatchFindByName(ctx: DataContext, p: Obj): unknown {
+  const checked = checkFindByNameParams(p);
+  if (!checked.ok) throw new CallError("invalid-params", checked.message);
+  const { words, projectId, within } = checked.value;
+  const project = ctx.project(projectId);
+  const roots = within?.map((id) => ctx.project(id).root);
+  const list = ctx.listProjects();
+  const scope = nameScope(project.id, list.projects, list.groups);
+  const entries = ctx.workspace.list("", true, false).filter((e) => roots === undefined || roots.some((r) => isInside(e.path, r)));
+  const results: WordMatches[] = words.map((word) => {
+    const parsed = parseNameWord(word);
+    if (parsed === null) return { word, matches: [], more: false };
+    const hits = entries.filter((e) => nameWordMatches(parsed, e.path, e.kind));
+    const kinds = new Map(hits.map((e) => [e.path, e.kind] as const));
+    const ranked = rankNameMatches(
+      hits.map((e) => e.path),
+      parsed,
+      scope,
+    );
+    return { word, matches: ranked.matches.map((m) => ({ path: m.path, kind: kinds.get(m.path) ?? "file", level: m.level })), more: ranked.more };
+  });
+  return { results };
 }
 
 /** The tab methods of pomade:E-030. */

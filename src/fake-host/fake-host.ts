@@ -74,6 +74,7 @@ import type { Transport } from "../sdk/transport.js";
 import {
   dispatchFileWrite,
   dispatchPick,
+  dispatchFindByName,
   dispatchProjects,
   dispatchReveal,
   dispatchSymlinks,
@@ -299,6 +300,7 @@ interface AppTabRecord extends FakeAppTab {
 /** Calls whose project is optional and, for a socket client, defaults to the Workspace scope (HOST-API §3 "Socket"). */
 const WORKSPACE_DEFAULT_METHODS: readonly string[] = [
   "files.reveal",
+  "files.findByName",
   "git.reveal",
   "tabs.openFile",
   "tabs.openTerminal",
@@ -1134,6 +1136,8 @@ export class FakeHost {
       case "files.pickFolder":
       case "files.pickFile":
         return dispatchPick(this.data, method, params);
+      case "files.findByName":
+        return dispatchFindByName(this.data, params);
       case "state.get": {
         const bad = checkStateKey(params.key);
         if (bad) throw new CallError("invalid-params", bad);

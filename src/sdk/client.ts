@@ -49,6 +49,8 @@ import {
   type RemoveSymlinkParams,
   type SymlinkParams,
   type PickFileParams,
+  type FindByNameParams,
+  type WordMatches,
   type PickFileResult,
   type PickFolderParams,
   type PickFolderResult,
@@ -212,6 +214,10 @@ export interface HostClient {
     pickFolder(params?: PickFolderParams): Promise<PickFolderResult>;
     /** Ask the user for a file, optionally under a folder and of given extensions; `path: null` = cancelled. */
     pickFile(params?: PickFileParams): Promise<PickFileResult>;
+    /** Look up file and folder names (or partial paths) in one call (`files.read`): one answer per word, in order,
+     *  each with at most `FIND_BY_NAME_MAX` workspace paths, nearest first — inside `projectId`'s folder (default the
+     *  frame's own project), then its group's projects, then the workspace; every match says its level. */
+    findByName(params: FindByNameParams): Promise<WordMatches[]>;
   };
   readonly strip: {
     /** Badge one of the app's own strip icons; `count: 0` clears it, `urgent: true` paints it red. */
@@ -573,6 +579,10 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       },
       pickFolder: (params = {}) => call("files.pickFolder", params),
       pickFile: (params = {}) => call("files.pickFile", params),
+      async findByName(params) {
+        const { results } = await call("files.findByName", params);
+        return results;
+      },
     },
     strip: {
       async setBadge(params) {
