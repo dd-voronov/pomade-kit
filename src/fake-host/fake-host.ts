@@ -868,6 +868,13 @@ export class FakeHost {
     this.agentTabModel.setDraft(tabId, draft);
   }
 
+  /** Work the agent's turn started (a shell left running) still goes (`true`), or has ended: while its
+   *  agent is idle, `agentTabs.close` answers `working` unless the app passes `endBackgroundWork: true`,
+   *  and `agentTabs.interrupt` answers `idle`. No event, as in Pomade (the state stays `idle`). */
+  setAgentBackgroundWork(tabId: string, running: boolean): void {
+    this.agentTabModel.setBackgroundWork(tabId, running);
+  }
+
   /** The user renames an agent tab: `agentTab.changed` with `titleSource: "user"`. */
   renameAgentTab(tabId: string, title: string): void {
     this.agentTabModel.rename(tabId, title);

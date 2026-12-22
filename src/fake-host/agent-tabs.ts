@@ -57,7 +57,7 @@ export interface FakeOpenedAgentTab {
   sessionId?: string;
   /** Present when the app asked for it: the tab did not come to the front. */
   background?: true;
-  /** Launch only. Present when the app marked the tab a crewmate. */
+  /** Present when the app marked the tab a crewmate (`launch`, or a `resume` that opened it). */
   crewmate?: true;
 }
 
@@ -115,6 +115,8 @@ export class FakeAgentTabs {
   /** Every tab whose turn the app interrupted (`agentTabs.interrupt`), in order. */
   readonly interrupted: string[] = [];
   private readonly drafts = new Set<string>();
+  /** Tabs whose agent has background work going (`setBackgroundWork`). */
+  private readonly backgroundWork = new Set<string>();
   /** Tabs whose interrupt answers a set refusal (`refuseInterrupt`). */
   private readonly interruptRefusals = new Map<string, "needs-you" | "working">();
   /** The tabs the app opened, seeded ones included: the ones it may close. */
@@ -271,7 +273,9 @@ export class FakeAgentTabs {
         };
       }
       case "agentTabs.resume": {
-        const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; background?: true };
+        const p = parsed.params as {
+          agentId: string; sessionId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; background?: true; crewmate?: true;
+        };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
         this.offered(this.ctx.project(p.projectId), agent.id);
@@ -300,6 +304,7 @@ export class FakeAgentTabs {
             ...(p.effort !== undefined ? { effort: p.effort } : {}),
             sessionId: p.sessionId,
             ...(p.background ? { background: true } : {}),
+            ...(p.crewmate ? { crewmate: true } : {}),
           }),
         };
       }
@@ -311,8 +316,8 @@ export class FakeAgentTabs {
         return { sent: true };
       }
       case "agentTabs.close": {
-        const { tabId } = parsed.params as { tabId: string };
-        const reason = this.closeRefusal(tabId);
+        const { tabId, endBackgroundWork } = parsed.params as { tabId: string; endBackgroundWork?: true };
+        const reason = this.closeRefusal(tabId, endBackgroundWork === true);
         if (reason !== null) return { closed: false, reason };
         this.close(tabId);
         this.closed.push(tabId);
@@ -331,15 +336,17 @@ export class FakeAgentTabs {
   }
 
   /** Why the app may not close the tab `tabId` now, in Pomade's order; `null`: it may. An agent that
-   *  has exited closes whatever its last state said. */
-  private closeRefusal(tabId: string): AgentTabCloseRefusal | null {
+   *  has exited closes whatever its last state said; an idle one with background work only when the app
+   *  asked to end that work. */
+  private closeRefusal(tabId: string, endBackgroundWork: boolean): AgentTabCloseRefusal | null {
     const tab = this.tabs.find((t) => t.tabId === tabId);
     if (!tab) return "unknown-tab";
     if (!this.mine.has(tabId)) return "not-yours";
     if (tab.state === "exited") return null;
     if (tab.state === "working") return "working";
     if (tab.state === "needs-you") return "needs-you";
-    return this.drafts.has(tabId) ? "draft" : null;
+    if (this.drafts.has(tabId)) return "draft";
+    return this.backgroundWork.has(tabId) && !endBackgroundWork ? "working" : null;
   }
 
   /** Why the app may not interrupt the tab `tabId` now, in Pomade's order; `null`: it may. A tab whose
@@ -377,7 +384,6 @@ export class FakeAgentTabs {
     this.change(this.require(tabId), patch, cause);
   }
 
-  /** The person has unsent text in the agent's input box, or it is gone again. */
   /** The tab's interrupts answer `reason` until set back to `null`: `needs-you` — its agent waits at a
    *  prompt outside a turn (folder trust, consent); `working` — its turn does not end in time. */
   refuseInterrupt(tabId: string, reason: "needs-you" | "working" | null): void {
@@ -386,10 +392,18 @@ export class FakeAgentTabs {
     else this.interruptRefusals.set(tab.tabId, reason);
   }
 
+  /** The person has unsent text in the agent's input box, or it is gone again. */
   setDraft(tabId: string, draft: boolean): void {
     const tab = this.require(tabId);
     if (draft) this.drafts.add(tab.tabId);
     else this.drafts.delete(tab.tabId);
+  }
+
+  /** Work the agent's turn started (a shell left running) goes on after the turn, or has ended. */
+  setBackgroundWork(tabId: string, running: boolean): void {
+    const tab = this.require(tabId);
+    if (running) this.backgroundWork.add(tab.tabId);
+    else this.backgroundWork.delete(tab.tabId);
   }
 
   /** The tab closes (or its agent hands the shell back): it leaves the list. */
@@ -398,6 +412,7 @@ export class FakeAgentTabs {
     this.tabs.splice(this.tabs.indexOf(tab), 1);
     this.mine.delete(tabId);
     this.drafts.delete(tabId);
+    this.backgroundWork.delete(tabId);
     this.interruptRefusals.delete(tabId);
     this.ctx.publish({ tab: { ...tab, state }, changes: ["closed"] });
   }

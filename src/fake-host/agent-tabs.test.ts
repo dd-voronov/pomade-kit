@@ -135,6 +135,17 @@ describe("agent tabs in the fake host", () => {
     expect(fake.openedAgentTabs).toHaveLength(2);
   });
 
+  it("resume records a crewmate the app marked on the tab it opens; a bound tab is returned as it is", async () => {
+    const { host, fake } = await client({
+      sessions: [{ agentId: "claude", sessionId: "s-a" }, { agentId: "claude", sessionId: "s-b" }],
+      agentTabs: [{ tabId: "bound", projectId: "p-alpha", agentId: "claude", sessionId: "s-b" }],
+    });
+    const a = await host.agentTabs.resume({ agentId: "claude", sessionId: "s-a", crewmate: true, background: true });
+    expect(await host.agentTabs.resume({ agentId: "claude", sessionId: "s-b", crewmate: true, background: true })).toEqual({ tabId: "bound" });
+    expect(fake.openedAgentTabs.map((t) => [t.tabId, t.crewmate])).toEqual([[a.tabId, true]]);
+    expect(await codeOf(host.agentTabs.resume({ agentId: "claude", sessionId: "s-a", crewmate: 1 as unknown as boolean }))).toBe("invalid-params");
+  });
+
   it("launch records the effort the app named, trimmed, beside the model", async () => {
     const { host, fake } = await client();
     await host.agentTabs.launch({ agentId: "claude", model: "opus", effort: " max " });
@@ -400,6 +411,36 @@ describe("agent tabs in the fake host", () => {
     fake.setAgentDraft("mine", false);
     expect(await host.agentTabs.close("mine")).toEqual({ closed: true });
     expect(fake.activeProject.id).toBe("p-alpha");
+  });
+
+  it("close with endBackgroundWork ends an idle agent whose background work still goes; without it, or on a turn, a wait or a draft, it is refused", async () => {
+    const { host, fake } = await client({ agentTabs: [{ tabId: "mine", projectId: "p-alpha", agentId: "claude", openedByApp: true }] });
+    fake.setAgentBackgroundWork("mine", true);
+    expect(await host.agentTabs.close("mine")).toEqual({ closed: false, reason: "working" });
+    expect(await host.agentTabs.close("mine", { endBackgroundWork: false })).toEqual({ closed: false, reason: "working" });
+    expect(await host.agentTabs.interrupt("mine")).toEqual({ interrupted: false, reason: "idle" });
+    fake.updateAgentTab("mine", { state: "working" });
+    expect(await host.agentTabs.close("mine", { endBackgroundWork: true })).toEqual({ closed: false, reason: "working" });
+    fake.updateAgentTab("mine", { state: "needs-you" });
+    expect(await host.agentTabs.close("mine", { endBackgroundWork: true })).toEqual({ closed: false, reason: "needs-you" });
+    fake.updateAgentTab("mine", { state: "idle" });
+    fake.setAgentDraft("mine", true);
+    expect(await host.agentTabs.close("mine", { endBackgroundWork: true })).toEqual({ closed: false, reason: "draft" });
+    expect(fake.closedAgentTabs).toEqual([]);
+    fake.setAgentDraft("mine", false);
+    expect(await host.agentTabs.close("mine", { endBackgroundWork: true })).toEqual({ closed: true });
+    expect(fake.closedAgentTabs).toEqual(["mine"]);
+  });
+
+  it("background work that has ended no longer holds a close; endBackgroundWork on an agent without any closes it as a plain close does", async () => {
+    const { host, fake } = await client({});
+    const { tabId: a } = await host.agentTabs.launch({ agentId: "claude", background: true });
+    const { tabId: b } = await host.agentTabs.launch({ agentId: "claude", background: true });
+    fake.setAgentBackgroundWork(a, true);
+    fake.setAgentBackgroundWork(a, false);
+    expect(await host.agentTabs.close(a)).toEqual({ closed: true });
+    expect(await host.agentTabs.close(b, { endBackgroundWork: true })).toEqual({ closed: true });
+    expect(await codeOf(host.agentTabs.close("x", { endBackgroundWork: "yes" as unknown as boolean }))).toBe("invalid-params");
   });
 
   it("close of a bound session's tab that resume only returned stays not-yours", async () => {

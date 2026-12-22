@@ -109,6 +109,28 @@ describe("agentTabs params", () => {
     }
   });
 
+  it("crewmate: true is kept on resume too, false dropped, anything else refused", () => {
+    const resume = { agentId: "claude", sessionId: "s1" };
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, crewmate: true })).toEqual({ ok: true, params: { ...resume, crewmate: true } });
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, crewmate: false })).toEqual({ ok: true, params: resume });
+    for (const crewmate of ["true", 1, null]) {
+      expect(parseAgentTabsParams("agentTabs.resume", { ...resume, crewmate })).toMatchObject({ ok: false, error: { code: "invalid-params", message: '"crewmate" must be a boolean' } });
+    }
+  });
+
+  it("endBackgroundWork: true is kept on close, false is the default and dropped, anything else is refused; interrupt takes none", () => {
+    expect(parseAgentTabsParams("agentTabs.close", { tabId: "t1", endBackgroundWork: true })).toEqual({ ok: true, params: { tabId: "t1", endBackgroundWork: true } });
+    expect(parseAgentTabsParams("agentTabs.close", { tabId: "t1", endBackgroundWork: false })).toEqual({ ok: true, params: { tabId: "t1" } });
+    expect(parseAgentTabsParams("agentTabs.close", { tabId: "t1" })).toEqual({ ok: true, params: { tabId: "t1" } });
+    for (const endBackgroundWork of ["true", 1, 0, null, {}, []]) {
+      expect(parseAgentTabsParams("agentTabs.close", { tabId: "t1", endBackgroundWork })).toMatchObject({
+        ok: false,
+        error: { code: "invalid-params", message: '"endBackgroundWork" must be a boolean' },
+      });
+    }
+    expect(parseAgentTabsParams("agentTabs.interrupt", { tabId: "t1", endBackgroundWork: true })).toEqual({ ok: true, params: { tabId: "t1" } });
+  });
+
   it("cwd: a worktree folder under .pomade is accepted, any other path there is refused", () => {
     const calls = (cwd: string) => [
       parseAgentTabsParams("agentTabs.launch", { agentId: "claude", cwd }),

@@ -510,7 +510,9 @@ to its project's unread count in the Projects panel (nor to a folded group's). W
 Pomade while crewmates are working, the quit confirmation says how many are at work. In Pomade the tab
 keeps the mark while its agent runs, a revive after a restart included; when the agent hands the shell
 back the tab is a terminal again and the mark goes. Anything but a boolean is `invalid-params`; `false`
-is the default. The fake host keeps it in `openedAgentTabs` (`crewmate: true`).
+is the default. `resume` takes it too, for the tab it opens: a crewmate resumed into a new tab stays one; a live tab
+already bound to the session is returned as it is, marked or not. The fake host keeps it in `openedAgentTabs`
+(`crewmate: true`).
 
 **`sendText`** submits a text to an agent that runs (pomade:T-382, `agentTabs.write`), in any project,
 without showing its tab:
@@ -546,6 +548,20 @@ it), `working` (on a turn, work its turn started still runs, or not settled yet 
 An agent that has exited closes at once. For `working` and `needs-you`, try again on `agentTab.changed`
 with `state: "idle"`; no event says a draft is gone. In the fake host the app's own `launch` and `resume` tabs are its own, a seed with
 `openedByApp: true` is too, and `closedAgentTabs` lists what it closed.
+
+**`endBackgroundWork: true`** on `close` (pomade:T-406) closes an agent whose turn is over but whose background
+work still goes — a shell its turn left running, which Claude Code counts in its footer ("· 1 shell") — and
+ends that work with it; without it such an agent is refused `working`, and its `state` is `idle` all along, so
+no `agentTab.changed` says when the work ends:
+
+```ts
+const r = await host.agentTabs.interrupt(tabId);   // a stop: the turn ends…
+if (r.interrupted || r.reason === "idle") await host.agentTabs.close(tabId, { endBackgroundWork: true });   // …then the agent, its shells too
+```
+
+A turn that still runs is refused `working` all the same, and a wait, a draft and another's tab as without the
+option. Claude Code ends its background shells when its tab closes (a `nohup` one too, 2.1.356). In the fake
+host `setAgentBackgroundWork(tabId, true)` gives an idle agent such work.
 
 **`interrupt`** ends the current turn of the agent in a tab the app opened (pomade:T-399, `agentTabs.write`);
 the agent and its tab stay — for an app that stops what an agent it started is doing:
@@ -829,6 +845,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened (a tab opened with `background: true` has `background: true` there and does not switch the active project; a launch or resume with a `model` or an `effort` has it there). A folder under `.pomade/worktrees` counts as a worktree when it, or a folder above it, holds a `.git` file |
 | `fake.dropAgentPrompt(tabId)` | `agentTab.promptDropped` for the tab: its background launch's prompt was not handed over; the tab stays |
 | `fake.setAgentDraft(tabId, draft)` | — (the person has unsent text in the agent's input box, or it is gone: `agentTabs.sendText` and `agentTabs.close` answer `draft` meanwhile). `fake.sentAgentTexts` lists every text sent, `{ tabId, text }`; `fake.closedAgentTabs` every tab the app closed |
+| `fake.setAgentBackgroundWork(tabId, running)` | — (work the agent's turn started, a shell left running, still goes, or has ended: while the agent is idle `agentTabs.close` answers `working` unless the app passes `endBackgroundWork: true`, and `agentTabs.interrupt` answers `idle`) |
 | `fake.refuseAgentInterrupt(tabId, reason)` | — (the tab's `agentTabs.interrupt` answers `reason` until set back to `null`: `"needs-you"`, its agent waits at a prompt outside a turn; `"working"`, its turn does not end in time). `fake.interruptedAgentTabs` lists every tab whose turn the app interrupted |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |
 | `fake.subscribeAs(appId, name, heard?)` | — (another app subscribes to this app's event `name`: `hasSubscribers` turns true and `events.subscribersChanged` fires; what it hears is pushed to `heard`; returns its unsubscribe). `fake.published` lists every `events.publish` (`{ name, payload }`), `fake.subscriptions` the names the frames subscribe to |
@@ -1585,7 +1602,8 @@ pty.onExit(() => agent.dispose());
   going on by itself when the shell ends — of claude 2.1.332 asking with its question form, of
   claude 2.1.356 and codex-cli 0.153.2 interrupted with Esc while working, at a permission or
   question prompt, with a queued message, a draft, and (claude) a message not yet answered that
-  comes back into the input box (`*-interrupt-*`), and
+  comes back into the input box (`*-interrupt-*`), of claude 2.1.356 typed into an interactive zsh resting
+  with a background shell until its pty is killed (`claude-background-close`), and
   Runner's pty log of claude's consent screen (`src/scanners/fixtures/`, provenance in each
   file), replay in the unit suite with their recorded timing (`claude-background-exit`'s,
   `claude-question-form`'s and `claude-bypass-consent`'s are reconstructed, as their provenance
