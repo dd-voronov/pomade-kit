@@ -813,8 +813,13 @@ export class FakeHost {
     return structuredClone(this.agentTabModel.sent);
   }
 
+  /** Every agent tab the app closed (`agentTabs.close`), in order. */
+  get closedAgentTabs(): string[] {
+    return [...this.agentTabModel.closed];
+  }
+
   /** The person has unsent text in the agent's input box that cannot be set aside (`true`), or it is
-   *  gone again: `agentTabs.sendText` answers `draft` meanwhile. No event, as in Pomade. */
+   *  gone again: `agentTabs.sendText` and `agentTabs.close` answer `draft` meanwhile. No event, as in Pomade. */
   setAgentDraft(tabId: string, draft: boolean): void {
     this.agentTabModel.setDraft(tabId, draft);
   }
@@ -1306,6 +1311,7 @@ export class FakeHost {
       case "agentTabs.launch":
       case "agentTabs.resume":
       case "agentTabs.sendText":
+      case "agentTabs.close":
         return this.agentTabModel.dispatch(method, scoped);
       case "api.serve": {
         const methods = this.manifest.api ?? [];

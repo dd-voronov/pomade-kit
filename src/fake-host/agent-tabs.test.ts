@@ -223,11 +223,57 @@ describe("agent tabs in the fake host", () => {
     expect(fake.sentAgentTexts).toEqual([]);
   });
 
+  it("close ends a tab the app launched or resumed into a new tab: it leaves the list with a closed change", async () => {
+    const { host, fake } = await client({ sessions: [{ agentId: "claude", sessionId: "s-old" }] });
+    const heard = await changes(host);
+    const { tabId: launched } = await host.agentTabs.launch({ agentId: "claude", background: true });
+    const { tabId: resumed } = await host.agentTabs.resume({ agentId: "claude", sessionId: "s-old", background: true });
+    fake.updateAgentTab(resumed, { state: "exited" });
+    expect(await host.agentTabs.close(launched)).toEqual({ closed: true });
+    expect(await host.agentTabs.close(resumed)).toEqual({ closed: true });
+    expect(fake.agentTabs).toEqual([]);
+    expect(fake.closedAgentTabs).toEqual([launched, resumed]);
+    expect(heard.filter((c) => c.changes.includes("closed")).map((c) => [c.tab.tabId, c.tab.state])).toEqual([
+      [launched, "exited"],
+      [resumed, "exited"],
+    ]);
+    expect(await host.agentTabs.close(launched)).toEqual({ closed: false, reason: "unknown-tab" });
+  });
+
+  it("close refuses the person's tab, a seeded tab the app did not open, and an agent that works, waits or holds a draft", async () => {
+    const { host, fake } = await client({
+      agentTabs: [
+        { tabId: "theirs", projectId: "p-alpha", agentId: "claude" },
+        { tabId: "mine", projectId: "p-beta", agentId: "claude", state: "working", openedByApp: true },
+      ],
+    });
+    expect(await host.agentTabs.close("theirs")).toEqual({ closed: false, reason: "not-yours" });
+    expect(await host.agentTabs.close("nope")).toEqual({ closed: false, reason: "unknown-tab" });
+    expect(await host.agentTabs.close("mine")).toEqual({ closed: false, reason: "working" });
+    fake.updateAgentTab("mine", { state: "needs-you" });
+    expect(await host.agentTabs.close("mine")).toEqual({ closed: false, reason: "needs-you" });
+    fake.updateAgentTab("mine", { state: "idle" });
+    fake.setAgentDraft("mine", true);
+    expect(await host.agentTabs.close("mine")).toEqual({ closed: false, reason: "draft" });
+    expect(fake.agentTabs.map((t) => t.tabId)).toEqual(["theirs", "mine"]);
+    expect(fake.closedAgentTabs).toEqual([]);
+    fake.setAgentDraft("mine", false);
+    expect(await host.agentTabs.close("mine")).toEqual({ closed: true });
+    expect(fake.activeProject.id).toBe("p-alpha");
+  });
+
+  it("close of a bound session's tab that resume only returned stays not-yours", async () => {
+    const { host } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-alpha", agentId: "claude", sessionId: "s1" }] });
+    expect(await host.agentTabs.resume({ agentId: "claude", sessionId: "s1", background: true })).toEqual({ tabId: "t1" });
+    expect(await host.agentTabs.close("t1")).toEqual({ closed: false, reason: "not-yours" });
+  });
+
   it("needs its capabilities", async () => {
     const { host } = await client({}, { ...MANIFEST, capabilities: [] });
     expect(await codeOf(host.agentTabs.list())).toBe("capability-denied");
     expect(await codeOf(host.agentTabs.setTitle("t", "x"))).toBe("capability-denied");
     expect(await codeOf(host.agentTabs.sendText({ tabId: "t", text: "x" }))).toBe("capability-denied");
+    expect(await codeOf(host.agentTabs.close("t"))).toBe("capability-denied");
     expect(await codeOf(host.agentTabs.launch({ agentId: "claude" }))).toBe("capability-denied");
   });
 });

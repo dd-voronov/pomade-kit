@@ -1,7 +1,7 @@
 // The fake host's agent tabs (HOST-API §4 `agentTabs`, pomade:E-033): tabs seeded by the test or
 // opened by the app, the same params checks as Pomade, and `agentTab.changed` on every change —
 // the app's own calls and the user's actions a test plays (`renameAgentTab`, `updateAgentTab`,
-// `closeAgentTab`).
+// `closeAgentTab`). The app may close only the tabs it opened, as in Pomade.
 
 import {
   DEFAULT_AGENT_MODE,
@@ -12,6 +12,7 @@ import {
   providerModes,
   type AgentTabChange,
   type AgentTabChangedPayload,
+  type AgentTabCloseRefusal,
   type AgentTabInfo,
   type AgentTabSendRefusal,
   type AgentTabSessionCause,
@@ -24,8 +25,9 @@ import {
 import { CallError } from "./params.js";
 import type { Workspace } from "./workspace.js";
 
-/** An agent tab a test seeds (`FakeHostOptions.agentTabs`); unset fields take a fresh tab's values. */
-export type FakeAgentTabSeed = Pick<AgentTabInfo, "tabId" | "projectId" | "agentId"> & Partial<AgentTabInfo>;
+/** An agent tab a test seeds (`FakeHostOptions.agentTabs`); unset fields take a fresh tab's values.
+ *  `openedByApp`: the app opened it (a launch or resume before the test began), so it may close it. */
+export type FakeAgentTabSeed = Pick<AgentTabInfo, "tabId" | "projectId" | "agentId"> & Partial<AgentTabInfo> & { openedByApp?: boolean };
 
 /** A session `agentTabs.resume` can find (`FakeHostOptions.sessions`). */
 export interface FakeSession {
@@ -96,7 +98,11 @@ export class FakeAgentTabs {
   readonly focused: string[] = [];
   /** Every text the app submitted to an agent (`agentTabs.sendText`), in order. */
   readonly sent: FakeSentAgentText[] = [];
+  /** Every tab the app closed (`agentTabs.close`), in order. */
+  readonly closed: string[] = [];
   private readonly drafts = new Set<string>();
+  /** The tabs the app opened, seeded ones included: the ones it may close. */
+  private readonly mine = new Set<string>();
   private readonly tabs: AgentTabInfo[] = [];
   private nextId = 1;
 
@@ -106,9 +112,10 @@ export class FakeAgentTabs {
     private readonly sessions: readonly FakeSession[],
     seeds: readonly FakeAgentTabSeed[],
   ) {
-    for (const seed of seeds) {
+    for (const { openedByApp, ...seed } of seeds) {
       if (this.tabs.some((t) => t.tabId === seed.tabId)) throw new Error(`fake host: agent tab ${JSON.stringify(seed.tabId)} seeded twice`);
       this.tabs.push({ ...this.fresh(seed.agentId, seed.projectId, seed.tabId, null), ...seed });
+      if (openedByApp === true) this.mine.add(seed.tabId);
     }
   }
 
@@ -183,6 +190,7 @@ export class FakeAgentTabs {
     const tabId = `agent-tab-${this.nextId++}`;
     const tab = { ...this.fresh(record.agentId, record.projectId, tabId, this.absolute(record.cwd)), sessionId: record.sessionId ?? null };
     this.tabs.push(tab);
+    this.mine.add(tabId);
     this.opened.push({ kind: "agent", tabId, ...record });
     if (!record.background) this.ctx.activate(record.projectId);
     this.ctx.publish({ tab: { ...tab }, changes: ["opened"] });
@@ -251,7 +259,27 @@ export class FakeAgentTabs {
         this.sent.push({ tabId: p.tabId, text: p.text });
         return { sent: true };
       }
+      case "agentTabs.close": {
+        const { tabId } = parsed.params as { tabId: string };
+        const reason = this.closeRefusal(tabId);
+        if (reason !== null) return { closed: false, reason };
+        this.close(tabId);
+        this.closed.push(tabId);
+        return { closed: true };
+      }
     }
+  }
+
+  /** Why the app may not close the tab `tabId` now, in Pomade's order; `null`: it may. An agent that
+   *  has exited closes whatever its last state said. */
+  private closeRefusal(tabId: string): AgentTabCloseRefusal | null {
+    const tab = this.tabs.find((t) => t.tabId === tabId);
+    if (!tab) return "unknown-tab";
+    if (!this.mine.has(tabId)) return "not-yours";
+    if (tab.state === "exited") return null;
+    if (tab.state === "working") return "working";
+    if (tab.state === "needs-you") return "needs-you";
+    return this.drafts.has(tabId) ? "draft" : null;
   }
 
   /** Why a text cannot go into `tab` now, in Pomade's order; `null`: it can. */
@@ -289,6 +317,8 @@ export class FakeAgentTabs {
   close(tabId: string, state: AgentTabState = "exited"): void {
     const tab = this.require(tabId);
     this.tabs.splice(this.tabs.indexOf(tab), 1);
+    this.mine.delete(tabId);
+    this.drafts.delete(tabId);
     this.ctx.publish({ tab: { ...tab, state }, changes: ["closed"] });
   }
 

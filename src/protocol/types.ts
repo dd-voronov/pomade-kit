@@ -18,6 +18,8 @@ import type { AttachedTabActionPayload, SessionRef } from "./attach.js";
 import type { LiveAgentState } from "./agent-sessions.js";
 import type {
   AgentTabChangedPayload,
+  AgentTabsCloseParams,
+  AgentTabsCloseResult,
   AgentTabsFocusParams,
   AgentTabsLaunchParams,
   AgentTabsListParams,
@@ -715,6 +717,7 @@ export interface HostMethods {
   "agentTabs.launch": { params: AgentTabsLaunchParams; result: AgentTabsOpenResult };
   "agentTabs.resume": { params: AgentTabsResumeParams; result: AgentTabsOpenResult };
   "agentTabs.sendText": { params: AgentTabsSendTextParams; result: AgentTabsSendTextResult };
+  "agentTabs.close": { params: AgentTabsCloseParams; result: AgentTabsCloseResult };
 }
 export type MethodName = keyof HostMethods;
 export type MethodParams<M extends MethodName> = HostMethods[M]["params"];
@@ -784,6 +787,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "agentTabs.launch": "tabs.open",
   "agentTabs.resume": "tabs.open",
   "agentTabs.sendText": "agentTabs.write",
+  "agentTabs.close": "agentTabs.write",
 };
 
 export const METHOD_NAMES = Object.keys(METHOD_CAPABILITY) as MethodName[];
