@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   answerCard,
   type Card,
+  CARD_REPLY_MAX_CHARS,
   cardFileText,
   cardIndexEntry,
   type CardOwner,
@@ -139,6 +140,50 @@ describe("answering and withdrawing", () => {
     const note: SavedCard = { ...open, card: { ...card, actions: [] } };
     expect(answerCard(note, { button: "note-done", revision: 2, at: 3000 })).toMatchObject({ saved: { answered: { button: { id: "note-done", label: "Got it" } } } });
     expect(answerCard(open, { button: "note-done", revision: 2, at: 3000 })).toMatchObject({ ok: false, problem: "no-such-button" });
+  });
+
+  it("saves a note's button as it reads: Done when its press closes the task, Got it otherwise", () => {
+    const noteDone = { label: "Hecho", restWords: "Closes the task", closesTask: true };
+    const note = (over: Partial<Card>): SavedCard => ({ ...open, card: { ...card, actions: [], ...over } });
+    const labelOf = (saved: SavedCard): unknown => {
+      const made = answerCard(saved, { button: "note-done", revision: 2, at: 3000 });
+      return made.ok && made.saved.state === "answered" ? made.saved.answered.button : made;
+    };
+    expect(labelOf(note({ noteDone }))).toEqual({ id: "note-done", label: "Done" });
+    expect(labelOf(note({ noteDone: { ...noteDone, label: "Got it", closesTask: false } }))).toEqual({ id: "note-done", label: "Got it" });
+    expect(labelOf(note({}))).toEqual({ id: "note-done", label: "Got it" });
+  });
+
+  it("bounds the words and each written-in answer at CARD_REPLY_MAX_CHARS, and says which is over", () => {
+    const fits = "w".repeat(CARD_REPLY_MAX_CHARS);
+    const answer = (written: string) => ({ name: "bags", values: [], changed: true, written });
+    const made = answerCard(open, { button: "buy", revision: 2, words: ` ${fits} `, answers: [answer(fits)], at: 3000 });
+    expect(made).toMatchObject({ ok: true, saved: { answered: { words: fits, answers: [{ written: fits }] } } });
+    if (made.ok) expect(parseCardFile(cardFileText(made.saved))).toMatchObject({ status: "ok" });
+    expect(answerCard(open, { button: "buy", revision: 2, words: `${fits}w`, at: 3000 })).toEqual({
+      ok: false,
+      problem: "too-long",
+      message: "The words are 4,001 characters, over the 4,000-character limit of an answer. Shorten them and send the answer again.",
+    });
+    const over = [answer("Two."), { ...answer(`${fits}w`), name: "brand" }];
+    expect(answerCard(open, { button: "buy", revision: 2, answers: over, at: 3000 })).toEqual({
+      ok: false,
+      problem: "too-long",
+      message:
+        'The words written in for "brand" are 4,001 characters, over the 4,000-character limit of an answer. Shorten them and send the answer again.',
+    });
+  });
+
+  it.each([
+    ["a question's name over 200 characters", [{ name: "n".repeat(201), values: [], changed: true }], "answers[0].name is 201 characters, and at most 200 characters pass."],
+    ["a value over 16,384 characters", [{ name: "bags", values: ["v".repeat(16_385)], changed: true }], "answers[0].values[0] is 16,385 characters, and at most 16,384 characters pass."],
+    ["more than 256 answers", Array.from({ length: 257 }, (_, at) => ({ name: `q${at}`, values: [], changed: false })), "answers has 257 items, and at most 256 items pass."],
+  ])("refuses %s, in words that say what to correct", (_what, answers, why) => {
+    expect(answerCard(open, { button: "buy", revision: 2, answers, at: 3000 })).toEqual({
+      ok: false,
+      problem: "invalid-answer",
+      message: `The answers are not ones a card keeps: ${why} Correct them and send the answer again.`,
+    });
   });
 
   it("refuses an older revision, an unknown button and a card that is not open", () => {

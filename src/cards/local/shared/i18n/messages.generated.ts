@@ -2,6 +2,7 @@
 // its message catalog in ten languages. It holds the messages the ported code reads, in English;
 // ported.test.ts holds each one equal to the upstream catalog.
 
+export const cardAnswerDone = (): string => "Done";
 export const cardDecline = (): string => "Decline";
 export const cardGotIt = (): string => "Got it";
 export const cardHeadingWhy = (): string => "Why";
