@@ -67,6 +67,8 @@ import {
   type AgentTabInfo,
   type AgentTabsCloseParams,
   type AgentTabsCloseResult,
+  type AgentTabsInterruptParams,
+  type AgentTabsInterruptResult,
   type AgentTabsLaunchParams,
   type AgentTabsListParams,
   type AgentTabsOpenResult,
@@ -303,6 +305,12 @@ export interface HostClient {
      *  the tab stays: another app's or the person's tab, an agent that works, waits for the person or
      *  holds their unsent text, or no such tab. */
     close(tabId: string): Promise<AgentTabsCloseResult>;
+    /** End the current turn of the agent in a tab this app opened, with the key its CLI takes for it; the
+     *  agent and its tab stay (`agentTabs.write`). Resolves once the turn has ended: the agent rests at
+     *  its prompt, ready for `sendText` or `close`. `interrupted: false` says why not: nothing to
+     *  interrupt (`idle`), a prompt outside a turn, no agent, another's tab, no such tab — or (`working`)
+     *  a turn that has not ended yet. */
+    interrupt(tabId: string): Promise<AgentTabsInterruptResult>;
   };
   readonly api: {
     /** Serve this app's API (the manifest's `api` methods) from this client; resolves with the
@@ -673,6 +681,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       resume: (params) => call("agentTabs.resume", params),
       sendText: (params) => call("agentTabs.sendText", params),
       close: (tabId) => call("agentTabs.close", { tabId } satisfies AgentTabsCloseParams),
+      interrupt: (tabId) => call("agentTabs.interrupt", { tabId } satisfies AgentTabsInterruptParams),
     },
     api: {
       serve(handlers) {

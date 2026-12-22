@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_PROMPT_MAX,
   AGENT_TAB_CLOSE_REFUSALS,
+  AGENT_TAB_INTERRUPT_REFUSALS,
   AGENT_TAB_SESSION_CAUSES,
   checkAgentTabTitle,
   checkRosterList,
@@ -171,6 +172,25 @@ describe("agentTabs params", () => {
     expect(METHOD_CAPABILITY["agentTabs.resume"]).toBe("tabs.open");
     expect(METHOD_CAPABILITY["agentTabs.sendText"]).toBe("agentTabs.write");
     expect(METHOD_CAPABILITY["agentTabs.close"]).toBe("agentTabs.write");
+    expect(METHOD_CAPABILITY["agentTabs.interrupt"]).toBe("agentTabs.write");
+  });
+});
+
+describe("agentTabs.interrupt params", () => {
+  const parse = (params: unknown) => parseAgentTabsParams("agentTabs.interrupt", params);
+
+  it("takes the tab id; unknown keys are dropped", () => {
+    expect(parse({ tabId: "t1", key: "Escape" })).toEqual({ ok: true, params: { tabId: "t1" } });
+  });
+
+  it("refuses a missing or non-string tab id, and params that are not an object", () => {
+    for (const bad of [undefined, null, {}, { tabId: 1 }, { tabId: null }, [], "t1"]) {
+      expect(parse(bad)).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    }
+  });
+
+  it("names every refusal once", () => {
+    expect([...AGENT_TAB_INTERRUPT_REFUSALS].sort()).toEqual(["exited", "idle", "needs-you", "not-yours", "unknown-tab", "working"]);
   });
 });
 

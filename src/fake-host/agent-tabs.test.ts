@@ -395,12 +395,70 @@ describe("agent tabs in the fake host", () => {
     expect(await host.agentTabs.close("t1")).toEqual({ closed: false, reason: "not-yours" });
   });
 
+  it("interrupt ends the turn of a tab the app opened: a working agent rests, one at a permission or question prompt too", async () => {
+    const { host, fake } = await client({});
+    const heard = await changes(host);
+    const { tabId: a } = await host.agentTabs.launch({ agentId: "claude", background: true });
+    const { tabId: b } = await host.agentTabs.launch({ agentId: "codex", background: true });
+    fake.updateAgentTab(a, { state: "working" });
+    fake.updateAgentTab(b, { state: "needs-you" });
+    expect(await host.agentTabs.interrupt(a)).toEqual({ interrupted: true });
+    expect(await host.agentTabs.interrupt(b)).toEqual({ interrupted: true });
+    expect(fake.agentTabs.map((t) => [t.tabId, t.state])).toEqual([
+      [a, "idle"],
+      [b, "idle"],
+    ]);
+    expect(fake.interruptedAgentTabs).toEqual([a, b]);
+    expect(heard.filter((c) => c.changes.includes("state")).map((c) => [c.tab.tabId, c.tab.state])).toEqual([
+      [a, "working"],
+      [b, "needs-you"],
+      [a, "idle"],
+      [b, "idle"],
+    ]);
+    expect(await host.agentTabs.close(a)).toEqual({ closed: true });
+  });
+
+  it("interrupt with text the person typed in the input box: the turn ends, the text stays — a wait, so close refuses it", async () => {
+    const { host, fake } = await client({ agentTabs: [{ tabId: "mine", projectId: "p-alpha", agentId: "claude", state: "working", openedByApp: true }] });
+    fake.setAgentDraft("mine", true);
+    expect(await host.agentTabs.interrupt("mine")).toEqual({ interrupted: true });
+    expect(fake.agentTabs[0]?.state).toBe("needs-you");
+    expect(await host.agentTabs.close("mine")).toEqual({ closed: false, reason: "needs-you" });
+  });
+
+  it("interrupt refuses another's tab, an unknown one, an idle or exited agent, and a set refusal; nothing changes", async () => {
+    const { host, fake } = await client({
+      agentTabs: [
+        { tabId: "theirs", projectId: "p-alpha", agentId: "claude", state: "working" },
+        { tabId: "mine", projectId: "p-beta", agentId: "claude", openedByApp: true },
+      ],
+    });
+    expect(await host.agentTabs.interrupt("theirs")).toEqual({ interrupted: false, reason: "not-yours" });
+    expect(await host.agentTabs.interrupt("nope")).toEqual({ interrupted: false, reason: "unknown-tab" });
+    expect(await host.agentTabs.interrupt("mine")).toEqual({ interrupted: false, reason: "idle" });
+    fake.updateAgentTab("mine", { state: "needs-you" });
+    fake.refuseAgentInterrupt("mine", "needs-you");
+    expect(await host.agentTabs.interrupt("mine")).toEqual({ interrupted: false, reason: "needs-you" });
+    fake.updateAgentTab("mine", { state: "working" });
+    fake.refuseAgentInterrupt("mine", "working");
+    expect(await host.agentTabs.interrupt("mine")).toEqual({ interrupted: false, reason: "working" });
+    expect(fake.agentTabs.map((t) => [t.tabId, t.state])).toEqual([
+      ["theirs", "working"],
+      ["mine", "working"],
+    ]);
+    fake.refuseAgentInterrupt("mine", null);
+    fake.updateAgentTab("mine", { state: "exited" });
+    expect(await host.agentTabs.interrupt("mine")).toEqual({ interrupted: false, reason: "exited" });
+    expect(fake.interruptedAgentTabs).toEqual([]);
+  });
+
   it("needs its capabilities", async () => {
     const { host } = await client({}, { ...MANIFEST, capabilities: [] });
     expect(await codeOf(host.agentTabs.list())).toBe("capability-denied");
     expect(await codeOf(host.agentTabs.setTitle("t", "x"))).toBe("capability-denied");
     expect(await codeOf(host.agentTabs.sendText({ tabId: "t", text: "x" }))).toBe("capability-denied");
     expect(await codeOf(host.agentTabs.close("t"))).toBe("capability-denied");
+    expect(await codeOf(host.agentTabs.interrupt("t"))).toBe("capability-denied");
     expect(await codeOf(host.agentTabs.launch({ agentId: "claude" }))).toBe("capability-denied");
   });
 });

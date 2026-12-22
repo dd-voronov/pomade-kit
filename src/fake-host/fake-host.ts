@@ -829,6 +829,18 @@ export class FakeHost {
     return [...this.agentTabModel.closed];
   }
 
+  /** Every agent tab whose turn the app interrupted (`agentTabs.interrupt`), in order. */
+  get interruptedAgentTabs(): string[] {
+    return [...this.agentTabModel.interrupted];
+  }
+
+  /** The tab's `agentTabs.interrupt` answers `reason` until set back to `null`: `needs-you` — its agent
+   *  waits at a prompt outside a turn (folder trust, consent); `working` — its turn does not end in time.
+   *  Nothing changes in the tab. */
+  refuseAgentInterrupt(tabId: string, reason: "needs-you" | "working" | null): void {
+    this.agentTabModel.refuseInterrupt(tabId, reason);
+  }
+
   /** The person has unsent text in the agent's input box that cannot be set aside (`true`), or it is
    *  gone again: `agentTabs.sendText` and `agentTabs.close` answer `draft` meanwhile. No event, as in Pomade. */
   setAgentDraft(tabId: string, draft: boolean): void {
@@ -1332,6 +1344,7 @@ export class FakeHost {
       case "agentTabs.resume":
       case "agentTabs.sendText":
       case "agentTabs.close":
+      case "agentTabs.interrupt":
         return this.agentTabModel.dispatch(method, scoped);
       case "api.serve": {
         const methods = this.manifest.api ?? [];

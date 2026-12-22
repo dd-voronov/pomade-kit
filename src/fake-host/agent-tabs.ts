@@ -1,7 +1,7 @@
 // The fake host's agent tabs (HOST-API §4 `agentTabs`, pomade:E-033): tabs seeded by the test or
 // opened by the app, the same params checks as Pomade, and `agentTab.changed` on every change —
 // the app's own calls and the user's actions a test plays (`renameAgentTab`, `updateAgentTab`,
-// `closeAgentTab`). The app may close only the tabs it opened, as in Pomade.
+// `closeAgentTab`). The app may close and interrupt only the tabs it opened, as in Pomade.
 
 import {
   DEFAULT_AGENT_MODE,
@@ -15,6 +15,7 @@ import {
   type AgentTabChangedPayload,
   type AgentTabCloseRefusal,
   type AgentTabInfo,
+  type AgentTabInterruptRefusal,
   type AgentTabSendRefusal,
   type AgentTabSessionCause,
   type AgentTabState,
@@ -109,7 +110,11 @@ export class FakeAgentTabs {
   readonly sent: FakeSentAgentText[] = [];
   /** Every tab the app closed (`agentTabs.close`), in order. */
   readonly closed: string[] = [];
+  /** Every tab whose turn the app interrupted (`agentTabs.interrupt`), in order. */
+  readonly interrupted: string[] = [];
   private readonly drafts = new Set<string>();
+  /** Tabs whose interrupt answers a set refusal (`refuseInterrupt`). */
+  private readonly interruptRefusals = new Map<string, "needs-you" | "working">();
   /** The tabs the app opened, seeded ones included: the ones it may close. */
   private readonly mine = new Set<string>();
   private readonly tabs: AgentTabInfo[] = [];
@@ -310,6 +315,15 @@ export class FakeAgentTabs {
         this.closed.push(tabId);
         return { closed: true };
       }
+      case "agentTabs.interrupt": {
+        const { tabId } = parsed.params as { tabId: string };
+        const reason = this.interruptRefusal(tabId);
+        if (reason !== null) return { interrupted: false, reason };
+        // The agent rests at its prompt; text the person typed stays in its input box, a wait as in Pomade.
+        this.change(this.require(tabId), { state: this.drafts.has(tabId) ? "needs-you" : "idle" });
+        this.interrupted.push(tabId);
+        return { interrupted: true };
+      }
     }
   }
 
@@ -323,6 +337,17 @@ export class FakeAgentTabs {
     if (tab.state === "working") return "working";
     if (tab.state === "needs-you") return "needs-you";
     return this.drafts.has(tabId) ? "draft" : null;
+  }
+
+  /** Why the app may not interrupt the tab `tabId` now, in Pomade's order; `null`: it may. A tab whose
+   *  agent works, or waits at a permission or question prompt (`needs-you`), is interrupted. */
+  private interruptRefusal(tabId: string): AgentTabInterruptRefusal | null {
+    const tab = this.tabs.find((t) => t.tabId === tabId);
+    if (!tab) return "unknown-tab";
+    if (!this.mine.has(tabId)) return "not-yours";
+    if (tab.state === "exited") return "exited";
+    if (tab.state === "idle") return "idle";
+    return this.interruptRefusals.get(tabId) ?? null;
   }
 
   /** Why a text cannot go into `tab` now, in Pomade's order; `null`: it can. */
@@ -350,6 +375,14 @@ export class FakeAgentTabs {
   }
 
   /** The person has unsent text in the agent's input box, or it is gone again. */
+  /** The tab's interrupts answer `reason` until set back to `null`: `needs-you` — its agent waits at a
+   *  prompt outside a turn (folder trust, consent); `working` — its turn does not end in time. */
+  refuseInterrupt(tabId: string, reason: "needs-you" | "working" | null): void {
+    const tab = this.require(tabId);
+    if (reason === null) this.interruptRefusals.delete(tab.tabId);
+    else this.interruptRefusals.set(tab.tabId, reason);
+  }
+
   setDraft(tabId: string, draft: boolean): void {
     const tab = this.require(tabId);
     if (draft) this.drafts.add(tab.tabId);
@@ -362,6 +395,7 @@ export class FakeAgentTabs {
     this.tabs.splice(this.tabs.indexOf(tab), 1);
     this.mine.delete(tabId);
     this.drafts.delete(tabId);
+    this.interruptRefusals.delete(tabId);
     this.ctx.publish({ tab: { ...tab, state }, changes: ["closed"] });
   }
 

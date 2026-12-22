@@ -1,7 +1,8 @@
 // Agent tabs (HOST-API §4 `agentTabs`, pomade:E-033): the agent tabs Pomade runs — which session
 // each one is bound to, its title, its live state — and the calls that focus one, launch an agent
-// or resume a session in a tab. Also the roster an agents app serves to Pomade (`roster.list`,
-// PLATFORM rule 7: Pomade falls back to its own folder scan). Shared by Pomade and the fake host.
+// or resume a session in a tab, hand its agent a text, interrupt its turn or close it. Also the
+// roster an agents app serves to Pomade (`roster.list`, PLATFORM rule 7: Pomade falls back to its
+// own folder scan). Shared by Pomade and the fake host.
 
 import { isPomadeFolderPath, isPomadeWorktreePath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
 import type { ErrorPayload } from "./types.js";
@@ -191,6 +192,26 @@ export const AGENT_TAB_CLOSE_REFUSALS: readonly AgentTabCloseRefusal[] = ["unkno
 /** `closed`: the agent was ended and its tab closed. */
 export type AgentTabsCloseResult = { closed: true } | { closed: false; reason: AgentTabCloseRefusal };
 
+/** `agentTabs.interrupt` — end the current turn of the agent in a tab the calling app opened; the agent
+ *  and its tab stay. */
+export interface AgentTabsInterruptParams {
+  tabId: string;
+}
+
+/** Why a turn was not interrupted. `unknown-tab`: no agent tab has the id (closed already, or never one);
+ *  `not-yours`: the calling app did not open the tab — the person or another app did; `idle`: the agent
+ *  is on no turn — nothing to interrupt (work its turn started may still run); `needs-you`: the agent
+ *  waits for the person at a prompt that is not part of a turn (folder trust, consent, or a screen no
+ *  rule names), where the interrupt key would answer it; `exited`: no agent runs in the tab; `working`:
+ *  the agent got the interrupt key but is still on a turn when Pomade stops waiting for it to end.
+ *  Nothing was pressed for any but `working`. */
+export type AgentTabInterruptRefusal = "unknown-tab" | "not-yours" | "idle" | "needs-you" | "exited" | "working";
+
+export const AGENT_TAB_INTERRUPT_REFUSALS: readonly AgentTabInterruptRefusal[] = ["unknown-tab", "not-yours", "idle", "needs-you", "exited", "working"];
+
+/** `interrupted`: the turn ended; the agent rests at its prompt. */
+export type AgentTabsInterruptResult = { interrupted: true } | { interrupted: false; reason: AgentTabInterruptRefusal };
+
 export interface AgentTabsOpenResult {
   /** The tab the agent runs in. */
   tabId: string;
@@ -207,7 +228,15 @@ const ID_RE = /^[^\s/\\][^/\\\r\n]{0,127}$/;
 /** A session id as agent CLIs write them (uuids, codex rollout ids). */
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
-export type AgentTabsMethod = "agentTabs.list" | "agentTabs.setTitle" | "agentTabs.focus" | "agentTabs.launch" | "agentTabs.resume" | "agentTabs.sendText" | "agentTabs.close";
+export type AgentTabsMethod =
+  | "agentTabs.list"
+  | "agentTabs.setTitle"
+  | "agentTabs.focus"
+  | "agentTabs.launch"
+  | "agentTabs.resume"
+  | "agentTabs.sendText"
+  | "agentTabs.close"
+  | "agentTabs.interrupt";
 
 export interface AgentTabsParamsMap {
   "agentTabs.list": AgentTabsListParams;
@@ -217,6 +246,7 @@ export interface AgentTabsParamsMap {
   "agentTabs.resume": AgentTabsResumeParams;
   "agentTabs.sendText": AgentTabsSendTextParams;
   "agentTabs.close": AgentTabsCloseParams;
+  "agentTabs.interrupt": AgentTabsInterruptParams;
 }
 
 type Checked<M extends AgentTabsMethod> = { ok: true; params: AgentTabsParamsMap[M] } | { ok: false; error: ErrorPayload };
@@ -339,6 +369,7 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
         case "agentTabs.sendText":
           return { tabId: str(o, "tabId"), text: agentText(o, "text"), ...(o.sessionId !== undefined ? { sessionId: session(o) } : {}) };
         case "agentTabs.close":
+        case "agentTabs.interrupt":
           return { tabId: str(o, "tabId") };
       }
     })();

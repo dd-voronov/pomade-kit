@@ -401,7 +401,7 @@ is the rule both hosts apply.
 ## Agent tabs
 
 Pomade's agent tabs (pomade:E-033; HOST-API §4 `agentTabs`): the session bound to each, its title,
-what the agent is doing — and focus, launch, resume, send a text, close.
+what the agent is doing — and focus, launch, resume, send a text, interrupt a turn, close.
 
 ```ts
 const tabs = await host.agentTabs.list({ projectId: "p1" });   // AgentTabInfo[] (agentTabs.read)
@@ -505,6 +505,30 @@ it), `working` (on a turn, work its turn started still runs, or not settled yet 
 An agent that has exited closes at once. For `working` and `needs-you`, try again on `agentTab.changed`
 with `state: "idle"`; no event says a draft is gone. In the fake host the app's own `launch` and `resume` tabs are its own, a seed with
 `openedByApp: true` is too, and `closedAgentTabs` lists what it closed.
+
+**`interrupt`** ends the current turn of the agent in a tab the app opened (pomade:T-399, `agentTabs.write`);
+the agent and its tab stay — for an app that stops what an agent it started is doing:
+
+```ts
+const r = await host.agentTabs.interrupt(tabId);
+if (r.interrupted) await host.agentTabs.close(tabId);   // a stop: the turn ends, then the agent
+else report(r.reason);   // "unknown-tab" | "not-yours" | "idle" | "needs-you" | "exited" | "working"
+```
+
+Pomade presses the key the agent's CLI takes for it — Esc, for Claude Code and Codex alike, the person's
+own interrupt — and resolves once the turn has ended: the agent rests at its prompt, ready for `sendText`
+or `close`. An agent at a permission or question prompt is on a turn too: the Esc answers the prompt No and
+the turn ends. Ownership is as for `close`. A refusal is a result, not an error, and nothing is pressed:
+`unknown-tab`, `not-yours`, `idle` (on no turn — nothing to interrupt; work its turn started, as a shell
+left running, may still go), `needs-you` (it waits at a prompt outside a turn — folder trust, consent, or a
+screen no rule names — where the key would answer it), `exited` (no agent runs). `working`: the key went
+in, but the turn had not ended when Pomade stopped waiting for it (a few seconds); `agentTab.changed` with
+`state: "idle"` says when it does. Text the person typed into the agent's input box stays there. Claude
+Code puts a message it has not begun to answer back into its input box; Pomade clears it when Pomade
+handed that message over (`launch`'s `prompt`, `sendText`) and the person has typed nothing into the tab
+since — otherwise the text stays, and `close` answers `draft`. In the fake host a tab that works or waits
+(`needs-you`) is interrupted and turns `idle` (`needs-you` with a draft set), `refuseAgentInterrupt(tabId, reason)`
+makes its interrupts answer `needs-you` or `working`, and `interruptedAgentTabs` lists what was interrupted.
 
 A change that includes `session` also says why (`session`, absent otherwise): `{ cause, previousSessionId }`
 — `cause` is `"first"` (the first session of an agent launched in the tab, no resume), `"clear"` (a
@@ -763,6 +787,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened (a tab opened with `background: true` has `background: true` there and does not switch the active project; a launch or resume with a `model` or an `effort` has it there). A folder under `.pomade/worktrees` counts as a worktree when it, or a folder above it, holds a `.git` file |
 | `fake.dropAgentPrompt(tabId)` | `agentTab.promptDropped` for the tab: its background launch's prompt was not handed over; the tab stays |
 | `fake.setAgentDraft(tabId, draft)` | — (the person has unsent text in the agent's input box, or it is gone: `agentTabs.sendText` and `agentTabs.close` answer `draft` meanwhile). `fake.sentAgentTexts` lists every text sent, `{ tabId, text }`; `fake.closedAgentTabs` every tab the app closed |
+| `fake.refuseAgentInterrupt(tabId, reason)` | — (the tab's `agentTabs.interrupt` answers `reason` until set back to `null`: `"needs-you"`, its agent waits at a prompt outside a turn; `"working"`, its turn does not end in time). `fake.interruptedAgentTabs` lists every tab whose turn the app interrupted |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |
 | `fake.subscribeAs(appId, name, heard?)` | — (another app subscribes to this app's event `name`: `hasSubscribers` turns true and `events.subscribersChanged` fires; what it hears is pushed to `heard`; returns its unsubscribe). `fake.published` lists every `events.publish` (`{ name, payload }`), `fake.subscriptions` the names the frames subscribe to |
 | `fake.readFile(path)` | — (returns the file's text: what the app's writes left) |
