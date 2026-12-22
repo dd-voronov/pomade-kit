@@ -15,9 +15,11 @@
 //            The empty prompt — the composer: a "❯" row with nothing typed in it, alone between
 //            two rules "────…"; its placeholder is faint, or gray (2.1.354).
 //            waiting — a dialog on screen: "Do you want to …" / "❯ 1. Yes" / "Esc to cancel"
-//            (permission), "Yes, I trust this folder" / "Enter to confirm · Esc to cancel"
-//            (trust; claude 2.1.354 writes both footers in lower case, the permission's after other
-//            hints: "tab to amend · … · esc to cancel"), "Background work is running" / "❯ 1. …" / "Enter to confirm · Esc to
+//            (permission), "Yes, I trust this folder" — or "this repository" in a subfolder of a
+//            git repository, "this repository and my home folder" when that repository is the
+//            home folder (2.1.355) — / "Enter to confirm · Esc to cancel" (trust; claude 2.1.354
+//            writes both footers in lower case, the permission's after other hints: "tab to
+//            amend · … · esc to cancel"), "Background work is running" / "❯ 1. …" / "Enter to confirm · Esc to
 //            cancel" (background: an exit asked while background work goes), or the question
 //            form of its AskUserQuestion tool: "☐ <header>" / "❯ 1. …" / "Enter to select · ↑/↓
 //            to navigate · Esc to cancel" (question), or the consent screen of Bypass Permissions
@@ -69,7 +71,7 @@
 // screen now, whatever the agent does (a working claude takes a message too), and does it hold a
 // draft. It reads the screen when asked, so it needs no title and holds nothing back.
 //
-// Probe evidence (claude 2.1.321, 2.1.331, 2.1.332 and 2.1.354, codex-cli 0.153.2, and a pomade-runner pty
+// Probe evidence (claude 2.1.321, 2.1.331, 2.1.332, 2.1.354 and 2.1.355, codex-cli 0.153.2, and a pomade-runner pty
 // log of the consent screen) is in ./fixtures; the provenance of each capture is recorded in the
 // fixture itself.
 
@@ -77,7 +79,7 @@ import { Terminal, type IBufferCell } from "./xterm-headless.js";
 
 export type AgentKind = "claude" | "codex";
 
-/** What the agent waits for: approval of a tool call, trust for the folder it started in,
+/** What the agent waits for: approval of a tool call, trust for the folder or repository it started in,
  *  (`background`) the choice what to do with its background work when an exit is asked while
  *  that work goes, (`question`) the person's pick among options the agent asks with its question
  *  form, (`consent`) the person's acceptance of claude's Bypass Permissions mode, asked at start of
@@ -165,6 +167,10 @@ const CLAUDE_BACKGROUND = /(?:^|· )\d+ shells?(?= ·| {2}|$)/;
 /** The question form's header: one question's chip "☐ Permission", or the tab row of several
  *  ("←  ☐ Permission  ✔ Format  ✔ Submit  →"). */
 const CLAUDE_QUESTION_HEADER = /^(?:←\s+)?[☐☒✔]\s/;
+/** The trust question's Yes, by what claude asks about: "Yes, I trust this folder", "… this repository"
+ *  (started in a subfolder of a git repository), "… this repository and my home folder" (the
+ *  repository is the home folder). */
+const CLAUDE_TRUST_OPTION = /^(?:❯\s*)?Yes, I trust this (?:folder|repository)(?: and .+)?$/;
 /** A numbered option row, highlighted (`❯`) or not. */
 const NUMBERED_OPTION = /^(?:[❯›]\s*)?\d+\.\s/;
 /** A highlighted option row: the option's text in group 1. */
@@ -205,7 +211,7 @@ const RULES: Record<AgentKind, AgentRules> = {
   claude: {
     dialogs: [
       { prompt: "permission", footer: /(?:^|· )esc to cancel\b/i, option: /^(?:❯\s*)?1\.\s+Yes\b/, question: /^(?:Do you want|Would you like)\b/, top: CLAUDE_RULE },
-      { prompt: "trust", footer: /^enter to confirm · esc to cancel$/i, option: /^(?:❯\s*)?Yes, I trust this folder$/, top: CLAUDE_RULE },
+      { prompt: "trust", footer: /^enter to confirm · esc to cancel$/i, option: CLAUDE_TRUST_OPTION, top: CLAUDE_RULE },
       {
         prompt: "background",
         footer: /^Enter to confirm · Esc to cancel$/,

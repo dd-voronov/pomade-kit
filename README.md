@@ -1382,7 +1382,7 @@ pty.onExit(() => agent.dispose());
 | idle | title starts with ✳, and the empty prompt on screen: the composer "❯" row with nothing typed in it, alone between two rules "────…" | any other title, once a spinner has been seen, and the empty prompt on screen: the last "›" row, at most its footer under it, nothing but its faint placeholder after the "›" |
 | idle with `background: true` | idle, and the footer (the last non-blank row) counts background shells: "⏵⏵ bypass permissions on · 1 shell · ← for agents · ↓ to manage" | never |
 | waiting: permission | dialog "Do you want to …" · "❯ 1. Yes" · "Esc to cancel", or "… · esc to cancel" | title "[ ! ] Action Required" or dialog "› 1. Yes, proceed" · "Press enter to confirm or esc to cancel" |
-| waiting: trust | "Yes, I trust this folder" · "Enter to confirm · Esc to cancel" in either case | "› 1. Yes, continue" · "Press enter to continue" |
+| waiting: trust | "Yes, I trust this folder", "Yes, I trust this repository" (started in a subfolder of a git repository) or "Yes, I trust this repository and my home folder" · "Enter to confirm · Esc to cancel" in either case | "› 1. Yes, continue" · "Press enter to continue" |
 | waiting: background | "Background work is running" · "❯ 1. Exit and stop tasks" · "Enter to confirm · Esc to cancel" | never |
 | waiting: question | the AskUserQuestion form: "☐ <header>" (several questions: a tab row "←  ☐ … ✔ Submit  →") · "❯ 1. …" · "Enter to select · ↑/↓ to navigate · Esc to cancel" | never |
 | waiting: consent | the Bypass Permissions consent screen, at start of a profile that never accepted it, before any title: "WARNING: Claude Code running in Bypass Permissions mode" · "❯ No, exit" / "Yes, I accept" · "Enter to confirm · Esc to cancel" | never |
@@ -1456,7 +1456,9 @@ pty.onExit(() => agent.dispose());
   `[tui].terminal_title` without the spinner (the scanner never guesses idle).
 - Create the scanner when the agent starts and dispose it when it exits; after an exit the
   screen still holds whatever the CLI left there.
-- Evidence: real captures of claude 2.1.354 taking messages over a draft (`claude-message-draft`), of
+- Evidence: real captures of claude 2.1.355 asking for trust in a folder, a repository and a
+  repository that is the home folder (`claude-trust-folder`, `claude-trust-repository`,
+  `claude-trust-home`), of claude 2.1.354 taking messages over a draft (`claude-message-draft`), of
   claude 2.1.321 and codex-cli 0.153.2 answering permission prompts,
   of claude 2.1.331 ending turns with a background shell — asked to exit, staying with Esc,
   going on by itself when the shell ends — of claude 2.1.332 asking with its question form, and

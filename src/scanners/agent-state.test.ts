@@ -163,6 +163,24 @@ const REAL: { name: string; agent: AgentKind; timeline: string[] }[] = [
     // input: Down 434, Enter 736 (trust), a draft from 1869, the message 3276, one more 4781, Esc 8678 (no)
     timeline: ["119 waiting:trust", "743 unknown", "1359 idle", "3309 working", "6868 waiting:permission", "9255 idle"],
   },
+  {
+    name: "claude-trust-folder",
+    agent: "claude",
+    // input: Down 2000, Enter 2601 (trust), the message 5001 + Enter 5601, Esc 11001 (no)
+    timeline: ["95 waiting:trust", "2602 unknown", "3154 idle", "5628 working", "6237 waiting:permission", "11573 idle"],
+  },
+  {
+    name: "claude-trust-repository",
+    agent: "claude",
+    // input: Down 2001, Enter 2600 (trust), the message 5001 + Enter 5601, Enter 11001 (yes)
+    timeline: ["135 waiting:trust", "2602 unknown", "3225 idle", "5623 working", "6236 waiting:permission", "11012 working", "12169 idle"],
+  },
+  {
+    name: "claude-trust-home",
+    agent: "claude",
+    // input: Down 2000, Enter 2600 (trust), the message 5000 + Enter 5600
+    timeline: ["70 waiting:trust", "2604 unknown", "3315 idle", "5626 working", "6736 idle"],
+  },
 ];
 
 describe("AgentStateScanner — real captures", () => {
@@ -360,6 +378,25 @@ describe("AgentStateScanner — the prompt as the screen shows it (real captures
       "",
       " Esc to cancel · Tab to amend",
     ]);
+  });
+
+  it("claude 2.1.355: the trust question's rows, whether it asks about a folder, a repository or a repository that is the home folder", async () => {
+    const asked = async (name: string): Promise<string[]> => {
+      const [trust] = await waits("claude", fixture(name));
+      expect(trust?.prompt).toBe("trust");
+      return trust?.lines ?? [];
+    };
+    const path = "/private/var/folders/me/T/pomade-probe-xxxxxxxxxxxxxxx";
+    const tail = (yes: string): string[] => ["❯ No, exit", `  ${yes}`, "", "enter to confirm · esc to cancel"];
+    const folder = await asked("claude-trust-folder");
+    expect(folder.slice(0, 3)).toEqual(["Trust this folder?", "", `${path}/plain`]);
+    expect(folder.slice(-4)).toEqual(tail("Yes, I trust this folder"));
+    const repository = await asked("claude-trust-repository");
+    expect(repository.slice(0, 3)).toEqual(["Trust this repository?", "", `${path}/r2`]);
+    expect(repository.slice(-4)).toEqual(tail("Yes, I trust this repository"));
+    const home = await asked("claude-trust-home");
+    expect(home.slice(0, 4)).toEqual(["Trust this repository and your home folder?", "", `${path}/h`, `Opened from ${path}/h/sub`]);
+    expect(home.slice(-4)).toEqual(tail("Yes, I trust this repository and my home folder"));
   });
 
   it("codex: the title's wait comes first without rows, then the approval dialog's rows from its question", async () => {
