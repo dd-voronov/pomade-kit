@@ -412,6 +412,7 @@ await host.agentTabs.focus(tabs[0].tabId);                      // tabs.open
 const { tabId } = await host.agentTabs.launch({ agentId: "claude-pm", projectId: "p1", mode: "full-autonomy", prompt: "Triage the inbox" });
 await host.agentTabs.resume({ agentId: "claude", sessionId: "5f0c…", projectId: "p1" });  // focuses a live tab already on it
 await host.agentTabs.launch({ agentId: "claude", projectId: "p1", prompt: "Fix the flaky test", background: true });    // nothing comes to the front
+await host.agentTabs.launch({ agentId: "codex", projectId: "p1", model: "gpt-5.5", prompt: "Review the diff" });   // on a named model
 await host.events.subscribe("agentTab.changed", ({ tab, changes, session }) => { /* opened · closed · session · title · state · project */ });
 ```
 
@@ -421,6 +422,17 @@ returned without being focused. The answer comes when the tab is open, before th
 session is known when `agentTab.changed` says so. `cwd` may be a git worktree Pomade made under the
 workspace's own `.pomade/worktrees` (`isPomadeWorktreePath`), or a folder inside one; any other path under
 `.pomade` is `capability-denied`.
+
+**`model`** on `launch` starts the agent on a model as its CLI names it (pomade:T-395): Pomade adds
+`--model <model>` to the agent's command, for Claude and Codex agents alike, and does not check that the
+model exists — an unknown one shows as the CLI's own error in the tab. It is trimmed; empty, several lines,
+a control character or a leading `-` is `invalid-params`. Absent, the agent runs on its own model (its
+settings, or what its command or mode names). The named model wins over a model flag of the launch mode's
+`args` (Pomade leaves that flag out) and over one in a Claude agent's command (the later flag wins). Codex
+refuses the flag twice, so in Pomade a Codex agent whose command itself names a model (`--model`, `-m`) is
+`invalid-params`; a shell alias that hides one is not seen, and its tab shows Codex's error. `resume` takes
+no model: the session resumes as the agent's own settings say. The fake host keeps the model in
+`openedAgentTabs`.
 
 **`sendText`** submits a text to an agent that runs (pomade:T-382, `agentTabs.write`), in any project,
 without showing its tab:
@@ -710,7 +722,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.removeProject(id)` | `project.removed` (the project as it was) to its subscribers, then `project.changed` to the Workspace scope when it was the active project; its group, agents and settings go with it |
 | `fake.clickNotice(index?)` | — (the user clicks a notice the app posted, default the last: its action runs as in Pomade, landing in `openedTabs`). `fake.notices` lists the notices posted, normalized: a key once, a withdrawn one gone |
 | `fake.ready()` | `pomade.ready` with the `startId` option, default `"fake-start"` (sticky: later subscriptions get it at once) |
-| `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened (a tab opened with `background: true` has `background: true` there and does not switch the active project). A folder under `.pomade/worktrees` counts as a worktree when it, or a folder above it, holds a `.git` file |
+| `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened (a tab opened with `background: true` has `background: true` there and does not switch the active project; a launch with a `model` has `model` there). A folder under `.pomade/worktrees` counts as a worktree when it, or a folder above it, holds a `.git` file |
 | `fake.setAgentDraft(tabId, draft)` | — (the person has unsent text in the agent's input box, or it is gone: `agentTabs.sendText` and `agentTabs.close` answer `draft` meanwhile). `fake.sentAgentTexts` lists every text sent, `{ tabId, text }`; `fake.closedAgentTabs` every tab the app closed |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |
 | `fake.subscribeAs(appId, name, heard?)` | — (another app subscribes to this app's event `name`: `hasSubscribers` turns true and `events.subscribersChanged` fires; what it hears is pushed to `heard`; returns its unsubscribe). `fake.published` lists every `events.publish` (`{ name, payload }`), `fake.subscriptions` the names the frames subscribe to |

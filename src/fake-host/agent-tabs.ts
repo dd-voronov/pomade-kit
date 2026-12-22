@@ -46,6 +46,8 @@ export interface FakeOpenedAgentTab {
   /** Workspace-relative. */
   cwd: string;
   mode: string;
+  /** Launch only: present when the app named one. */
+  model?: string;
   prompt?: string;
   /** Resume only. */
   sessionId?: string;
@@ -224,7 +226,7 @@ export class FakeAgentTabs {
         return {};
       }
       case "agentTabs.launch": {
-        const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; prompt?: string; background?: true };
+        const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; model?: string; prompt?: string; background?: true };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
         const mode = p.mode ?? DEFAULT_AGENT_MODE;
@@ -233,7 +235,17 @@ export class FakeAgentTabs {
         }
         const project = this.ctx.project(p.projectId);
         const cwd = this.folder(p.cwd, project);
-        return { tabId: this.open({ projectId: project.id, agentId: agent.id, cwd, mode, ...(p.prompt !== undefined ? { prompt: p.prompt } : {}), ...(p.background ? { background: true } : {}) }) };
+        return {
+          tabId: this.open({
+            projectId: project.id,
+            agentId: agent.id,
+            cwd,
+            mode,
+            ...(p.model !== undefined ? { model: p.model } : {}),
+            ...(p.prompt !== undefined ? { prompt: p.prompt } : {}),
+            ...(p.background ? { background: true } : {}),
+          }),
+        };
       }
       case "agentTabs.resume": {
         const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string; background?: true };

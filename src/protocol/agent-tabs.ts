@@ -108,6 +108,11 @@ export interface AgentTabsLaunchParams {
   mode?: string;
   /** The first prompt, submitted once the agent is ready. */
   prompt?: string;
+  /** The model the agent runs on, as its CLI names it (`"opus"`, `"gpt-5.5"`): Pomade adds
+   *  `--model <model>` to the agent's command and does not check that the model exists. Trimmed, one
+   *  line, no control characters, not starting with `-`. Default the agent's own (its settings, or a
+   *  model its command or mode names). */
+  model?: string;
   /** `true`: the tab opens without coming to the front — the active project, the active tab and the
    *  keyboard focus stay as they are. Default `false`. */
   background?: boolean;
@@ -251,6 +256,17 @@ function agentText(o: Record<string, unknown>, key: string): string {
   return text;
 }
 
+/** A launch model: trimmed, one line, no control characters, not starting with `-` (it follows `--model`
+ *  on the agent's command line). */
+function model(o: Record<string, unknown>): { model?: string } {
+  if (o.model === undefined) return {};
+  const v = str(o, "model").trim();
+  if (v === "") fail("invalid-params", '"model" must not be empty');
+  if (/\p{Cc}/u.test(v)) fail("invalid-params", '"model" must be one line, without control characters');
+  if (v.startsWith("-")) fail("invalid-params", '"model" must not start with "-"');
+  return { model: v };
+}
+
 /** A title to set: trimmed, one line, 1–`AGENT_TAB_TITLE_MAX` characters; or `null`. A problem as a message. */
 export function checkAgentTabTitle(v: unknown): { ok: true; title: string | null } | { ok: false; message: string } {
   if (v === null) return { ok: true, title: null };
@@ -288,7 +304,7 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
           const agentId = id(o, "agentId");
           const mode = o.mode === undefined ? {} : { mode: id(o, "mode") };
           const prompt = o.prompt === undefined ? {} : { prompt: agentText(o, "prompt") };
-          return { agentId, ...project(o), ...folder(o), ...mode, ...prompt, ...background(o) };
+          return { agentId, ...project(o), ...folder(o), ...mode, ...model(o), ...prompt, ...background(o) };
         }
         case "agentTabs.resume": {
           const agentId = id(o, "agentId");

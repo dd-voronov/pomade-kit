@@ -65,6 +65,25 @@ describe("agentTabs params", () => {
     }
   });
 
+  it("launch model: trimmed, kept as named; anything but a one-line string not starting with - is refused; resume drops it", () => {
+    for (const [given, kept] of [
+      ["opus", "opus"],
+      ["claude-opus-5-5", "claude-opus-5-5"],
+      ["gpt-5.5", "gpt-5.5"],
+      ["  sonnet\t", "sonnet"],
+      ["provider/model name:v2", "provider/model name:v2"],
+      ["it's $(odd)", "it's $(odd)"],
+      ["é-modèle", "é-modèle"],
+    ]) {
+      expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", model: given })).toEqual({ ok: true, params: { agentId: "claude", model: kept } });
+    }
+    for (const model of ["", "   ", "a\nb", "a\rb", "a\u0000b", "a\u001bb", "a\u007fb", "-x", "--dangerously-skip-permissions", " -x", 5, null, true, ["opus"], {}]) {
+      expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", model })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    }
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", model: undefined })).toEqual({ ok: true, params: { agentId: "claude" } });
+    expect(parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "s1", model: "opus" })).toEqual({ ok: true, params: { agentId: "claude", sessionId: "s1" } });
+  });
+
   it("background: true is kept, false is the default and dropped, anything else is refused — on launch and resume", () => {
     const resume = { agentId: "claude", sessionId: "s1" };
     expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", background: true })).toEqual({ ok: true, params: { agentId: "claude", background: true } });

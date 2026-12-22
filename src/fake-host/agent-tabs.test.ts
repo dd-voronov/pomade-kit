@@ -107,6 +107,21 @@ describe("agent tabs in the fake host", () => {
     expect(await codeOf(host.agentTabs.launch({ agentId: "claude", cwd: "Projects/alpha/README.md" }))).toBe("io-error");
   });
 
+  it("launch records the model the app named, trimmed, for Claude and Codex alike; refuses a malformed one", async () => {
+    const { host, fake } = await client();
+    const a = await host.agentTabs.launch({ agentId: "claude", model: " opus " });
+    const b = await host.agentTabs.launch({ agentId: "codex", model: "gpt-5.5", mode: "full-autonomy" });
+    const c = await host.agentTabs.launch({ agentId: "claude" });
+    expect(fake.openedAgentTabs.map((t) => [t.tabId, t.model])).toEqual([
+      [a.tabId, "opus"],
+      [b.tabId, "gpt-5.5"],
+      [c.tabId, undefined],
+    ]);
+    expect(fake.openedAgentTabs[2]).not.toHaveProperty("model");
+    for (const model of ["", "a\nb", "-m"]) expect(await codeOf(host.agentTabs.launch({ agentId: "claude", model }))).toBe("invalid-params");
+    expect(fake.openedAgentTabs).toHaveLength(3);
+  });
+
   it("resume opens a known session, focuses the tab already bound to it, refuses an unknown one", async () => {
     const { host, fake } = await client({
       sessions: [{ agentId: "claude", sessionId: "s-old", cwd: "Projects/alpha" }],
