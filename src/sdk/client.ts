@@ -74,6 +74,7 @@ import {
   type RequestMessage,
   type AgentsLiveInResult,
   type AgentTabInfo,
+  type AgentTabsCloseOptions,
   type AgentTabsCloseParams,
   type AgentTabsCloseResult,
   type AgentTabsInterruptParams,
@@ -342,8 +343,8 @@ export interface HostClient {
      *  with `crewmate: true` as a crewmate (its tab does not add to its project's unread count);
      *  resolves with the tab's id. */
     launch(params: AgentTabsLaunchParams): Promise<AgentTabsOpenResult>;
-    /** Resume a session in a new tab, with `mode` in that mode and `model` / `effort` as for `launch`, or focus the tab it is bound to
-     *  (`tabs.open`); with `background: true` nothing comes to the front. Resolves with the tab's id. */
+    /** Resume a session in a new tab, with `mode` in that mode and `model` / `effort` / `crewmate` as for `launch`, or focus the tab it is
+     *  bound to (`tabs.open`); with `background: true` nothing comes to the front. Resolves with the tab's id. */
     resume(params: AgentTabsResumeParams): Promise<AgentTabsOpenResult>;
     /** Submit a text to the agent running in a tab as one message, without showing the tab
      *  (`agentTabs.write`). `sent: false` says why nothing was typed: keep the text, and try again on
@@ -352,8 +353,10 @@ export interface HostClient {
     /** End the agent in a tab this app opened (`launch`, or `resume` into a new tab) and close the tab,
      *  as the person's own close does, without asking them (`agentTabs.write`). `closed: false` says why
      *  the tab stays: another app's or the person's tab, an agent that works, waits for the person or
-     *  holds their unsent text, or no such tab. */
-    close(tabId: string): Promise<AgentTabsCloseResult>;
+     *  holds their unsent text, or no such tab. With `endBackgroundWork: true` an agent whose turn is over
+     *  but whose background work (a shell its turn left running) still goes is closed too, ending that
+     *  work; a turn still running is refused all the same. */
+    close(tabId: string, options?: AgentTabsCloseOptions): Promise<AgentTabsCloseResult>;
     /** End the current turn of the agent in a tab this app opened, with the key its CLI takes for it; the
      *  agent and its tab stay (`agentTabs.write`). Resolves once the turn has ended: the agent rests at
      *  its prompt, ready for `sendText` or `close`. `interrupted: false` says why not: nothing to
@@ -764,7 +767,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       launch: (params) => call("agentTabs.launch", params),
       resume: (params) => call("agentTabs.resume", params),
       sendText: (params) => call("agentTabs.sendText", params),
-      close: (tabId) => call("agentTabs.close", { tabId } satisfies AgentTabsCloseParams),
+      close: (tabId, options = {}) => call("agentTabs.close", { ...options, tabId } satisfies AgentTabsCloseParams),
       interrupt: (tabId) => call("agentTabs.interrupt", { tabId } satisfies AgentTabsInterruptParams),
     },
     api: {

@@ -256,6 +256,11 @@ const INTERRUPTS: { name: string; agent: AgentKind; timeline: string[] }[] = [
 ];
 REAL.push(...INTERRUPTS);
 
+// A turn that leaves a background shell, against claude 2.1.356 typed into an interactive zsh — the way
+// it runs in a Pomade terminal — talking to a stand-in API. Input: "claude" + Enter 503, the prompt 6002
+// + Enter 6402; the pty is killed at 16000 (Pomade's close of the tab), and nothing more is read.
+REAL.push({ name: "claude-background-close", agent: "claude", timeline: ["1443 idle", "6428 working", "8239 idle:background"] });
+
 // input: Esc 4001 (the turn ends), Esc 7001 and 7301 at the empty prompt: the second opens codex's
 // transcript to edit a past message, a screen no rule names — read in pieces, a few ms later.
 const CODEX_ESC_TWICE_AT_PROMPT = ["275 working", "4512 idle", "7801 waiting:unknown"];
@@ -486,6 +491,21 @@ describe("AgentStateScanner — background work (real captures)", () => {
       { kind: "working" },
       { kind: "unknown" },
     ]);
+  });
+
+  it("claude 2.1.356: its turn over and its background shell running, it is idle with background work at its empty input box", async () => {
+    const fx = fixture("claude-background-close");
+    const scanner = new AgentStateScanner({ agent: "claude", cols: fx.cols, rows: fx.rows }, () => {});
+    let now = 0;
+    for (const [t, data] of fx.chunks.filter(([t]) => t < 16000)) {
+      if (t > now) await vi.advanceTimersByTimeAsync(t - now);
+      now = t;
+      scanner.push(data);
+    }
+    await vi.advanceTimersByTimeAsync(16000 - now);
+    expect(scanner.state).toEqual({ kind: "idle", background: true });
+    expect(await boxOf(scanner)).toBe("empty free");
+    scanner.dispose();
   });
 
   it("every idle in the captures without background work is without it", async () => {

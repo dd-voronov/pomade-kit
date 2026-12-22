@@ -157,6 +157,9 @@ export interface AgentTabsResumeParams {
   effort?: string;
   /** `true`: as for `launch`; a tab already bound to the session is returned without being focused. */
   background?: boolean;
+  /** `true`: the new tab is a crewmate, as for `launch`. A live tab already bound to the session is
+   *  returned as it is, marked or not. Default `false`. */
+  crewmate?: boolean;
 }
 
 /** `agentTabs.sendText` — submit a text to the agent running in a tab, as one message. */
@@ -182,11 +185,18 @@ export type AgentTabsSendTextResult = { sent: true } | { sent: false; reason: Ag
 /** `agentTabs.close` — end the agent in a tab the calling app opened, and close the tab. */
 export interface AgentTabsCloseParams {
   tabId: string;
+  /** `true`: an agent whose turn is over but whose background work (a shell its turn left running)
+   *  still goes is closed too, and that work ends with it. A turn still running is refused `working`
+   *  all the same. Default `false`: such an agent is refused `working`. */
+  endBackgroundWork?: boolean;
 }
+
+/** What `HostClient.agentTabs.close` takes beside the tab's id. */
+export type AgentTabsCloseOptions = Omit<AgentTabsCloseParams, "tabId">;
 
 /** Why a tab was not closed; it is as it was. `unknown-tab`: no agent tab has the id (closed already,
  *  or never one); `not-yours`: the calling app did not open the tab — the person or another app did;
- *  `working`: the agent is on a turn, or work its turn started still runs; `needs-you`: the agent waits
+ *  `working`: the agent is on a turn, or work its turn started still runs (closed with `endBackgroundWork`); `needs-you`: the agent waits
  *  for the person (a permission, folder-trust or question prompt); `draft`: the agent's input box holds
  *  text the person has not sent. */
 export type AgentTabCloseRefusal = "unknown-tab" | "not-yours" | "working" | "needs-you" | "draft";
@@ -306,6 +316,11 @@ function crewmate(o: Record<string, unknown>): { crewmate?: true } {
   return o.crewmate === true ? { crewmate: true } : {};
 }
 
+function endBackgroundWork(o: Record<string, unknown>): { endBackgroundWork?: true } {
+  if (o.endBackgroundWork !== undefined && typeof o.endBackgroundWork !== "boolean") fail("invalid-params", '"endBackgroundWork" must be a boolean');
+  return o.endBackgroundWork === true ? { endBackgroundWork: true } : {};
+}
+
 function session(o: Record<string, unknown>): string {
   const sessionId = str(o, "sessionId");
   if (!SESSION_ID_RE.test(sessionId)) fail("invalid-params", '"sessionId" must be a session id (letters, digits, ".", "_", ":", "-")');
@@ -376,11 +391,15 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
         case "agentTabs.resume": {
           const agentId = id(o, "agentId");
           const mode = o.mode === undefined ? {} : { mode: id(o, "mode") };
-          return { agentId, sessionId: session(o), ...project(o), ...folder(o), ...mode, ...oneWord(o, "model"), ...oneWord(o, "effort"), ...background(o) };
+          return {
+            agentId, sessionId: session(o), ...project(o), ...folder(o), ...mode, ...oneWord(o, "model"), ...oneWord(o, "effort"), ...background(o),
+            ...crewmate(o),
+          };
         }
         case "agentTabs.sendText":
           return { tabId: str(o, "tabId"), text: agentText(o, "text"), ...(o.sessionId !== undefined ? { sessionId: session(o) } : {}) };
         case "agentTabs.close":
+          return { tabId: str(o, "tabId"), ...endBackgroundWork(o) };
         case "agentTabs.interrupt":
           return { tabId: str(o, "tabId") };
       }
