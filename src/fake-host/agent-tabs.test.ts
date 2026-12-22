@@ -122,6 +122,19 @@ describe("agent tabs in the fake host", () => {
     expect(fake.openedAgentTabs).toHaveLength(3);
   });
 
+  it("launch records a crewmate the app marked; anything but a boolean is refused", async () => {
+    const { host, fake } = await client();
+    const a = await host.agentTabs.launch({ agentId: "claude", crewmate: true, background: true });
+    const b = await host.agentTabs.launch({ agentId: "claude", crewmate: false });
+    expect(fake.openedAgentTabs.map((t) => [t.tabId, t.crewmate])).toEqual([
+      [a.tabId, true],
+      [b.tabId, undefined],
+    ]);
+    expect(fake.openedAgentTabs[1]).not.toHaveProperty("crewmate");
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", crewmate: "yes" as unknown as boolean }))).toBe("invalid-params");
+    expect(fake.openedAgentTabs).toHaveLength(2);
+  });
+
   it("launch records the effort the app named, trimmed, beside the model", async () => {
     const { host, fake } = await client();
     await host.agentTabs.launch({ agentId: "claude", model: "opus", effort: " max " });

@@ -447,6 +447,7 @@ await host.agentTabs.resume({ agentId: "claude", sessionId: "5f0c…", projectId
 await host.agentTabs.resume({ agentId: "claude-pm", sessionId: "5f0c…", mode: "full-autonomy", model: "opus", effort: "high", background: true });  // in a mode, on a model and effort
 await host.agentTabs.launch({ agentId: "claude", projectId: "p1", prompt: "Fix the flaky test", background: true });    // nothing comes to the front
 await host.agentTabs.launch({ agentId: "codex", projectId: "p1", model: "gpt-5.5", effort: "high", prompt: "Review the diff" });   // on a named model and effort
+await host.agentTabs.launch({ agentId: "claude", projectId: "p1", prompt: "Fix the build", background: true, crewmate: true });   // a crewmate: no unread count
 await host.events.subscribe("agentTab.changed", ({ tab, changes, session }) => { /* opened · closed · session · title · state · project */ });
 ```
 
@@ -502,6 +503,14 @@ its CLI names it: Pomade adds `--effort <effort>` to a Claude agent's command (C
 `-c model_reasoning_effort=<effort>` to a Codex agent's (Codex has no flag of its own). Pomade checks only
 the form, the same as `model`'s. Both go after the launch mode's `args`, so they win over the same setting
 there. In Pomade the tab keeps the model and the effort and passes them again when it revives the tab.
+
+**`crewmate: true`** on `launch` marks the tab a crewmate (pomade:T-404): an agent the app runs on the
+person's behalf, as a first mate runs its crew. Its tab keeps its own unread dot, but the dot does not add
+to its project's unread count in the Projects panel (nor to a folded group's). When the person quits
+Pomade while crewmates are working, the quit confirmation says how many are at work. In Pomade the tab
+keeps the mark while its agent runs, a revive after a restart included; when the agent hands the shell
+back the tab is a terminal again and the mark goes. Anything but a boolean is `invalid-params`; `false`
+is the default. The fake host keeps it in `openedAgentTabs` (`crewmate: true`).
 
 **`sendText`** submits a text to an agent that runs (pomade:T-382, `agentTabs.write`), in any project,
 without showing its tab:

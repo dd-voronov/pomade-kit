@@ -57,6 +57,8 @@ export interface FakeOpenedAgentTab {
   sessionId?: string;
   /** Present when the app asked for it: the tab did not come to the front. */
   background?: true;
+  /** Launch only. Present when the app marked the tab a crewmate. */
+  crewmate?: true;
 }
 
 /** A text the app submitted to an agent (`agentTabs.sendText`). */
@@ -244,7 +246,7 @@ export class FakeAgentTabs {
         return {};
       }
       case "agentTabs.launch": {
-        const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; prompt?: string; background?: true };
+        const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; prompt?: string; background?: true; crewmate?: true };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
         const project = this.ctx.project(p.projectId);
@@ -264,6 +266,7 @@ export class FakeAgentTabs {
             ...(p.effort !== undefined ? { effort: p.effort } : {}),
             ...(p.prompt !== undefined ? { prompt: p.prompt } : {}),
             ...(p.background ? { background: true } : {}),
+            ...(p.crewmate ? { crewmate: true } : {}),
           }),
         };
       }
