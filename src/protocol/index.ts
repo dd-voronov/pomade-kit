@@ -7,6 +7,7 @@ export * from "./manifest.js";
 export * from "./paths.js";
 export * from "./frontmatter.js";
 export * from "./project-data.js";
+export * from "./project-create.js";
 export * from "./state.js";
 export * from "./overlay.js";
 export * from "./panel.js";

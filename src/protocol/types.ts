@@ -219,6 +219,7 @@ export const CAPABILITIES = [
   "git.read",
   "agentTabs.read",
   "agentTabs.write",
+  "project.create",
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -474,6 +475,27 @@ export interface ProjectIdParams {
 export interface ProjectActivateParams {
   /** The project to make active; `"__workspace__"` is the Workspace scope. */
   projectId: string;
+}
+
+/** `project.create` — add a project to the workspace: a new folder, or a folder already in it. */
+export interface ProjectCreateParams {
+  /** The project's name: one line, trimmed; unique among the projects (case-insensitively). */
+  name: string;
+  /** The group it joins, at any depth; absent or `null` = ungrouped. */
+  groupId?: string | null;
+  /** Workspace-relative. `new`: the folder is created (missing parents too) and must not exist yet;
+   *  `existing`: it must be a folder already. `git`: start a repository with a first commit
+   *  (`Start <name>`); default `true` for a new folder, `false` for an existing one. */
+  folder: { new: string; git?: boolean } | { existing: string; git?: boolean };
+}
+
+/** `project.create`'s answer. */
+export interface ProjectCreateResult {
+  /** The new project. */
+  project: ProjectRef;
+  /** Present only when `git` was asked and the repository or its first commit could not be made: why,
+   *  and what to run. The project is created all the same. */
+  gitProblem?: string;
 }
 
 /** The calling app's own settings for one project. */
@@ -824,6 +846,7 @@ export interface HostMethods {
   "project.addScopeFolder": { params: ScopeFolderParams; result: ScopeFolderResult };
   "project.removeScopeFolder": { params: ScopeFolderParams; result: Record<string, never> };
   "project.activate": { params: ProjectActivateParams; result: Record<string, never> };
+  "project.create": { params: ProjectCreateParams; result: ProjectCreateResult };
   "files.symlink": { params: SymlinkParams; result: Record<string, never> };
   "files.removeSymlink": { params: RemoveSymlinkParams; result: Record<string, never> };
   "files.pickFolder": { params: PickFolderParams; result: PickFolderResult };
@@ -905,6 +928,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "project.addScopeFolder": "project.write",
   "project.removeScopeFolder": "project.write",
   "project.activate": "tabs.open",
+  "project.create": "project.create",
   "files.symlink": "files.symlink",
   "files.removeSymlink": "files.symlink",
   "files.pickFolder": "files.read",

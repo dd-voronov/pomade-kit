@@ -47,6 +47,8 @@ import {
   type OpenTerminalParams,
   type OpenAttachedParams,
   type OpenLinkParams,
+  type ProjectCreateParams,
+  type ProjectCreateResult,
   type ProjectListResult,
   type ProjectAgentsResult,
   type ProjectIdParams,
@@ -188,6 +190,11 @@ export interface HostClient {
      *  shows, no tab is opened, focused or reordered; `"__workspace__"` is the Workspace scope; the
      *  active project changes nothing (`tabs.open`). */
     activate(projectId: string): Promise<void>;
+    /** Add a project to the workspace — a new folder, or a folder already in it — as the New project
+     *  dialog does (`project.create`). A name or a folder a project already has, a new folder that
+     *  exists, an existing one that does not, an unknown group are refused before anything is written.
+     *  The project is not made active. */
+    create(params: ProjectCreateParams): Promise<ProjectCreateResult>;
   };
   readonly files: {
     readFolder(params: ReadFolderParams): Promise<ReadFolderResult>;
@@ -595,6 +602,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       async activate(projectId) {
         await call("project.activate", { projectId });
       },
+      create: (params) => call("project.create", params),
     },
     files: {
       readFolder: (params) => call("files.readFolder", params),

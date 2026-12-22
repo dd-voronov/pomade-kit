@@ -302,6 +302,36 @@ is `not-found`, a missing or non-string one `invalid-params`. `project.changed` 
 frames as for any switch. It answers a backend and a command too. The fake host changes its active
 project and fires `project.changed`.
 
+**Create a project, or add a folder as one** (`project.create` — a capability of its own; `project.write`
+does not give it):
+
+```ts
+const { project } = await host.project.create({ name: "QuizLab", groupId, folder: { new: "Projects/quizlab" } });
+await host.project.create({ name: "Notes", folder: { existing: "Notes" } });              // ungrouped, no git
+await host.project.create({ name: "Scratch", folder: { new: "Scratch", git: false } });   // no repository
+```
+
+It does what Pomade's New project dialog does: `folder.new` creates the folder (and its missing parents)
+and must not exist yet; `folder.existing` must be a folder already. `git` starts a repository with a
+first commit `Start <name>` — on by default for a new folder, off for an existing one, as the dialog's
+"Track with git" — and is refused (`invalid-params`) for an existing folder another repository tracks; a
+folder that already is a repository is left as it is. The project joins the end of its group
+(`groupId`, any depth; absent or `null` = ungrouped) with every agent visible, `project.created` fires,
+and the answer is `{ project: ProjectRef, gitProblem? }` — `gitProblem` only when the repository or its
+first commit could not be made (git does not know who you are: it says what to run); the project is
+created all the same. The project is not made active (`project.activate` does that).
+
+Refused before anything is written: a name another project has — compared case-insensitively — or
+`"Workspace"`, and a folder that already is a project's, are `already-exists`; so are a new folder that
+exists and the workspace root (the Workspace project's folder). An existing folder that does not exist is
+`not-found`, a file `io-error`, an unknown group `not-found`; an absolute path or one climbing out of the
+workspace `outside-workspace` (a symlink too), `.pomade` `capability-denied`. A folder inside another
+project's, or holding one, is allowed. `checkProjectCreateParams` and `projectCreateRefusal` in
+`pomade-kit/protocol` are the rules; it answers a backend and a command too. The fake host creates the
+folder, adds the project and fires `project.created`; it runs no git — a repository asked for lands in
+`fake.startedRepos` (`{ root, message }`), and an existing folder under a scripted repository (`git`
+option) refuses one.
+
 ## Choose a folder
 
 ```ts
@@ -857,6 +887,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.setActiveProject(id \| null)` | `project.changed` |
 | `fake.setTheme("light" \| "dark")` | `theme.changed` when it changes (start with the `theme` option, default `"light"`; `fake.theme` reads it) |
 | `fake.updateProject(id, { name?, root?, group?, visibleAgents? })` | `project.renamed` to its subscribers when the name or folder changed, `project.updated` when the group or the visible agents changed, and `project.changed` when it is the active project and its name or folder changed (the id stays) |
+| `fake.startedRepos` | — (every repository `project.create` asked for with `git`, in order: `{ root, message }`; the fake host runs no git) |
 | `fake.removeProject(id)` | `project.removed` (the project as it was) to its subscribers, then `project.changed` to the Workspace scope when it was the active project; its group, agents and settings go with it |
 | `fake.clickNotice(index?)` | — (the user clicks a notice the app posted, default the last: its action runs as in Pomade, landing in `openedTabs`). `fake.notices` lists the notices posted, normalized: a key once, a withdrawn one gone |
 | `fake.ready()` | `pomade.ready` with the `startId` option, default `"fake-start"` (sticky: later subscriptions get it at once) |

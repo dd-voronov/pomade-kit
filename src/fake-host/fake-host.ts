@@ -75,6 +75,7 @@ import {
   type MethodName,
   type OverlayAnchor,
   type ProjectChange,
+  type ProjectCreateResult,
   type ProjectRef,
   type Theme,
   type RosterAgent,
@@ -83,6 +84,10 @@ import {
   type AgentTabInfo,
   type AgentTabSessionCause,
   type AgentTabState,
+  checkProjectCreateParams,
+  firstCommitMessage,
+  parentPath,
+  projectCreateRefusal,
 } from "../protocol/index.js";
 import { isPlainEscape } from "../sdk/keys.js";
 import { HostError, type ApiHandler } from "../sdk/client.js";
@@ -357,6 +362,9 @@ export class FakeHost {
   readonly openedTabs: FakeOpenedTab[] = [];
   /** Every `files.reveal`, in order: the project whose Files panel shows the path, and the path. */
   readonly reveals: FakeReveal[] = [];
+  /** The repositories `project.create` asked for (`git`), in order: the folder and the first commit's message. */
+  readonly startedRepos: { root: string; message: string }[] = [];
+  private nextCreatedProject = 0;
   /** Every web link the app opened (`tabs.openLink`), in order: the address, where it opened, the project. */
   readonly openedLinks: FakeOpenedLink[] = [];
   /** Every `git.reveal`, in order: the project whose Git panel shows the repo, and the repo's root as passed. */
@@ -741,6 +749,54 @@ export class FakeHost {
     if (this.active.id !== id) return;
     this.active = { ...WORKSPACE_SCOPE };
     this.bus.publish("project.changed", { ...WORKSPACE_SCOPE });
+  }
+
+  /** `project.create` as Pomade serves it: the params (`checkProjectCreateParams`), then the folder on
+   *  disk, then the workspace's projects and groups (`projectCreateRefusal`); nothing is written until
+   *  all pass. A new folder is created, the project joins its group's end (or Ungrouped's) with every
+   *  agent visible, and `project.created` fires; it is not made active. The fake host runs no git: a
+   *  request for a repository is recorded in `startedRepos`, and an existing folder inside a scripted
+   *  repository (`options.git`) refuses one, as Pomade refuses a folder another repository tracks. */
+  private createProjectCall(params: unknown): ProjectCreateResult {
+    const checked = checkProjectCreateParams(params);
+    if (!checked.ok) throw new CallError(checked.error.code, checked.error.message);
+    const { name, groupId, folder } = checked.value;
+    const ws = this.workspace;
+    if (folder.kind === "new") {
+      if (ws.exists(folder.path)) throw new CallError("already-exists", `${JSON.stringify(folder.path)} already exists`);
+      for (let dir = parentPath(folder.path); dir !== ""; dir = parentPath(dir)) {
+        if (ws.kindOf(dir) === "file") throw new CallError("io-error", `ENOTDIR: ${JSON.stringify(dir)} is a file`);
+      }
+    } else {
+      const kind = ws.kindOf(folder.path);
+      if (kind === null) throw new CallError("not-found", `${JSON.stringify(folder.path)} does not exist`);
+      if (kind !== "dir") throw new CallError("io-error", `${JSON.stringify(folder.path)} is not a folder`);
+      requireAllowedTarget(ws, folder.path);
+      if (folder.git && !this.gitRepos.some((r) => r.root === folder.path)) {
+        const outer = this.gitRepos.find((r) => r.root === "" || folder.path.startsWith(`${r.root}/`));
+        if (outer) {
+          throw new CallError(
+            "invalid-params",
+            `${JSON.stringify(folder.path)} is tracked by the repository ${outer.name}; add it without git`,
+          );
+        }
+      }
+    }
+    const refusal = projectCreateRefusal(checked.value, {
+      projects: this.projects,
+      hasGroup: (id) => this.groupList.some((g) => g.id === id),
+    });
+    if (refusal) throw new CallError(refusal.code, refusal.message);
+    if (folder.kind === "new") this.emit(ws.createFolder(folder.path));
+    const project: ProjectRef = { id: `created-${++this.nextCreatedProject}`, kind: "project", name, root: folder.path };
+    this.projects.push(project);
+    if (groupId !== null) this.projectGroup.set(project.id, groupId);
+    this.projectAgents.set(project.id, ["*"]);
+    this.projectSettings.set(project.id, {});
+    if (folder.git) this.startedRepos.push({ root: folder.path, message: firstCommitMessage(name) });
+    this.refreshGitWatches();
+    this.bus.publish("project.created", { ...project });
+    return { project: { ...project } };
   }
 
   /** `project.updated` to its subscribers; a `settings` change reaches only this app (the fake host's one app). */
@@ -1213,6 +1269,8 @@ export class FakeHost {
       case "project.removeScopeFolder":
       case "project.activate":
         return dispatchProjects(this.data, method, params);
+      case "project.create":
+        return this.createProjectCall(params);
       case "files.symlink":
       case "files.removeSymlink":
         return dispatchSymlinks(this.data, method, params);

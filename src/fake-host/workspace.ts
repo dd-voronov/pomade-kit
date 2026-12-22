@@ -188,6 +188,11 @@ export class Workspace {
     return changes;
   }
 
+  /** Create a folder and its missing parents. Returns the changes. */
+  createFolder(folder: string): FileChange[] {
+    return this.ensureFolder(folder);
+  }
+
   private ensureFolder(folder: string): FileChange[] {
     const node = this.nodes.get(folder);
     if (node?.kind === "dir") return [];
