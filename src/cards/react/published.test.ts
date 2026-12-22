@@ -41,7 +41,8 @@ beforeAll(() => {
   options = config.options;
   const program = ts.createProgram(
     [join(root, "src/cards/react/index.ts"), join(root, "src/cards/index.ts")],
-    { ...options, outDir: join(folder, "dist"), declarationMap: false, sourceMap: false },
+    // Emit only: `npm run typecheck` checks these sources; checking them again here would double the hook's work.
+    { ...options, outDir: join(folder, "dist"), declarationMap: false, sourceMap: false, noCheck: true },
   );
   program.emit();
   writeFileSync(join(folder, "package.json"), '{ "type": "module" }');
