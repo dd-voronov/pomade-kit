@@ -5,6 +5,7 @@ import { removeField, setBody, setField, setKeyLines, type FieldWriteResult } fr
 import {
   checkOpenAppParams,
   checkSessionRef,
+  checkWebLink,
   isInside,
   isMarkdownPath,
   readFrontmatter,
@@ -41,6 +42,18 @@ export type FakeOpenedTab =
   | { kind: "attached"; projectId: string; session: SessionRef; title?: string }
   | { kind: "app"; projectId: string; route: string; key?: string; title?: string; tabKind?: string };
 
+/** Where Pomade opens web links — the person's "Web links open in" setting: a browser tab in Pomade, or the default browser. */
+export type FakeWebLinksOpenIn = "pomade" | "default-browser";
+
+/** A web link the app opened (`tabs.openLink`), as the fake host records it: the address as Pomade opens it
+ *  (normalized, `checkWebLink`), where the setting sent it, and the project whose tab strip got the browser tab
+ *  (`place: "pomade"`) or would have (`"default-browser"`). */
+export interface FakeOpenedLink {
+  url: string;
+  place: FakeWebLinksOpenIn;
+  projectId: string;
+}
+
 /** A `files.reveal` as the fake host records it: the project whose Files panel shows `path`. */
 export interface FakeReveal {
   projectId: string;
@@ -69,6 +82,9 @@ export interface DataContext {
   readonly tabKinds: Readonly<Record<string, AppTabKind>> | undefined;
   readonly openedTabs: FakeOpenedTab[];
   readonly reveals: FakeReveal[];
+  readonly openedLinks: FakeOpenedLink[];
+  /** The "Web links open in" setting `tabs.openLink` follows. */
+  readonly webLinksOpenIn: FakeWebLinksOpenIn;
   listProjects(): ProjectListResult;
   /** Per project: its visible agents and this app's settings. */
   readonly projectAgents: Map<string, string[]>;
@@ -302,7 +318,10 @@ export function dispatchReveal(ctx: DataContext, p: Obj): unknown {
 }
 
 /** The tab methods of pomade:E-030. */
-export type TabDataMethod = Extract<MethodName, "tabs.openFile" | "tabs.openTerminal" | "tabs.openAttached" | "tabs.openApp">;
+export type TabDataMethod = Extract<
+  MethodName,
+  "tabs.openFile" | "tabs.openTerminal" | "tabs.openAttached" | "tabs.openLink" | "tabs.openApp"
+>;
 
 export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj): unknown {
   const ws = ctx.workspace;
@@ -328,6 +347,15 @@ export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj): u
         session: ref.value,
         ...(title !== undefined ? { title: title.trim() } : {}),
       });
+      return {};
+    }
+    case "tabs.openLink": {
+      const url = checkWebLink(p.url);
+      if (!url.ok) throw new CallError("invalid-params", url.message);
+      const project = ctx.project(optionalString(p, "projectId"));
+      // In the default browser nothing in Pomade moves; a browser tab switches to its project as any opened tab does.
+      if (ctx.webLinksOpenIn === "pomade") ctx.activate(project.id);
+      ctx.openedLinks.push({ url: url.value, place: ctx.webLinksOpenIn, projectId: project.id });
       return {};
     }
     case "tabs.openTerminal": {

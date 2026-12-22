@@ -385,6 +385,18 @@ await host.tabs.openAttached({ session: { app: "hello", session: "ticker" }, tit
 session's own; the tab shows the owner's name after it ("Coda web · Runner"). A malformed reference
 is `invalid-params`.
 
+```ts
+await host.tabs.openLink({ url: "https://example.com/docs" });                   // where the person's setting says
+await host.tabs.openLink({ url: "http://localhost:5173/board", projectId: "p1" });
+```
+
+`openLink` opens a web link exactly as a link in Pomade's own views opens: the person's "Web links
+open in" setting sends it to a browser tab (right of the active tab of `projectId`, and Pomade
+switches there, as above) or to the Mac's default browser, where nothing in Pomade moves. The
+address is an absolute `http:` or `https:` URL; any other scheme — `file:`, `javascript:`,
+`mailto:` — or text that is no URL is `invalid-params`. `checkWebLink(url)` in `pomade-kit/protocol`
+is the rule both hosts apply.
+
 ## Agent tabs
 
 Pomade's agent tabs (pomade:E-033; HOST-API §4 `agentTabs`): the session bound to each, its title,
@@ -681,7 +693,8 @@ It implements all of HOST-API v0 with the same messages: frontmatter exactly as 
 detection), the Workspace scope as `WORKSPACE_PROJECT_ID` (`"__workspace__"`), Pomade's default tree ignore list
 (`.git`, `node_modules`, `.DS_Store`; `ignore` option), the manifest's capabilities, every error
 code, and the events. An app's scope folders live per project in memory; `workspaceRoot` (default
-`/fake/workspace`) is the absolute folder the workspace stands for. Test controls emit the events Pomade would:
+`/fake/workspace`) is the absolute folder the workspace stands for; `webLinksOpenIn` (`"pomade"`, the default, or
+`"default-browser"`) is the setting `tabs.openLink` follows. Test controls emit the events Pomade would:
 
 | Control | Emits |
 |---|---|
@@ -707,6 +720,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.answerPick(path \| null)` | — (queues the user's next picker choice, a folder for `pickFolder` and a file for `pickFile`; an answer outside the root, of the wrong kind or, for `pickFile`, of another extension is refused and the next answer used; none left = cancel). `fake.pickRequests` logs `{ kind, root, initial }` per picker, plus `extensions` for `pickFile` (its `under` is both `root` and `initial`) |
 | `fake.setGitRepos(repos)` | `git.changed` to each git watch whose scope's repos changed |
 | `fake.openedTabs` | — (every `tabs.openFile` / `openTerminal` / `openApp`, in order: `{ kind: "file", projectId, path }` · `{ kind: "terminal", projectId, cwd, command?, title? }` · `{ kind: "app", projectId, route, key?, title?, tabKind? }`; the call switches the active project like Pomade) |
+| `fake.openedLinks` | — (every `tabs.openLink`, in order: `{ url, place, projectId }` — the address normalized (`checkWebLink`), `place` the `webLinksOpenIn` option it followed, the target project; `place: "pomade"` switches the active project like Pomade, `"default-browser"` moves nothing) |
 | `fake.reveals` | — (every `files.reveal`, in order: `{ projectId, path }` — the project whose Files panel shows the path, the Workspace scope's when the path lies outside the target project's folder; the call switches the active project like Pomade) |
 | `fake.gitReveals` | — (every `git.reveal`, in order: `{ projectId, path }` — the project whose Git panel shows the repo, the Workspace scope's when the repo is outside the target project's scope, and `path` as passed; the call switches the active project like Pomade) |
 | `fake.openAppTab({ projectId?, icon?, route? })` | `project.changed` when the project changes (the user opens the app's tab from the new-tab menu, or a strip icon whose action opens a tab; an open one is focused — the icon-less one navigated to `route`; returns the tab) |

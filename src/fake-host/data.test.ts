@@ -592,6 +592,66 @@ describe("tabs.openAttached", () => {
   });
 });
 
+describe("tabs.openLink", () => {
+  const PROJECTS = [
+    { id: "pomade", name: "Pomade", root: "Projects/Pomade" },
+    { id: "kit", name: "pomade-kit", root: "Projects/pomade-kit" },
+  ];
+
+  it("opens a web link in a browser tab of the target project and switches to it — the setting's default", async () => {
+    const fh = fake({ projects: PROJECTS, activeProject: "pomade" });
+    const host = await client(fh);
+    const seen: string[] = [];
+    host.project.onChange((p) => seen.push(p.id));
+    await host.tabs.openLink({ url: "https://example.com/docs" });
+    await host.tabs.openLink({ url: "HTTP://Example.com/a b", projectId: "kit" });
+    await flush();
+    expect(fh.openedLinks).toEqual([
+      { url: "https://example.com/docs", place: "pomade", projectId: "pomade" },
+      { url: "http://example.com/a%20b", place: "pomade", projectId: "kit" },
+    ]);
+    expect(seen).toEqual(["kit"]);
+    expect(fh.openedTabs).toEqual([]);
+  });
+
+  it("with the setting on the default browser, nothing in Pomade moves", async () => {
+    const fh = fake({ projects: PROJECTS, activeProject: "pomade", webLinksOpenIn: "default-browser" });
+    const host = await client(fh);
+    const seen: string[] = [];
+    host.project.onChange((p) => seen.push(p.id));
+    await host.tabs.openLink({ url: "https://example.com/", projectId: "kit" });
+    await flush();
+    expect(fh.openedLinks).toEqual([{ url: "https://example.com/", place: "default-browser", projectId: "kit" }]);
+    expect(seen).toEqual([]);
+  });
+
+  it("errors: another scheme, no address, an unknown project; needs tabs.open", () => {
+    const f = raw(fake({ projects: PROJECTS }));
+    for (const url of ["file:///etc/hosts", "javascript:alert(1)", "mailto:user@example.com", "example.com", "", undefined, 7]) {
+      expect(f.errorOf("tabs.openLink", { url }), JSON.stringify(url)).toBe("invalid-params");
+    }
+    expect(f.errorOf("tabs.openLink", {})).toBe("invalid-params");
+    expect(f.errorOf("tabs.openLink", { url: "https://example.com", projectId: "ghost" })).toBe("not-found");
+    expect(f.errorOf("tabs.openLink", { url: "https://example.com", projectId: 3 })).toBe("invalid-params");
+    const ro = raw(fake({ manifest: { id: "x1", name: "X", version: "1.0.0", hostApi: 0, capabilities: ["files.read"] } }));
+    expect(ro.errorOf("tabs.openLink", { url: "https://example.com" })).toBe("capability-denied");
+  });
+
+  it("a socket client's link opens in the Workspace scope", () => {
+    const fh = fake({
+      projects: PROJECTS,
+      activeProject: "pomade",
+      manifest: { id: "b1", name: "B", version: "1.0.0", hostApi: 0, capabilities: ["tabs.open"], backend: { entry: "b.mjs", mode: "with-pomade" } },
+    });
+    const got: HostToAppMessage[] = [];
+    const backend = fh.attach((m) => got.push(m), { surface: "backend" });
+    backend.receive({ channel: "pomade", type: "hello", hostApi: 0 });
+    backend.receive({ channel: "pomade", type: "call", id: "1", method: "tabs.openLink", params: { url: "https://example.com/" } });
+    expect(got.at(-1)).toMatchObject({ ok: true });
+    expect(fh.openedLinks).toEqual([{ url: "https://example.com/", place: "pomade", projectId: "__workspace__" }]);
+  });
+});
+
 describe("project.list and project ids", () => {
   const GROUPS = [
     { id: "g-build", name: "Building tools" },

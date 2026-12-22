@@ -392,6 +392,16 @@ export interface OpenAttachedParams {
   projectId?: string;
 }
 
+/** `tabs.openLink` — open a web link as a link in Pomade's own views opens: in a browser tab, or in the
+ *  default browser, as the person's "Web links open in" setting says (pomade:T-394). */
+export interface OpenLinkParams {
+  /** An absolute `http:` or `https:` address (`checkWebLink`); any other scheme is `invalid-params`. */
+  url: string;
+  /** The project whose tab strip gets the browser tab; default the active project. Pomade switches to it
+   *  when the link opens in Pomade; nothing in Pomade moves when it opens in the default browser. */
+  projectId?: string;
+}
+
 // ── Workspace data: projects (pomade:E-030) ────────────────────────────────
 
 /** A sidebar group (groups nest). */
@@ -674,6 +684,7 @@ export interface HostMethods {
   "tabs.openFile": { params: OpenFileParams; result: Record<string, never> };
   "tabs.openTerminal": { params: OpenTerminalParams; result: Record<string, never> };
   "tabs.openAttached": { params: OpenAttachedParams; result: Record<string, never> };
+  "tabs.openLink": { params: OpenLinkParams; result: Record<string, never> };
   "project.list": { params: Record<string, never>; result: ProjectListResult };
   "project.getSettings": { params: ProjectIdParams; result: ProjectSettingsResult };
   "project.setSettings": { params: SetProjectSettingsParams; result: ProjectSettingsResult };
@@ -744,6 +755,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "tabs.openFile": "tabs.open",
   "tabs.openTerminal": "tabs.open",
   "tabs.openAttached": "tabs.open",
+  "tabs.openLink": "tabs.open",
   "project.list": "project.read",
   "project.getSettings": "project.read",
   "project.setSettings": "project.write",
