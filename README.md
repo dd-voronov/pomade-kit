@@ -839,6 +839,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.overlayResizes` | — (every height an overlay frame asked for with `overlay.resize`, in order, as given) |
 | `fake.pictureShows` | — (every `pictures.show`, in order: `{ paths, start }` — the paths normalized, `start` 0 when none was given) |
 | `fake.panelShows` | — (every `panel.show`, in order: `{ icon, route? }` — the icon shown, the call's or the app's first panel icon; `route` as given, absent when none) |
+| `fake.screenPopups(key?)` · `fake.closePopup(item?, key?)` · `fake.popupFrameSize` | — (a screen frame's popups as `PopupsState`; the user's × on one, or on all; the frame size the popups are laid out in, default `{ width: 1280, height: 800 }`) |
 | `fake.screenOpens` | — (every `screen.open`, in order: `{ screen, key?, route? }` — the screen shown, the call's or the app's first; `key` and `route` as given, absent when none) |
 
 **The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab`)
@@ -1143,6 +1144,42 @@ records each open in `fake.screenOpens` (`{ screen, key?, route? }`), shows that
 app's other screen frames are hidden, the route given reaches it as `route.changed` — and runs a screen
 frame's `onClose` after `screen.close` is answered. It keeps no layout behind the screen: tab and panel
 frames stay as they are.
+
+**Popups over the screen — a live terminal, a file, the app's card.** From a screen frame the app opens
+popups over its screen: a terminal or agent tab (the very tab, kept running) or a file in Pomade's own
+viewer, as the **main popup** in the middle, or **beside** it. The main popup may be the app's own card,
+which Pomade does not draw: it says where (`card`), and the app draws it there.
+
+```ts
+await host.popups.open({ main: { kind: "card", key: cardId }, area: { top: 64, right: 24, bottom: 120, left: 24 } });
+await host.popups.open({ beside: { kind: "terminal", tabId } });        // the stack: the terminal first, then files
+await host.popups.open({ beside: { kind: "file", path: "Projects/x/docs/limits.md" } });
+host.popups.onChange((p) => {
+  drawCard(p.card);                                    // PopupRect | null, px in the screen frame
+  waitingList.hidden = p.main?.kind === "card" && p.beside.length > 0;
+});
+await host.popups.arrange({ swapped: true });          // the stack on the left
+await host.popups.close({ item: { kind: "file", path: "Projects/x/docs/limits.md" } });
+await host.popups.close();                             // all; what was beside the card is kept for it
+await host.popups.forget({ main: { kind: "card", key: cardId } });  // a card that is done
+```
+
+Every call answers the screen's `PopupsState` — `{ main, beside, open, swapped, expanded, card }`; the
+same reaches `host.popups.onChange` on every change, the user's included (a ×, a rolled line, the divider,
+a header dragged to swap the sides, ⤢). `beside` is a stack in a fixed order — the terminal first (one; another replaces it), then the files in the order opened —
+with one open (`open`, its index) and the others rolled up to a line each. The stack, the open item, the
+divider position and the side are kept per main popup (a card by `key`) for the run. `area` is the box the
+popups lie in, px in from the frame's edges (default 0). Only a screen frame may call; `popups.open` needs
+`tabs.open`. Refused: `beside` with no main popup or equal to it, swapping or expanding what is not open,
+malformed items (`invalid-params`); an unknown terminal tab or a missing file (`not-found`); a path outside
+the workspace (`outside-workspace`) or under `.pomade` (`capability-denied`). The pure model and layout —
+`openPopups`, `closePopups`, `arrangePopups`, `forgetPopups`, `layoutPopups`, `popupsState`, `popupKey` —
+are exported from `pomade-kit/protocol`, Pomade's own.
+
+The fake host serves popups for a screen frame, laid out in `fake.popupFrameSize` (default 1280 × 800):
+`fake.screenPopups(key?)` is the screen frame's `PopupsState` (of the frame with that key, else the first
+screen frame), `fake.closePopup(item?, key?)` is the user's × (`popups.changed` follows). A terminal must be
+one of the fake's agent tabs (`agentTabs.list`), a file one of the fake workspace's.
 
 `skills` lists the agent skills the app ships — folders inside the build, each holding a
 `SKILL.md`; a folder's last segment is the skill's name (`SKILL_NAME_RE`, unique):
