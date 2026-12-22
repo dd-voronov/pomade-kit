@@ -65,6 +65,17 @@ describe("parseDatePhrase — Europe/Madrid, now Mon 2026-11-09 14:00", () => {
     ["in 2 weeks", "2026-11-23"],
     ["in 3 months", "2027-02-09"],
     ["+60d", "2027-01-08"],
+    ["-3d", "2026-11-06"],
+    ["- 3d", "2026-11-06"],
+    ["-0d", "2026-11-09"],
+    ["-2w", "2026-10-26"],
+    ["-1mo", "2026-10-09"],
+    ["-3 days", "2026-11-06"],
+    ["3 days ago", "2026-11-06"],
+    ["1 day ago", "2026-11-08"],
+    ["2 weeks ago", "2026-10-26"],
+    ["3 months ago", "2026-08-09"],
+    ["3d ago", "2026-11-06"],
   ])("day offset %s → %s", (text, out) => {
     expect(read(text)).toBe(out);
   });
@@ -76,6 +87,10 @@ describe("parseDatePhrase — Europe/Madrid, now Mon 2026-11-09 14:00", () => {
     ["in 2 hours", "2026-11-09 16:00"],
     ["in 1 hour", "2026-11-09 15:00"],
     ["in 90 minutes", "2026-11-09 15:30"],
+    ["-2h", "2026-11-09 12:00"],
+    ["-15h", "2026-11-08 23:00"],
+    ["2 hours ago", "2026-11-09 12:00"],
+    ["30 min ago", "2026-11-09 13:30"],
   ])("elapsed time %s → %s", (text, out) => {
     expect(read(text)).toBe(out);
   });
@@ -144,11 +159,14 @@ describe("parseDatePhrase — Europe/Madrid, now Mon 2026-11-09 14:00", () => {
     ["nov 31 9:00", "invalid: Nov has no day 31"],
     ["+99999d", "invalid: 99999 days is too far ahead"],
     ["in 10000 hours", "invalid: 10000 hours is too far ahead"],
+    ["-99999d", "invalid: 99999 days is too far back"],
+    ["10000 weeks ago", "invalid: 10000 weeks is too far back"],
+    ["-10000min", "invalid: 10000 min is too far back"],
   ])("invalid %s", (text, out) => {
     expect(read(text)).toBe(out);
   });
 
-  it.each(["", "   ", "buy milk", "tomorrow buy milk", "fri 20", "next fri", "march", "nov", "20", "+3x", "in a week", "3d", "today9:00", "fri at"])(
+  it.each(["", "   ", "buy milk", "tomorrow buy milk", "fri 20", "next fri", "march", "nov", "20", "+3x", "in a week", "3d", "today9:00", "fri at", "ago", "3 ago", "-3x", "-fri", "in 3 days ago", "+3d ago", "a day ago"])(
     "not a date phrase: %j",
     (text) => {
       expect(read(text)).toBe("not-a-date");
@@ -159,6 +177,97 @@ describe("parseDatePhrase — Europe/Madrid, now Mon 2026-11-09 14:00", () => {
     expect(read("  TOMORROW  ")).toBe("2026-11-10");
     expect(read("Nov   20")).toBe("2026-11-20");
     expect(read("Tonight  23:00")).toBe("2026-11-09 23:00");
+  });
+});
+
+describe("direction back — Europe/Madrid, now Mon 2026-11-09 14:00", () => {
+  useTimeZone("Europe/Madrid");
+  const now = at("2026-11-09 14:00");
+  const back = (text: string) => show(parseDatePhrase(text, { now, direction: "back" }));
+  const forward = (text: string) => show(parseDatePhrase(text, { now, direction: "forward" }));
+
+  it.each([
+    ["mon", "2026-11-09"],
+    ["monday", "2026-11-09"],
+    ["sun", "2026-11-08"],
+    ["sat", "2026-11-07"],
+    ["fri", "2026-11-06"],
+    ["Friday", "2026-11-06"],
+    ["thu", "2026-11-05"],
+    ["wed", "2026-11-04"],
+    ["tue", "2026-11-03"],
+  ])("weekday %s → the latest on or before today: %s", (text, out) => {
+    expect(back(text)).toBe(out);
+  });
+
+  it.each([
+    ["nov 9", "2026-11-09"],
+    ["nov 8", "2026-11-08"],
+    ["nov 10", "2025-11-10"],
+    ["nov 20", "2025-11-20"],
+    ["20 nov", "2025-11-20"],
+    ["november 2nd", "2026-11-02"],
+    ["jan 5", "2026-01-05"],
+    ["dec 31", "2025-12-31"],
+    ["feb 29", "2024-02-29"],
+    ["nov 20 2027", "2027-11-20"],
+    ["2026-11-20", "2026-11-20"],
+  ])("month-day %s → the latest on or before today: %s", (text, out) => {
+    expect(back(text)).toBe(out);
+  });
+
+  it.each([
+    ["today", "2026-11-09"],
+    ["yesterday", "2026-11-08"],
+    ["tomorrow", "2026-11-10"],
+    ["tonight", "2026-11-09"],
+    ["+3d", "2026-11-12"],
+    ["in 3 days", "2026-11-12"],
+    ["+1mo", "2026-12-09"],
+    ["-3d", "2026-11-06"],
+    ["3 days ago", "2026-11-06"],
+    ["-2w", "2026-10-26"],
+    ["+2h", "2026-11-09 16:00"],
+    ["-2h", "2026-11-09 12:00"],
+    ["2026-11-20T09:30", "2026-11-20 9:30"],
+  ])("a phrase with a side keeps it: %s → %s", (text, out) => {
+    expect(back(text)).toBe(out);
+    expect(forward(text)).toBe(out);
+  });
+
+  it.each([
+    ["14:00", "2026-11-09 14:00"],
+    ["13:59", "2026-11-09 13:59"],
+    ["14:01", "2026-11-08 14:01"],
+    ["at 23:00", "2026-11-08 23:00"],
+    ["at 7am", "2026-11-09 7:00"],
+  ])("a time alone %s → its latest occurrence at or before now: %s", (text, out) => {
+    expect(back(text)).toBe(out);
+  });
+
+  it.each([
+    ["fri 9pm", "2026-11-06 21:00"],
+    ["mon 18:00", "2026-11-09 18:00"],
+    ["nov 20 9:30", "2025-11-20 9:30"],
+    ["tonight 1:00", "2026-11-10 1:00"],
+  ])("day + time %s → the day by direction, the time as written: %s", (text, out) => {
+    expect(back(text)).toBe(out);
+  });
+
+  it.each([
+    ["nov 31", "invalid: Nov has no day 31"],
+    ["feb 29 2027", "invalid: Feb 2027 has 28 days"],
+    ["tomorrow 25:00", "invalid: 25:00 is not a time — use 0:00–23:59"],
+    ["next fri", "not-a-date"],
+    ["last fri", "not-a-date"],
+    ["buy milk", "not-a-date"],
+  ])("invalid and not-a-date read the same: %s → %s", (text, out) => {
+    expect(back(text)).toBe(out);
+    expect(forward(text)).toBe(out);
+  });
+
+  it("forward is the default", () => {
+    for (const text of ["fri", "nov 8", "feb 29", "9:00", "mon"]) expect(show(parseDatePhrase(text, { now }))).toBe(forward(text));
   });
 });
 
@@ -185,6 +294,26 @@ describe("day boundary — the Planner's 03:00", () => {
   ])("%s at 01:30 → %s with the boundary, %s with the calendar date", (text, planner, calendar) => {
     expect(show(parseDatePhrase(text, { now: night, dayBoundary: boundary }))).toBe(planner);
     expect(show(parseDatePhrase(text, { now: night }))).toBe(calendar);
+  });
+
+  it.each([
+    ["mon", "2026-11-09", "2026-11-09"],
+    ["tue", "2026-11-03", "2026-11-10"],
+    ["sun", "2026-11-08", "2026-11-08"],
+    ["nov 9", "2026-11-09", "2026-11-09"],
+    ["nov 10", "2025-11-10", "2026-11-10"],
+    ["-1d", "2026-11-08", "2026-11-09"],
+  ])("back: %s at 01:30 → %s with the boundary, %s with the calendar date", (text, planner, calendar) => {
+    expect(show(parseDatePhrase(text, { now: night, dayBoundary: boundary, direction: "back" }))).toBe(planner);
+    expect(show(parseDatePhrase(text, { now: night, direction: "back" }))).toBe(calendar);
+  });
+
+  it("back: the planner day turns at the boundary", () => {
+    const back = (now: Date, text: string) => show(parseDatePhrase(text, { now, dayBoundary: boundary, direction: "back" }));
+    expect(back(at("2026-11-10 2:59"), "tue")).toBe("2026-11-03");
+    expect(back(at("2026-11-10 3:00"), "tue")).toBe("2026-11-10");
+    expect(back(at("2026-11-10 2:59"), "nov 10")).toBe("2025-11-10");
+    expect(back(at("2026-11-10 3:00"), "nov 10")).toBe("2026-11-10");
   });
 
   it("elapsed time ignores the boundary", () => {
@@ -219,6 +348,37 @@ describe("DST and year ends", () => {
       expect(show(parseDatePhrase("+3d", { now }))).toBe("2027-01-02");
       expect(show(parseDatePhrase("fri", { now }))).toBe("2027-01-01");
       expect(show(parseDatePhrase("dec 30", { now }))).toBe("2026-12-30");
+    });
+
+    it("back: phrases cross the year end", () => {
+      const back = (now: Date, text: string) => show(parseDatePhrase(text, { now, direction: "back" }));
+      const jan2 = at("2027-01-02 10:00"); // a Saturday
+      expect(back(jan2, "dec 30")).toBe("2026-12-30");
+      expect(back(jan2, "dec 31")).toBe("2026-12-31");
+      expect(back(jan2, "jan 1")).toBe("2027-01-01");
+      expect(back(jan2, "jan 2")).toBe("2027-01-02");
+      expect(back(jan2, "jan 3")).toBe("2026-01-03");
+      expect(back(jan2, "wed")).toBe("2026-12-30");
+      expect(back(jan2, "sat")).toBe("2027-01-02");
+      expect(back(jan2, "-3d")).toBe("2026-12-30");
+      expect(back(jan2, "yesterday")).toBe("2027-01-01");
+      expect(back(at("2027-01-01 0:30"), "23:00")).toBe("2026-12-31 23:00");
+      const dec31 = at("2026-12-31 10:00");
+      expect(back(dec31, "dec 31")).toBe("2026-12-31");
+      expect(back(dec31, "jan 1")).toBe("2026-01-01");
+      expect(back(dec31, "tomorrow")).toBe("2027-01-01");
+      expect(back(dec31, "+1d")).toBe("2027-01-01");
+    });
+
+    it("back: the first day of a year is today, not a year ago", () => {
+      expect(show(parseDatePhrase("jan 1", { now: at("2027-01-01 0:00"), direction: "back" }))).toBe("2027-01-01");
+      expect(show(parseDatePhrase("dec 31", { now: at("2027-01-01 0:00"), direction: "back" }))).toBe("2026-12-31");
+    });
+
+    it("back: feb 29 is the last leap day, today on one", () => {
+      expect(show(parseDatePhrase("feb 29", { now: at("2028-02-29 9:00"), direction: "back" }))).toBe("2028-02-29");
+      expect(show(parseDatePhrase("feb 29", { now: at("2028-02-28 9:00"), direction: "back" }))).toBe("2024-02-29");
+      expect(show(parseDatePhrase("feb 29", { now: at("2028-03-01 9:00"), direction: "back" }))).toBe("2028-02-29");
     });
 
     it("+1mo clamps to a shorter month", () => {

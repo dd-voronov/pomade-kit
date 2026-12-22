@@ -28,7 +28,7 @@ tags (`vX.Y.Z`); pin one. A breaking change is a major version.
 | `pomade-kit/fake-host/node` | the fake host's socket side: an app's backend and commands connect to it as to Pomade (`serveFakeHost`); the frame relay: a page hosting the app's frames against it (`serveFrameRelay`) | Node |
 | `pomade-kit/frontmatter` | field-only frontmatter writes: `setField`, `removeField`, body writes `setBody` / `getBody`, and the block core Pomade's editor uses | browser and Node |
 | `pomade-kit/schedule` | the schedule format: `parseSchedule` with readable errors, the occurrence engine, `describeSchedule`, `formatSchedule` | browser and Node |
-| `pomade-kit/dates` | date phrases: `parseDatePhrase` (`fri`, `tomorrow`, `+3d`, `nov 20`, `tonight 23:00`, `in 2 hours`) and `currentDay` with a day boundary | browser and Node |
+| `pomade-kit/dates` | date phrases: `parseDatePhrase` (`fri`, `tomorrow`, `+3d`, `-2d`, `nov 20`, `tonight 23:00`, `in 2 hours`), looking forward or back, and `currentDay` with a day boundary | browser and Node |
 | `pomade-kit/scanners` | terminal output readers: `MarkerScanner` (Pomade's shell markers), `AttentionScanner` (bell, notifications), `AgentStateScanner` (claude/codex working, idle — with or without background work going — or waiting at a permission, trust, background-work, question or consent prompt, or at a screen no rule names) | browser and Node |
 | `pomade-kit/cards` | the card an agent writes and an app shows: its schema, the parameters of `emit_card`, the checks and `createCard`, the card file's format, its index entry | browser and Node |
 | `pomade-kit/cards/node` | the card files and threads on disk | Node |
@@ -1213,6 +1213,8 @@ editor, Runner's "Run at…".
 import { parseDatePhrase, currentDay } from "pomade-kit/dates";
 
 const r = parseDatePhrase(input, { now: new Date(), dayBoundary: { hour: 3, minute: 0 } });
+// A field for a past day: `fri` is the last Friday, `nov 2` the last Nov 2.
+parseDatePhrase(input, { now: new Date(), direction: "back" });
 switch (r.kind) {
   case "date":       r.date; break;                  // "2026-11-13" — a whole day
   case "date-time":  r.at; r.date; r.time; break;    // a moment: the instant, its local date and time
@@ -1229,12 +1231,21 @@ currentDay(now, { hour: 3, minute: 0 });             // the Planner day: at 01:3
 | `nov 20`, `20 nov`, `november 20th` | 2026-11-20 — the first on or after today (`nov 8` → 2027-11-08, `feb 29` → 2028-02-29) |
 | `nov 20 2027`, `nov 20, 2027`, `2026-11-20` | that date |
 | `+3d` or `in 3 days` · `+2w` or `in 2 weeks` · `+1mo` | 2026-11-12 · 2026-11-23 · 2026-12-09 (months clamp to short months) |
-| `+2h` · `+30min` · `in 2 hours` · `in 90 minutes` | `now` plus that much elapsed time |
+| `-3d` or `3 days ago` · `-2w` or `2 weeks ago` · `-1mo` | 2026-11-06 · 2026-10-26 · 2026-10-09 |
+| `+2h` · `+30min` · `in 2 hours` · `in 90 minutes` · `-2h` · `2 hours ago` | `now` plus or minus that much elapsed time |
 | `tonight 23:00` · `tonight 1:00` | 2026-11-09 23:00 · 2026-11-10 1:00 (before 12:00 = the next morning) |
 | `tomorrow 9:00`, `fri at 9pm`, `nov 20 9:30` | that day at that time |
 | `23:00`, `at 7am` (a time alone) | its next occurrence after `now` |
 | `2026-11-20T09:30` (`<input type="datetime-local">`) | that local date and time, even if it has passed |
 
+- **Direction.** `direction: "back"` is for a field that holds a past day (the Planner's Came up).
+  Only phrases that name no side of today turn around: a weekday is the latest on or before the
+  reference day, 0–6 days back (`fri` → 2026-11-06, `mon` → today); a date without a year the
+  latest on or before it (`nov 20` → 2025-11-20, `nov 9` → today, `feb 29` → 2024-02-29); a time
+  alone its latest occurrence at or before `now`. Phrases with a side keep it — `tomorrow`, `+3d`,
+  `in 2 hours` stay ahead, `yesterday`, `-3d`, `2 hours ago` stay behind — and so do dates with a
+  year; refusing a day on the wrong side is the caller's. A time after a day phrase never moves the
+  day (`fri 9pm` on a Friday morning is tonight). The default, `"forward"`, is the table above.
 - **Day boundary.** Day phrases count from the reference day: the calendar date, or with
   `dayBoundary` the Planner's day — at 01:30 with a 03:00 boundary, `today` is still yesterday's
   date and `tomorrow` is today's. Elapsed-time phrases (`+2h`), a time alone and
@@ -1246,9 +1257,9 @@ currentDay(now, { hour: 3, minute: 0 });             // the Planner day: at 01:3
   skipped time moves forward by the gap, a repeated one is its first pass). `date` and `time` in
   the result are where `at` actually falls.
 - **Invalid** means the text reads as a date but names none: `nov 31`, `feb 29 2027`,
-  `2026-02-30`, `tomorrow 25:00`, `13pm`, `+99999d`, `2026-11-20T24:00`.
-- Case and extra spaces are ignored. Anything else — `buy milk`, `next fri`, `fri 20` — is
-  `not-a-date`.
+  `2026-02-30`, `tomorrow 25:00`, `13pm`, `+99999d`, `-99999d`, `2026-11-20T24:00`.
+- Case and extra spaces are ignored. Anything else — `buy milk`, `next fri`, `last fri`,
+  `fri 20` — is `not-a-date`, in either direction.
 
 ## Agent output scanners
 
