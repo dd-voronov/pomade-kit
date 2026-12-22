@@ -95,6 +95,19 @@ describe("agentTabs params", () => {
     }
   });
 
+  it("crewmate: true is kept on launch, false is the default and dropped, anything else is refused", () => {
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", crewmate: true })).toEqual({ ok: true, params: { agentId: "claude", crewmate: true } });
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", crewmate: false })).toEqual({ ok: true, params: { agentId: "claude" } });
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", crewmate: undefined })).toEqual({ ok: true, params: { agentId: "claude" } });
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", background: true, crewmate: true, prompt: "Go" })).toEqual({
+      ok: true,
+      params: { agentId: "claude", prompt: "Go", background: true, crewmate: true },
+    });
+    for (const crewmate of ["true", 1, 0, null, {}, []]) {
+      expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", crewmate })).toMatchObject({ ok: false, error: { code: "invalid-params", message: '"crewmate" must be a boolean' } });
+    }
+  });
+
   it("cwd: a worktree folder under .pomade is accepted, any other path there is refused", () => {
     const calls = (cwd: string) => [
       parseAgentTabsParams("agentTabs.launch", { agentId: "claude", cwd }),

@@ -133,6 +133,10 @@ export interface AgentTabsLaunchParams {
   /** `true`: the tab opens without coming to the front — the active project, the active tab and the
    *  keyboard focus stay as they are. Default `false`. */
   background?: boolean;
+  /** `true`: the tab is a crewmate — an agent the app runs on the person's behalf. Its tab keeps its
+   *  own unread dot, but does not add to its project's unread count; at quit, Pomade says how many
+   *  crewmates are at work. Kept with the tab while its agent runs, a revive included. Default `false`. */
+  crewmate?: boolean;
 }
 
 /** `agentTabs.resume` — resume a session in a new tab, or focus the tab it is already bound to (`background`: only return it). */
@@ -267,6 +271,11 @@ function background(o: Record<string, unknown>): { background?: true } {
   return o.background === true ? { background: true } : {};
 }
 
+function crewmate(o: Record<string, unknown>): { crewmate?: true } {
+  if (o.crewmate !== undefined && typeof o.crewmate !== "boolean") fail("invalid-params", '"crewmate" must be a boolean');
+  return o.crewmate === true ? { crewmate: true } : {};
+}
+
 function session(o: Record<string, unknown>): string {
   const sessionId = str(o, "sessionId");
   if (!SESSION_ID_RE.test(sessionId)) fail("invalid-params", '"sessionId" must be a session id (letters, digits, ".", "_", ":", "-")');
@@ -329,7 +338,10 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
           const agentId = id(o, "agentId");
           const mode = o.mode === undefined ? {} : { mode: id(o, "mode") };
           const prompt = o.prompt === undefined ? {} : { prompt: agentText(o, "prompt") };
-          return { agentId, ...project(o), ...folder(o), ...mode, ...oneWord(o, "model"), ...oneWord(o, "effort"), ...prompt, ...background(o) };
+          return {
+            agentId, ...project(o), ...folder(o), ...mode, ...oneWord(o, "model"), ...oneWord(o, "effort"), ...prompt, ...background(o),
+            ...crewmate(o),
+          };
         }
         case "agentTabs.resume": {
           const agentId = id(o, "agentId");

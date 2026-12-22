@@ -288,7 +288,8 @@ export interface HostClient {
     /** Bring a tab to the front; its project becomes active (`tabs.open`). */
     focus(tabId: string): Promise<void>;
     /** Start an agent in a new tab (`tabs.open`), with `background: true` without bringing it to the front,
-     *  with `model` on that model (`--model <model>` on its command) and `effort` at that effort level;
+     *  with `model` on that model (`--model <model>` on its command) and `effort` at that effort level,
+     *  with `crewmate: true` as a crewmate (its tab does not add to its project's unread count);
      *  resolves with the tab's id. */
     launch(params: AgentTabsLaunchParams): Promise<AgentTabsOpenResult>;
     /** Resume a session in a new tab, with `mode` in that mode and `model` / `effort` as for `launch`, or focus the tab it is bound to
