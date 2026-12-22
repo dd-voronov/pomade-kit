@@ -438,7 +438,8 @@ keeps it, and Pomade passes it again when it revives that tab).
 **`mode`** on `resume` (pomade:T-395) resumes the session in one of the agent's modes, as on `launch`:
 its `args` go with the agent's resume command (`claude --dangerously-skip-permissions --resume <id>`,
 `codex --dangerously-bypass-approvals-and-sandbox resume <id>`). Absent, the session resumes with none of
-them — the agent's own settings. A mode the agent does not have is `invalid-params`. A live tab already
+them — the agent's own settings (in Pomade, a tab of an earlier run that the call brings back runs in
+the mode it ran in). A mode the agent does not have is `invalid-params`. A live tab already
 bound to the session is returned (or focused) as it runs: its mode does not change. The fake host keeps the model in
 `openedAgentTabs`.
 
