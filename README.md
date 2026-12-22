@@ -252,7 +252,8 @@ Settings are plain JSON (`JsonValue`), at most 64 KiB per app per project
 (`PROJECT_SETTINGS_MAX_BYTES`); each app sees only its own. They live with the project in Pomade's
 workspace config, so they follow renames and moves. The Workspace scope (`"__workspace__"`) has no
 settings and offers every agent. `pomade-kit/protocol` exports the shared checks: `jsonProblem`,
-`mergeProjectSettings`, `settingsSizeProblem`, `normalizeVisibleAgents`.
+`mergeProjectSettings`, `settingsSizeProblem`, `normalizeVisibleAgents`, and `projectOffersAgent` with
+`agentStartRefusal` — an app's agent tab starts only an agent the project offers (Agent tabs, below).
 
 To follow a project's group, visible agents and settings as they change — in Pomade's sidebar,
 from another app or from this one — subscribe to `project.updated` (declared in the manifest's
@@ -426,10 +427,14 @@ workspace's own `.pomade/worktrees` (`isPomadeWorktreePath`), or a folder inside
 
 **An app starts only an agent its project offers** (pomade:T-397): `launch` and `resume` of an agent the
 project's visible agents (`project.getAgents` / `project.setAgents`; `["*"]` = every agent) do not list are
-`capability-denied`, with a message that names the project and the agent. The Workspace project offers every
-agent. The person starts any agent anywhere; only an app's start is checked. `projectOffersAgent` and
-`agentNotOfferedError` in `pomade-kit/protocol` are the rule both hosts apply; in the fake host a project's
-`visibleAgents` (seeded, or `updateProject`) decide it.
+`capability-denied`, with a message that names the project and the agent — a `resume` that a live tab
+already holds too. The Workspace project offers every agent. The checks run in order: an agent not in the
+roster is `not-found` first. The person starts any agent anywhere, and so does the roster app
+(`ROSTER_APP_ID`, `pomade-agents`): its Roster and Sessions view start what the person picks. In
+`pomade-kit/protocol`, `agentStartRefusal({ appId, projectName, visibleAgents, agentId })` is the rule both
+hosts apply (`null` when the start goes on) and `projectOffersAgent(visibleAgents, agentId)` its test of
+the list; in the fake host a project's `visibleAgents` (seeded, or `updateProject`) and the manifest's
+`id` decide it.
 
 **`model`** on `launch` starts the agent on a model as its CLI names it (pomade:T-395): Pomade adds
 `--model <model>` to the agent's command, for Claude and Codex agents alike, and does not check that the

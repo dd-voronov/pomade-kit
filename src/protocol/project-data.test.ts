@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agentNotOfferedError, jsonProblem, mergeProjectSettings, normalizeVisibleAgents, projectOffersAgent, scopeFolderPath, settingsSizeProblem } from "./project-data.js";
+import { agentStartRefusal, jsonProblem, mergeProjectSettings, normalizeVisibleAgents, projectOffersAgent, scopeFolderPath, settingsSizeProblem } from "./project-data.js";
+import { ROSTER_APP_ID } from "./agent-tabs.js";
 import { PROJECT_SETTINGS_MAX_BYTES } from "./types.js";
 
 describe("jsonProblem", () => {
@@ -155,7 +156,7 @@ describe("scopeFolderPath", () => {
   });
 });
 
-describe("projectOffersAgent / agentNotOfferedError (pomade:T-397)", () => {
+describe("projectOffersAgent / agentStartRefusal (pomade:T-397)", () => {
   it("every agent under *, the listed ones otherwise, none under []", () => {
     expect(projectOffersAgent(["*"], "claude-pm")).toBe(true);
     expect(projectOffersAgent(["claude", "codex"], "codex")).toBe(true);
@@ -164,10 +165,18 @@ describe("projectOffersAgent / agentNotOfferedError (pomade:T-397)", () => {
     expect(projectOffersAgent([], "claude")).toBe(false);
   });
 
-  it("the refusal is capability-denied and names the project and the agent", () => {
-    expect(agentNotOfferedError("QuizLab", "claude-pm")).toEqual({
+  it("an app's start of an agent the project does not offer is capability-denied and names the project and the agent", () => {
+    expect(agentStartRefusal({ appId: "crew", projectName: "QuizLab", visibleAgents: ["claude"], agentId: "claude-pm" })).toEqual({
       code: "capability-denied",
-      message: 'The project "QuizLab" does not offer the agent "claude-pm": an app may start only the agents the project lists (project.setAgents)',
+      message:
+        'The project "QuizLab" does not offer the agent "claude-pm": an app starts only an agent the project lists (project.getAgents); the person adds agents to a project',
     });
+    expect(agentStartRefusal({ appId: "crew", projectName: "QuizLab", visibleAgents: [], agentId: "claude" })?.code).toBe("capability-denied");
+  });
+
+  it("an offered agent, and every start of the roster app, go on", () => {
+    expect(agentStartRefusal({ appId: "crew", projectName: "QuizLab", visibleAgents: ["claude"], agentId: "claude" })).toBeNull();
+    expect(agentStartRefusal({ appId: "crew", projectName: "Workspace", visibleAgents: ["*"], agentId: "claude-pm" })).toBeNull();
+    expect(agentStartRefusal({ appId: ROSTER_APP_ID, projectName: "QuizLab", visibleAgents: [], agentId: "claude-pm" })).toBeNull();
   });
 });

@@ -136,13 +136,21 @@ describe("agent tabs in the fake host", () => {
     expect(await codeOf(host.agentTabs.launch({ agentId: "claude", effort: "very high" }))).toBe("invalid-params");
   });
 
-  it("launch and resume refuse an agent the project does not offer (pomade:T-397); the Workspace project offers every agent", async () => {
-    const { host, fake } = await client({ sessions: [{ agentId: "codex", sessionId: "s-b" }] });
+  it("an app's launch and resume refuse an agent the project does not offer, a live tab's too (pomade:T-397); the Workspace project offers every agent", async () => {
+    const { host, fake } = await client(
+      {
+        sessions: [{ agentId: "codex", sessionId: "s-b" }],
+        agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "codex", sessionId: "s-live", state: "idle" }],
+      },
+      { ...MANIFEST, id: "crew" },
+    );
     fake.updateProject("p-beta", { visibleAgents: ["claude"] });
     const refused = host.agentTabs.launch({ agentId: "codex", projectId: "p-beta" });
     await expect(refused).rejects.toMatchObject({ code: "capability-denied" });
-    await expect(refused).rejects.toThrow('does not offer the agent "codex"');
+    await expect(refused).rejects.toThrow('The project "Beta" does not offer the agent "codex"');
     expect(await codeOf(host.agentTabs.resume({ agentId: "codex", sessionId: "s-b", projectId: "p-beta" }))).toBe("capability-denied");
+    expect(await codeOf(host.agentTabs.resume({ agentId: "codex", sessionId: "s-live", projectId: "p-beta" }))).toBe("capability-denied");
+    expect(await codeOf(host.agentTabs.launch({ agentId: "ghost", projectId: "p-beta" }))).toBe("not-found");
     expect(fake.openedAgentTabs).toEqual([]);
     await host.agentTabs.launch({ agentId: "claude", projectId: "p-beta" });
     await host.agentTabs.launch({ agentId: "codex", projectId: "__workspace__" });
@@ -153,6 +161,17 @@ describe("agent tabs in the fake host", () => {
     expect(fake.openedAgentTabs.map((t) => [t.agentId, t.projectId])).toEqual([
       ["claude", "p-beta"],
       ["codex", "__workspace__"],
+      ["codex", "p-beta"],
+    ]);
+  });
+
+  it("the roster app's starts are the person's: it launches and resumes any agent in any project (pomade:T-397)", async () => {
+    const { host, fake } = await client({ sessions: [{ agentId: "codex", sessionId: "s-b" }] });
+    fake.updateProject("p-beta", { visibleAgents: [] });
+    await host.agentTabs.launch({ agentId: "codex", projectId: "p-beta" });
+    await host.agentTabs.resume({ agentId: "codex", sessionId: "s-b", projectId: "p-beta" });
+    expect(fake.openedAgentTabs.map((t) => [t.agentId, t.projectId])).toEqual([
+      ["codex", "p-beta"],
       ["codex", "p-beta"],
     ]);
   });

@@ -5,12 +5,11 @@
 
 import {
   DEFAULT_AGENT_MODE,
-  agentNotOfferedError,
+  agentStartRefusal,
   isPomadeFolderPath,
   parentPath,
   parseAgentTabsParams,
   pomadeFolderMessage,
-  projectOffersAgent,
   providerModes,
   type AgentTabChange,
   type AgentTabChangedPayload,
@@ -74,6 +73,8 @@ export interface AgentTabsContext {
   project(id: string | undefined): ProjectRef;
   /** The project's visible agents (`["*"]` = every agent; the Workspace project offers every agent). */
   visibleAgents(projectId: string): readonly string[];
+  /** The app the fake host serves: the caller of every launch and resume. */
+  readonly appId: string;
   activate(id: string): void;
   publish(payload: AgentTabChangedPayload): void;
   now(): number;
@@ -205,11 +206,10 @@ export class FakeAgentTabs {
     return tabId;
   }
 
-  /** T-397 — an app starts only an agent the project offers. */
+  /** pomade:T-397 — an app starts only an agent the project offers (`agentStartRefusal`). */
   private offered(project: ProjectRef, agentId: string): void {
-    if (projectOffersAgent(this.ctx.visibleAgents(project.id), agentId)) return;
-    const e = agentNotOfferedError(project.name, agentId);
-    throw new CallError(e.code, e.message);
+    const refused = agentStartRefusal({ appId: this.ctx.appId, projectName: project.name, visibleAgents: this.ctx.visibleAgents(project.id), agentId });
+    if (refused) throw new CallError(refused.code, refused.message);
   }
 
   dispatch(method: AgentTabsMethod, raw: unknown): unknown {

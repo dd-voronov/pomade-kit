@@ -2,6 +2,7 @@
 // (plain JSON, size-capped), the project's visible agents, and its scope folders (pomade:E-047).
 // Shared by Pomade and the fake host.
 
+import { ROSTER_APP_ID } from "./agent-tabs.js";
 import { isPomadeFolderPath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
 import { PROJECT_SETTINGS_MAX_BYTES, type ErrorPayload, type JsonValue } from "./types.js";
 
@@ -76,13 +77,24 @@ export function projectOffersAgent(visibleAgents: readonly string[], agentId: st
   return visibleAgents.includes("*") || visibleAgents.includes(agentId);
 }
 
-/** The refusal of an app's `agentTabs.launch` or `agentTabs.resume` of an agent its project does not
- *  offer (pomade:T-397): `capability-denied`, naming the project and the agent. Only an app's start is
- *  checked; the person may start any agent anywhere. */
-export function agentNotOfferedError(projectName: string, agentId: string): ErrorPayload {
+/** The refusal of an app's `agentTabs.launch` or `agentTabs.resume` (pomade:T-397), or `null` when the
+ *  start may go on. An app starts only an agent its project offers (`visibleAgents`, which
+ *  `project.setAgents` writes; the Workspace project's is `["*"]`): another is `capability-denied`, with
+ *  a message that names the project and the agent. The roster app's starts (`ROSTER_APP_ID`: its Roster
+ *  and its Sessions view, where the person picks the agent and the project) are the person's own and
+ *  are not checked, like the person's starts in Pomade. */
+export function agentStartRefusal(start: {
+  appId: string;
+  projectName: string;
+  visibleAgents: readonly string[];
+  agentId: string;
+}): ErrorPayload | null {
+  if (start.appId === ROSTER_APP_ID || projectOffersAgent(start.visibleAgents, start.agentId)) return null;
   return {
     code: "capability-denied",
-    message: `The project ${JSON.stringify(projectName)} does not offer the agent ${JSON.stringify(agentId)}: an app may start only the agents the project lists (project.setAgents)`,
+    message:
+      `The project ${JSON.stringify(start.projectName)} does not offer the agent ${JSON.stringify(start.agentId)}: ` +
+      "an app starts only an agent the project lists (project.getAgents); the person adds agents to a project",
   };
 }
 

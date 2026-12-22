@@ -456,6 +456,7 @@ export class FakeHost {
         workspaceRoot: this.workspaceRoot,
         project: (id) => this.data.project(id),
         visibleAgents: (id) => (id === WORKSPACE_PROJECT_ID ? ["*"] : (this.projectAgents.get(id) ?? ["*"])),
+        appId: parsed.manifest.id,
         activate: (id) => this.data.activate(id),
         publish: (payload) => this.bus.publish("agentTab.changed", structuredClone(payload) as unknown as JsonValue),
         now: options.now ?? Date.now,
