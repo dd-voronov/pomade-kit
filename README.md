@@ -781,6 +781,7 @@ code, and the events. An app's scope folders live per project in memory; `worksp
 | `fake.overlayResizes` | — (every height an overlay frame asked for with `overlay.resize`, in order, as given) |
 | `fake.pictureShows` | — (every `pictures.show`, in order: `{ paths, start }` — the paths normalized, `start` 0 when none was given) |
 | `fake.panelShows` | — (every `panel.show`, in order: `{ icon, route? }` — the icon shown, the call's or the app's first panel icon; `route` as given, absent when none) |
+| `fake.screenOpens` | — (every `screen.open`, in order: `{ screen, key?, route? }` — the screen shown, the call's or the app's first; `key` and `route` as given, absent when none) |
 
 **The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab`)
 opens or focuses the app's tab as Pomade does: a route that a strip icon's tab renders (an icon with
@@ -1045,6 +1046,45 @@ socket it is `capability-denied`. Keyboard focus stays where it is: an open over
 open. The fake host records each call in `fake.panelShows`; a mounted panel frame of that icon is shown
 (`setHidden(false)`) and gets the route change, the app's other panel frames are hidden, and a panel
 frame attached later for that icon opens at the route.
+
+**The app's screen — the whole area beside the Projects panel.** An app declares its screens in the
+manifest, by id, each with a title (the install summary and the frame's title); a screen is a view of the
+app's own that takes the whole area beside Pomade's Projects panel — the icon strip, the side panel and the
+tabs give way, the Projects panel stays (Crew's first mate of a group):
+
+```jsonc
+"screens": { "first-mate": { "title": "First mate" } }
+```
+
+```ts
+await host.screen.open({ key: groupId });                 // the first screen, this group's frame
+await host.screen.open({ screen: "first-mate", key: groupId, route: `card/${id}` });
+await host.screen.close();                                // from the screen frame: it goes away
+```
+
+`host.screen.open({ screen?, key?, route? })` brings one of the app's screens in front. `screen` names a
+`screens` id (default the first declared; `SCREEN_ID_RE`, as a tab kind's id); none declared or an unknown
+id → `not-found`. `key` (`SCREEN_KEY_RE`, a keyed tab's rule) picks a keyed frame — one per (screen, key),
+so a screen per group; without it, the screen's one unkeyed frame. A frame is created at `route` (default
+`""`); a frame shown before is kept, as the user left it, while Pomade runs, and comes back as it was —
+navigated (`route.changed`) only when `route` is given and differs. The screen frame takes the keyboard.
+It stays in front until the user goes to a project — a click in the Projects panel — or a call brings
+one forward (`tabs.openFile`, `project.activate`, `panel.show`, …); the project's tabs, panel and
+frames are as they were. Only a visible frame may call it — an active tab, the shown panel, the overlay,
+the screen in front: a hidden frame's call is `invalid-params`; over the socket it is
+`capability-denied`. `checkOpenScreenParams` holds the rules.
+
+A screen frame is welcomed with `surface: "screen"`, its `screen` and its `key`; `host.info()` answers
+them. It belongs to no project: its `welcome.project` is the Workspace scope, and a call from it that
+names no project acts there — `tabs.openFile` opens in the Workspace scope and brings it forward. Pomade
+does not keep screens across a restart: the app opens its screen again. `host.screen.close()` (a screen
+frame only, else `invalid-params`) answers, then the frame goes away; when it was in front the project
+comes back. The fake host attaches a screen frame with `fake.createTransport({ surface: "screen",
+screen?, key?, route? })` (`attach`, `mountApp` take the same); it welcomes it in the Workspace scope,
+records each open in `fake.screenOpens` (`{ screen, key?, route? }`), shows that screen's frame — the
+app's other screen frames are hidden, the route given reaches it as `route.changed` — and runs a screen
+frame's `onClose` after `screen.close` is answered. It keeps no layout behind the screen: tab and panel
+frames stay as they are.
 
 `skills` lists the agent skills the app ships — folders inside the build, each holding a
 `SKILL.md`; a folder's last segment is the skill's name (`SKILL_NAME_RE`, unique):

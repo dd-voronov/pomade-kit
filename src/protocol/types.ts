@@ -42,9 +42,10 @@ export type Channel = typeof CHANNEL;
 /** How long an app waits for `welcome` before it treats itself as standalone (HOST-API §3). */
 export const HANDSHAKE_TIMEOUT_MS = 1500;
 
-/** Where a client lives: a frame in a main-area tab, the side panel, or the overlay a shortcut
- *  opens — or, over the local socket (pomade:E-028), the app's backend or one of its commands. */
-export type Surface = "tab" | "panel" | "overlay" | ClientRole;
+/** Where a client lives: a frame in a main-area tab, the side panel, the overlay a shortcut
+ *  opens, or the app's screen (the whole area beside the Projects panel, manifest `screens`) — or,
+ *  over the local socket (pomade:E-028), the app's backend or one of its commands. */
+export type Surface = "tab" | "panel" | "overlay" | "screen" | ClientRole;
 
 /** What an app's socket client is (HOST-API §3 "Socket"): its backend process or one of its commands. */
 export type ClientRole = "backend" | "command";
@@ -72,6 +73,9 @@ export interface FrameTarget {
   key?: string;
   /** A keyed tab's app tab kind (manifest `tabKinds`), when it was opened with one; absent otherwise. */
   kind?: string;
+  /** A screen frame's screen (a manifest `screens` id); absent for every other frame. A keyed screen
+   *  frame's key is `key`. */
+  screen?: string;
 }
 
 /** One app tab kind (manifest `tabKinds`, HOST-API §1): the default title and the icon of the
@@ -81,6 +85,13 @@ export interface AppTabKind {
   title: string;
   /** Path inside the build folder; falls back to the app's icon. */
   icon?: string;
+}
+
+/** One app screen (manifest `screens`, HOST-API §1): a view that takes the whole area beside the
+ *  Projects panel (`screen.open`). */
+export interface AppScreen {
+  /** What the screen is, for people: the install summary, the frame's title. Trimmed, non-empty. */
+  title: string;
 }
 
 /** What clicking a strip icon does: fill the side panel, open (or focus) a tab, or both. */
@@ -613,6 +624,17 @@ export interface ShowPanelParams {
   route?: string;
 }
 
+/** `screen.open` — show one of the calling app's screens in the whole area beside the Projects panel. */
+export interface OpenScreenParams {
+  /** The screen (a manifest `screens` id); default the first the manifest declares. */
+  screen?: string;
+  /** A keyed screen frame: one per (app, screen, key), kept while Pomade runs (`APP_TAB_KEY_RE`). Without it
+   *  the call shows the screen's one unkeyed frame. */
+  key?: string;
+  /** The route the screen frame is at afterwards; absent = a new frame opens at "" and a kept one stays where it is. */
+  route?: string;
+}
+
 // ── Broker (pomade:E-028) ──────────────────────────────────────────────────
 
 /** `apps.call` — call a method another app (or this app's own backend) offers through Pomade. */
@@ -730,6 +752,8 @@ export interface HostMethods {
   "agentTabs.resume": { params: AgentTabsResumeParams; result: AgentTabsOpenResult };
   "agentTabs.sendText": { params: AgentTabsSendTextParams; result: AgentTabsSendTextResult };
   "agentTabs.close": { params: AgentTabsCloseParams; result: AgentTabsCloseResult };
+  "screen.open": { params: OpenScreenParams; result: Record<string, never> };
+  "screen.close": { params: Record<string, never>; result: Record<string, never> };
 }
 export type MethodName = keyof HostMethods;
 export type MethodParams<M extends MethodName> = HostMethods[M]["params"];
@@ -801,6 +825,8 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "agentTabs.resume": "tabs.open",
   "agentTabs.sendText": "agentTabs.write",
   "agentTabs.close": "agentTabs.write",
+  "screen.open": null,
+  "screen.close": null,
 };
 
 export const METHOD_NAMES = Object.keys(METHOD_CAPABILITY) as MethodName[];

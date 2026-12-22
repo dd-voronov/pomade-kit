@@ -16,7 +16,7 @@ export interface MountOptions extends FrameOptions {
 }
 
 export interface MountedApp {
-  /** The app's frame; `data-surface` says what it is opened for (`tab`, `panel`, `overlay`). */
+  /** The app's frame; `data-surface` says what it is opened for (`tab`, `panel`, `overlay`, `screen`). */
   readonly iframe: HTMLIFrameElement;
   /** The overlay this frame opened (`overlay.open`) while it is open, else `null`. */
   readonly overlay: MountedApp | null;

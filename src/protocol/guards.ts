@@ -40,7 +40,7 @@ export function isErrorCode(v: unknown): v is ErrorCode {
 }
 
 export function isSurface(v: unknown): v is Surface {
-  return v === "tab" || v === "panel" || v === "overlay" || v === "backend" || v === "command";
+  return v === "tab" || v === "panel" || v === "overlay" || v === "screen" || v === "backend" || v === "command";
 }
 
 function isSocketClient(v: unknown): v is SocketClient {
@@ -173,6 +173,7 @@ export function parseHostMessage(v: unknown): HostToAppMessage | null {
         typeof m.route === "string" &&
         (m.key === undefined || typeof m.key === "string") &&
         (m.kind === undefined || typeof m.kind === "string") &&
+        (m.screen === undefined || typeof m.screen === "string") &&
         isProjectRef(m.project) &&
         (m.theme === undefined || isTheme(m.theme))
         ? {
@@ -186,6 +187,7 @@ export function parseHostMessage(v: unknown): HostToAppMessage | null {
             route: m.route,
             ...(typeof m.key === "string" ? { key: m.key } : {}),
             ...(typeof m.kind === "string" ? { kind: m.kind } : {}),
+            ...(typeof m.screen === "string" ? { screen: m.screen } : {}),
             project: m.project,
             // A Pomade that names no theme has only its light one.
             theme: m.theme ?? "light",

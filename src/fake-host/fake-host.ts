@@ -33,6 +33,7 @@ import {
   WORKSPACE_PROJECT_ID,
   checkOverlayAnchor,
   checkShowPanelParams,
+  checkOpenScreenParams,
   panelShowIcon,
   panelShowNotFound,
   checkTabRoute,
@@ -180,13 +181,17 @@ export interface FrameOptions {
   icon?: string;
   /** `surface: "overlay"`: the shortcut that opened it; the frame renders its route. */
   shortcut?: string;
+  /** `surface: "screen"`: the screen (a manifest `screens` id) the frame shows; default the first declared. */
+  screen?: string;
+  /** `surface: "screen"`: the keyed screen frame's key (`screen.open` `key`); absent = the screen's unkeyed frame. */
+  key?: string;
   /** Open at this route instead of the icon's or shortcut's — a tab Pomade opened for `tabs.openApp`. */
   route?: string;
   /** The app tab (`fake.appTabs`) the frame shows: it opens as that tab, at its icon and route, and
    *  follows the tab's route changes (`route.changed`). Unknown ids throw. */
   tabId?: string;
-  /** An overlay frame asked to close (`overlay.close`, or a forwarded Escape), or a tab frame closed its tab
-   *  (`tabs.close`): close it here, as Pomade does. */
+  /** An overlay frame asked to close (`overlay.close`, or a forwarded Escape), a tab frame closed its tab
+   *  (`tabs.close`), or a screen frame closed its screen (`screen.close`): close it here, as Pomade does. */
   onClose?: () => void;
   /** A tab or panel frame opened its overlay (`overlay.open`, after its result): mount it here, as Pomade does. */
   onOverlayOpen?: (overlay: FakeOpenedOverlay) => void;
@@ -203,6 +208,16 @@ export interface FakeOpenedOverlay {
   height?: number;
   /** The requested anchor; `"center"` when the call named none. */
   anchor: OverlayAnchor;
+}
+
+/** A screen the app showed (`screen.open`), as the fake host records it. */
+export interface FakeOpenedScreen {
+  /** The screen shown — the one the call named, else the app's first. */
+  screen: string;
+  /** The keyed screen frame's key; absent for the screen's unkeyed frame. */
+  key?: string;
+  /** The route the call gave; absent when it gave none. */
+  route?: string;
 }
 
 /** A side panel the app brought forward (`panel.show`), as the fake host records it. */
@@ -334,6 +349,8 @@ export class FakeHost {
   readonly overlayResizes: number[] = [];
   /** Every side panel the app brought forward (`panel.show`), in order. */
   readonly panelShows: FakeShownPanel[] = [];
+  /** Every screen the app showed (`screen.open`), in order. */
+  readonly screenOpens: FakeOpenedScreen[] = [];
   /** Every picture popup the app opened (`pictures.show`), in order: the paths normalized, `start` 0 when none was given. */
   readonly pictureShows: Required<ShowPicturesParams>[] = [];
   /** The route `panel.show` gave each strip icon's panel: a panel frame attached later for it opens there. */
@@ -482,7 +499,9 @@ export class FakeHost {
     const target =
       surface === "overlay"
         ? resolveOverlayTarget(this.shortcuts, open.shortcut)
-        : resolveFrameTarget(this.strip, surface, tab ? tab.icon : open.icon);
+        : surface === "screen"
+          ? this.screenTarget(open.screen, open.key)
+          : resolveFrameTarget(this.strip, surface, tab ? tab.icon : open.icon);
     if (tab) {
       target.route = tab.route;
       if (tab.key !== undefined) target.key = tab.key;
@@ -949,7 +968,8 @@ export class FakeHost {
       pomadeVersion: this.pomadeVersion,
       appId: this.manifest.id,
       ...frame.target,
-      project: { ...this.active },
+      // A screen frame is in no project: it acts in the Workspace scope.
+      project: frame.target.surface === "screen" ? { ...WORKSPACE_SCOPE } : { ...this.active },
       theme: this.themeNow,
     });
   }
@@ -1052,9 +1072,9 @@ export class FakeHost {
     if (capability && !(this.manifest.capabilities as readonly string[]).includes(capability)) {
       throw new CallError("capability-denied", `${method} needs the "${capability}" capability`);
     }
-    // A socket client is in no project: where a call's project is optional, it is the Workspace scope.
+    // A socket client and a screen frame are in no project: where a call's project is optional, it is the Workspace scope.
     const scoped =
-      isSocketSurface(frame.target.surface) && WORKSPACE_DEFAULT_METHODS.includes(method) ? withWorkspaceDefault(call.params) : call.params;
+      inNoProject(frame.target.surface) && WORKSPACE_DEFAULT_METHODS.includes(method) ? withWorkspaceDefault(call.params) : call.params;
     const params = paramsObject(scoped);
     switch (method) {
       case "host.info":
@@ -1305,7 +1325,7 @@ export class FakeHost {
           this.dropNotice(at);
         }
         this.notices.push(structuredClone(n.value));
-        this.noticeProjects.push(isSocketSurface(frame.target.surface) ? WORKSPACE_PROJECT_ID : (frame.tab?.projectId ?? this.active.id));
+        this.noticeProjects.push(inNoProject(frame.target.surface) ? WORKSPACE_PROJECT_ID : (frame.tab?.projectId ?? this.active.id));
         return {};
       }
       case "notices.withdraw": {
@@ -1333,6 +1353,26 @@ export class FakeHost {
       case "agentTabs.sendText":
       case "agentTabs.close":
         return this.agentTabModel.dispatch(method, scoped);
+      case "screen.open": {
+        if (frame.hidden) throw new CallError("invalid-params", "screen.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
+        const checked = checkOpenScreenParams(params, this.manifest.screens);
+        if (!checked.ok) throw new CallError(checked.code, checked.message);
+        const { screen, key, route } = checked.value;
+        this.screenOpens.push({ screen, ...(key !== undefined ? { key } : {}), ...(route !== undefined ? { route } : {}) });
+        // One screen is in front: its frames are shown (at `route`), the app's other screen frames hidden.
+        for (const other of this.frames) {
+          if (other.target.surface !== "screen") continue;
+          const mine = other.target.screen === screen && other.target.key === key;
+          other.hidden = !mine;
+          if (mine && route !== undefined) this.navigateFrame(other, route);
+        }
+        return {};
+      }
+      case "screen.close":
+        if (frame.target.surface !== "screen") throw new CallError("invalid-params", "screen.close is only for a screen frame");
+        // After the result is posted, like Pomade: the frame hears its answer, then goes away.
+        if (frame.onClose) setTimeout(frame.onClose, 0);
+        return {};
       case "api.serve": {
         const methods = this.manifest.api ?? [];
         if (methods.length === 0) throw new CallError("capability-denied", 'The manifest declares no "api"');
@@ -1452,6 +1492,14 @@ export class FakeHost {
     this.tabChanged("route", tab);
   }
 
+  /** A screen frame's target: `screen` when the manifest declares it, else its first screen; a manifest
+   *  without screens gives the frame no screen. */
+  private screenTarget(screen: string | undefined, key: string | undefined): FrameTarget {
+    const ids = Object.keys(this.manifest.screens ?? {});
+    const id = screen !== undefined && ids.includes(screen) ? screen : ids[0];
+    return { surface: "screen", route: "", ...(id !== undefined ? { screen: id } : {}), ...(key !== undefined ? { key } : {}) };
+  }
+
   private navigateFrame(frame: Frame, route: string): void {
     if (route === frame.target.route) return;
     frame.target.route = route;
@@ -1529,6 +1577,11 @@ export function createFakeHost(options?: FakeHostOptions): FakeHost {
 }
 
 /** `params` with `projectId` defaulted to the Workspace scope; malformed params stay as given (refused later). */
+/** A socket client and a screen frame belong to no project: a call that names none acts in the Workspace scope. */
+function inNoProject(surface: Surface): boolean {
+  return isSocketSurface(surface) || surface === "screen";
+}
+
 function withWorkspaceDefault(params: unknown): unknown {
   if (params === undefined) return { projectId: WORKSPACE_PROJECT_ID };
   if (typeof params !== "object" || params === null || Array.isArray(params)) return params;
