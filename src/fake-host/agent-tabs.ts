@@ -5,10 +5,12 @@
 
 import {
   DEFAULT_AGENT_MODE,
+  agentNotOfferedError,
   isPomadeFolderPath,
   parentPath,
   parseAgentTabsParams,
   pomadeFolderMessage,
+  projectOffersAgent,
   providerModes,
   type AgentTabChange,
   type AgentTabChangedPayload,
@@ -70,6 +72,8 @@ export interface AgentTabsContext {
   readonly workspaceRoot: string;
   /** The project `id` names (the active one when absent); `not-found` for an unknown id. */
   project(id: string | undefined): ProjectRef;
+  /** The project's visible agents (`["*"]` = every agent; the Workspace project offers every agent). */
+  visibleAgents(projectId: string): readonly string[];
   activate(id: string): void;
   publish(payload: AgentTabChangedPayload): void;
   now(): number;
@@ -201,6 +205,13 @@ export class FakeAgentTabs {
     return tabId;
   }
 
+  /** T-397 — an app starts only an agent the project offers. */
+  private offered(project: ProjectRef, agentId: string): void {
+    if (projectOffersAgent(this.ctx.visibleAgents(project.id), agentId)) return;
+    const e = agentNotOfferedError(project.name, agentId);
+    throw new CallError(e.code, e.message);
+  }
+
   dispatch(method: AgentTabsMethod, raw: unknown): unknown {
     const parsed = parseAgentTabsParams(method, raw);
     if (!parsed.ok) throw new CallError(parsed.error.code, parsed.error.message);
@@ -231,11 +242,12 @@ export class FakeAgentTabs {
         const p = parsed.params as { agentId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; prompt?: string; background?: true };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
+        const project = this.ctx.project(p.projectId);
+        this.offered(project, agent.id);
         const mode = p.mode ?? DEFAULT_AGENT_MODE;
         if (!(agent.modes ?? providerModes(agent.provider)).some((m) => m.id === mode)) {
           throw new CallError("invalid-params", `Agent ${JSON.stringify(agent.id)} has no mode ${JSON.stringify(mode)}`);
         }
-        const project = this.ctx.project(p.projectId);
         const cwd = this.folder(p.cwd, project);
         return {
           tabId: this.open({
@@ -254,6 +266,7 @@ export class FakeAgentTabs {
         const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; background?: true };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
+        this.offered(this.ctx.project(p.projectId), agent.id);
         if (p.mode !== undefined && !(agent.modes ?? providerModes(agent.provider)).some((m) => m.id === p.mode)) {
           throw new CallError("invalid-params", `Agent ${JSON.stringify(agent.id)} has no mode ${JSON.stringify(p.mode)}`);
         }

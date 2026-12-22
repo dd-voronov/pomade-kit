@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jsonProblem, mergeProjectSettings, normalizeVisibleAgents, scopeFolderPath, settingsSizeProblem } from "./project-data.js";
+import { agentNotOfferedError, jsonProblem, mergeProjectSettings, normalizeVisibleAgents, projectOffersAgent, scopeFolderPath, settingsSizeProblem } from "./project-data.js";
 import { PROJECT_SETTINGS_MAX_BYTES } from "./types.js";
 
 describe("jsonProblem", () => {
@@ -151,6 +151,23 @@ describe("scopeFolderPath", () => {
       const r = scopeFolderPath("/Users/me", ws, false);
       expect(r.ok ? null : r.error.code).toBe("invalid-params");
       expect(scopeFolderPath("/users/me", ws, false)).toEqual({ ok: true, path: "/users/me" });
+    });
+  });
+});
+
+describe("projectOffersAgent / agentNotOfferedError (pomade:T-397)", () => {
+  it("every agent under *, the listed ones otherwise, none under []", () => {
+    expect(projectOffersAgent(["*"], "claude-pm")).toBe(true);
+    expect(projectOffersAgent(["claude", "codex"], "codex")).toBe(true);
+    expect(projectOffersAgent(["claude", "codex"], "claude-pm")).toBe(false);
+    expect(projectOffersAgent(["claude"], "Claude")).toBe(false);
+    expect(projectOffersAgent([], "claude")).toBe(false);
+  });
+
+  it("the refusal is capability-denied and names the project and the agent", () => {
+    expect(agentNotOfferedError("QuizLab", "claude-pm")).toEqual({
+      code: "capability-denied",
+      message: 'The project "QuizLab" does not offer the agent "claude-pm": an app may start only the agents the project lists (project.setAgents)',
     });
   });
 });

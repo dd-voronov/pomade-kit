@@ -424,6 +424,13 @@ session is known when `agentTab.changed` says so. `cwd` may be a git worktree Po
 workspace's own `.pomade/worktrees` (`isPomadeWorktreePath`), or a folder inside one; any other path under
 `.pomade` is `capability-denied`.
 
+**An app starts only an agent its project offers** (pomade:T-397): `launch` and `resume` of an agent the
+project's visible agents (`project.getAgents` / `project.setAgents`; `["*"]` = every agent) do not list are
+`capability-denied`, with a message that names the project and the agent. The Workspace project offers every
+agent. The person starts any agent anywhere; only an app's start is checked. `projectOffersAgent` and
+`agentNotOfferedError` in `pomade-kit/protocol` are the rule both hosts apply; in the fake host a project's
+`visibleAgents` (seeded, or `updateProject`) decide it.
+
 **`model`** on `launch` starts the agent on a model as its CLI names it (pomade:T-395): Pomade adds
 `--model <model>` to the agent's command, for Claude and Codex agents alike, and does not check that the
 model exists — an unknown one shows as the CLI's own error in the tab. It is trimmed and must be one word:

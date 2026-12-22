@@ -136,6 +136,27 @@ describe("agent tabs in the fake host", () => {
     expect(await codeOf(host.agentTabs.launch({ agentId: "claude", effort: "very high" }))).toBe("invalid-params");
   });
 
+  it("launch and resume refuse an agent the project does not offer (pomade:T-397); the Workspace project offers every agent", async () => {
+    const { host, fake } = await client({ sessions: [{ agentId: "codex", sessionId: "s-b" }] });
+    fake.updateProject("p-beta", { visibleAgents: ["claude"] });
+    const refused = host.agentTabs.launch({ agentId: "codex", projectId: "p-beta" });
+    await expect(refused).rejects.toMatchObject({ code: "capability-denied" });
+    await expect(refused).rejects.toThrow('does not offer the agent "codex"');
+    expect(await codeOf(host.agentTabs.resume({ agentId: "codex", sessionId: "s-b", projectId: "p-beta" }))).toBe("capability-denied");
+    expect(fake.openedAgentTabs).toEqual([]);
+    await host.agentTabs.launch({ agentId: "claude", projectId: "p-beta" });
+    await host.agentTabs.launch({ agentId: "codex", projectId: "__workspace__" });
+    fake.updateProject("p-beta", { visibleAgents: [] });
+    expect(await codeOf(host.agentTabs.launch({ agentId: "claude", projectId: "p-beta" }))).toBe("capability-denied");
+    fake.updateProject("p-beta", { visibleAgents: ["*"] });
+    await host.agentTabs.resume({ agentId: "codex", sessionId: "s-b", projectId: "p-beta" });
+    expect(fake.openedAgentTabs.map((t) => [t.agentId, t.projectId])).toEqual([
+      ["claude", "p-beta"],
+      ["codex", "__workspace__"],
+      ["codex", "p-beta"],
+    ]);
+  });
+
   it("resume opens a session in the mode the app names; an unknown mode is refused; a bound tab is returned as it runs", async () => {
     const { host, fake } = await client({
       sessions: [

@@ -71,6 +71,21 @@ export function normalizeVisibleAgents(v: unknown): string[] | string {
   return out;
 }
 
+/** True when a project's visible agents offer `agentId`: `["*"]` offers every agent. */
+export function projectOffersAgent(visibleAgents: readonly string[], agentId: string): boolean {
+  return visibleAgents.includes("*") || visibleAgents.includes(agentId);
+}
+
+/** The refusal of an app's `agentTabs.launch` or `agentTabs.resume` of an agent its project does not
+ *  offer (pomade:T-397): `capability-denied`, naming the project and the agent. Only an app's start is
+ *  checked; the person may start any agent anywhere. */
+export function agentNotOfferedError(projectName: string, agentId: string): ErrorPayload {
+  return {
+    code: "capability-denied",
+    message: `The project ${JSON.stringify(projectName)} does not offer the agent ${JSON.stringify(agentId)}: an app may start only the agents the project lists (project.setAgents)`,
+  };
+}
+
 /** An absolute POSIX path's segments with `.`, `..` and empty segments resolved (`..` stops at `/`). */
 function absoluteSegments(path: string): string[] {
   const out: string[] = [];
