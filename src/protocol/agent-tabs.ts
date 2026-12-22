@@ -110,8 +110,8 @@ export interface AgentTabsLaunchParams {
   prompt?: string;
   /** The model the agent runs on, as its CLI names it (`"opus"`, `"gpt-5.5"`): Pomade adds
    *  `--model <model>` to the agent's command and does not check that the model exists. Trimmed, one
-   *  line, no control characters, not starting with `-`. Default the agent's own (its settings, or a
-   *  model its command or mode names). */
+   *  word (no blanks or control characters), not starting with `-`. Default the agent's own (its
+   *  settings, or a model its command or mode names). */
   model?: string;
   /** `true`: the tab opens without coming to the front — the active project, the active tab and the
    *  keyboard focus stay as they are. Default `false`. */
@@ -256,13 +256,13 @@ function agentText(o: Record<string, unknown>, key: string): string {
   return text;
 }
 
-/** A launch model: trimmed, one line, no control characters, not starting with `-` (it follows `--model`
- *  on the agent's command line). */
+/** A launch model: trimmed, one word, not starting with `-` — it is one argument after `--model` on the
+ *  agent's command line, which Pomade also reads back (a resume flag inside it would mislead that). */
 function model(o: Record<string, unknown>): { model?: string } {
   if (o.model === undefined) return {};
   const v = str(o, "model").trim();
   if (v === "") fail("invalid-params", '"model" must not be empty');
-  if (/\p{Cc}/u.test(v)) fail("invalid-params", '"model" must be one line, without control characters');
+  if (/[\s\p{Cc}]/u.test(v)) fail("invalid-params", '"model" must be one word: no blanks, line breaks or control characters');
   if (v.startsWith("-")) fail("invalid-params", '"model" must not start with "-"');
   return { model: v };
 }

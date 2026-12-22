@@ -425,8 +425,8 @@ workspace's own `.pomade/worktrees` (`isPomadeWorktreePath`), or a folder inside
 
 **`model`** on `launch` starts the agent on a model as its CLI names it (pomade:T-395): Pomade adds
 `--model <model>` to the agent's command, for Claude and Codex agents alike, and does not check that the
-model exists — an unknown one shows as the CLI's own error in the tab. It is trimmed; empty, several lines,
-a control character or a leading `-` is `invalid-params`. Absent, the agent runs on its own model (its
+model exists — an unknown one shows as the CLI's own error in the tab. It is trimmed and must be one word:
+empty, a blank, a line break, a control character or a leading `-` is `invalid-params`. Absent, the agent runs on its own model (its
 settings, or what its command or mode names). The named model wins over a model flag of the launch mode's
 `args` (Pomade leaves that flag out) and over one in a Claude agent's command (the later flag wins). Codex
 refuses the flag twice, so in Pomade a Codex agent whose command itself names a model (`--model`, `-m`) is
