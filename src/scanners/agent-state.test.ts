@@ -226,12 +226,50 @@ const REAL: { name: string; agent: AgentKind; timeline: string[] }[] = [
   },
 ];
 
+// An interrupt: Esc, the key both CLIs name for it ("esc to interrupt"), against claude 2.1.356 and
+// codex-cli 0.153.2 talking to a stand-in API. The turn ends whether the agent works, asks for a
+// permission or asks a question, and the agent rests at its prompt: idle 500 ms after claude's idle
+// title, or a wait at `unknown` while its input box holds text.
+const INTERRUPTS: { name: string; agent: AgentKind; timeline: string[] }[] = [
+  // input: Esc 7001, while the Bash call runs.
+  { name: "claude-interrupt-tool", agent: "claude", timeline: ["357 working", "7561 idle"] },
+  // input: the message 3001, Esc 6001 (claude has shown nothing of its answer: the message goes back
+  // into the input box), Esc 8001 and 8301 (the second clears the box).
+  { name: "claude-interrupt-unanswered", agent: "claude", timeline: ["838 idle", "3025 working", "6560 waiting:unknown", "8856 idle"] },
+  // input: Esc 6002, at the permission dialog.
+  { name: "claude-interrupt-permission", agent: "claude", timeline: ["505 working", "1228 waiting:permission", "6591 idle"] },
+  // input: Esc 6002, at the question form.
+  { name: "claude-interrupt-question", agent: "claude", timeline: ["634 working", "1283 waiting:question", "6592 idle"] },
+  // input: a message sent 3002 + 3501 while claude works (queued), Esc 6001 — claude starts the queued
+  // message at once, so it never reads as idle — Esc 9002 (its text goes back into the box), Esc 9302.
+  { name: "claude-interrupt-queued", agent: "claude", timeline: ["507 working", "9565 waiting:unknown"] },
+  // input: text typed 3501, Esc 7000: the text stays.
+  { name: "claude-interrupt-draft", agent: "claude", timeline: ["538 working", "7574 waiting:unknown"] },
+  // input: Esc 5001, at the approval dialog.
+  {
+    name: "codex-interrupt-approval",
+    agent: "codex",
+    timeline: ["212 working", "246 waiting:permission", "247 waiting:permission", "5004 working", "5512 idle"],
+  },
+  // input: text typed 3002, Esc 6001: the text stays.
+  { name: "codex-interrupt-draft", agent: "codex", timeline: ["248 working", "6513 waiting:unknown"] },
+];
+REAL.push(...INTERRUPTS);
+
+// input: Esc 4001 (the turn ends), Esc 7001 and 7301 at the empty prompt: the second opens codex's
+// transcript to edit a past message, a screen no rule names — read in pieces, a few ms later.
+const CODEX_ESC_TWICE_AT_PROMPT = ["275 working", "4512 idle", "7801 waiting:unknown"];
+
 describe("AgentStateScanner — real captures", () => {
   for (const { name, agent, timeline } of REAL) {
     it(`${name}: ${fixture(name).provenance.scenario}`, async () => {
       expect(await replay(agent, fixture(name))).toEqual(timeline);
     });
   }
+
+  it(`codex-interrupt-working: ${fixture("codex-interrupt-working").provenance.scenario}`, async () => {
+    expect(await replay("codex", fixture("codex-interrupt-working"))).toEqual(CODEX_ESC_TWICE_AT_PROMPT);
+  });
 
   it("never reports idle between claude's idle title and its permission dialog (5–7 ms apart)", async () => {
     for (const name of ["claude-bash-reject", "claude-bash-approve", "claude-write-reject"]) {
@@ -284,6 +322,29 @@ describe("AgentStateScanner — the input box", () => {
     }
     scanner.dispose();
     expect(seen).toEqual(["none", "empty free", "typed free", "empty taken", "typed taken", "typed free", "empty free", "empty free", "none", "none", "empty free"]);
+  });
+
+  it("after an interrupt (Esc), real captures: empty once the turn ends; claude's unanswered message back in it, then cleared by two Esc; a typed draft kept; none over codex's transcript after two Esc at its empty prompt", async () => {
+    const plan: [string, AgentKind, number[], string[]][] = [
+      ["claude-interrupt-tool", "claude", [6900, 7500], ["empty free", "empty free"]],
+      ["claude-interrupt-unanswered", "claude", [5900, 7900, 8200, 10_000], ["empty free", "typed free", "typed free", "empty free"]],
+      ["claude-interrupt-queued", "claude", [5900, 8000, 9900], ["empty free", "empty free", "typed free"]],
+      ["claude-interrupt-draft", "claude", [6900, 7900], ["typed free", "typed free"]],
+      ["codex-interrupt-working", "codex", [3900, 5000, 7200, 7700], ["empty none", "empty none", "empty none", "none"]],
+      ["codex-interrupt-draft", "codex", [5900, 6900], ["typed none", "typed none"]],
+    ];
+    for (const [name, agent, at, expected] of plan) {
+      const fx = fixture(name);
+      const scanner = new AgentStateScanner({ agent, cols: fx.cols, rows: fx.rows }, () => {});
+      const seen: string[] = [];
+      let i = 0;
+      for (const t of at) {
+        for (let c = fx.chunks[i]; c && c[0] <= t; c = fx.chunks[++i]) scanner.push(c[1]);
+        seen.push(await boxOf(scanner));
+      }
+      scanner.dispose();
+      expect([name, seen]).toEqual([name, expected]);
+    }
   });
 
   it("claude 2.1.355, a real first start: none at the trust and consent screens; empty at the placeholder under the cursor; typed with the message and with a command; none at the background dialog", async () => {
@@ -428,8 +489,8 @@ describe("AgentStateScanner — background work (real captures)", () => {
   });
 
   it("every idle in the captures without background work is without it", async () => {
-    // The consent capture never leaves its screen: it has no idle.
-    for (const { name, agent } of REAL.filter((r) => !r.name.includes("background") && r.name !== "claude-bypass-consent")) {
+    // The consent capture never leaves its screen, and some interrupts end with text in the input box: no idle.
+    for (const { name, agent } of REAL.filter((r) => !r.name.includes("background") && r.timeline.some((t) => t.endsWith(" idle")))) {
       const idles = (await states(agent, fixture(name))).filter((s) => s.kind === "idle");
       expect(idles.length).toBeGreaterThan(0);
       expect(idles).toEqual(idles.map(() => ({ kind: "idle", background: false })));

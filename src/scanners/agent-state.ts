@@ -77,9 +77,9 @@
 // screen now, whatever the agent does (a working claude takes a message too), and does it hold a
 // draft. It reads the screen when asked, so it needs no title and holds nothing back.
 //
-// Probe evidence (claude 2.1.321, 2.1.331, 2.1.332, 2.1.354 and 2.1.355, codex-cli 0.153.2, and a pomade-runner pty
-// log of the consent screen) is in ./fixtures; the provenance of each capture is recorded in the
-// fixture itself.
+// Probe evidence (claude 2.1.321, 2.1.331, 2.1.332, 2.1.354, 2.1.355 and 2.1.356, codex-cli 0.153.2, and a
+// pomade-runner pty log of the consent screen) is in ./fixtures — an interrupt with Esc among it
+// (`*-interrupt-*`); the provenance of each capture is recorded in the fixture itself.
 
 import { Terminal, type IBufferCell } from "./xterm-headless.js";
 
