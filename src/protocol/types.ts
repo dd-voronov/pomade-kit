@@ -97,6 +97,18 @@ export interface AppScreen {
   title: string;
 }
 
+/** The app's group row (manifest `groupRow`, HOST-API §1): a row Pomade draws first in every top-level group
+ *  of the Projects panel, carrying a number the app sets (`groupRow.setCount`); a click opens the app's
+ *  `screen` keyed by the group's id (Crew's first mate of a group). */
+export interface AppGroupRow {
+  /** The row's text. Trimmed, non-empty. */
+  title: string;
+  /** Path inside the build folder; falls back to the app's icon. */
+  icon?: string;
+  /** The screen a click opens (a manifest `screens` id): the one declared, else the first screen. */
+  screen: string;
+}
+
 /** What clicking a strip icon does: fill the side panel, open (or focus) a tab, or both. */
 export type StripAction = "panel" | "tab" | "both";
 
@@ -627,11 +639,20 @@ export interface ShowPanelParams {
   route?: string;
 }
 
+/** `groupRow.setCount` — the number on the app's row in one top-level group; 0 clears it. */
+export interface SetGroupRowCountParams {
+  /** A top-level group's id (`project.list` `groups`, `parentId: null`). */
+  groupId: string;
+  /** An integer ≥ 0. */
+  count: number;
+}
+
 /** `screen.open` — show one of the calling app's screens in the whole area beside the Projects panel. */
 export interface OpenScreenParams {
   /** The screen (a manifest `screens` id); default the first the manifest declares. */
   screen?: string;
-  /** A keyed screen frame: one per (app, screen, key), kept while Pomade runs (`APP_TAB_KEY_RE`). Without it
+  /** A keyed screen frame: one per (app, screen, key), kept while Pomade runs (`SCREEN_KEY_RE`; every group id
+   *  Pomade makes is one). Without it
    *  the call shows the screen's one unkeyed frame. */
   key?: string;
   /** The route the screen frame is at afterwards; absent = a new frame opens at "" and a kept one stays where it is. */
@@ -759,6 +780,7 @@ export interface HostMethods {
   "agentTabs.interrupt": { params: AgentTabsInterruptParams; result: AgentTabsInterruptResult };
   "screen.open": { params: OpenScreenParams; result: Record<string, never> };
   "screen.close": { params: Record<string, never>; result: Record<string, never> };
+  "groupRow.setCount": { params: SetGroupRowCountParams; result: Record<string, never> };
 }
 export type MethodName = keyof HostMethods;
 export type MethodParams<M extends MethodName> = HostMethods[M]["params"];
@@ -834,6 +856,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "agentTabs.interrupt": "agentTabs.write",
   "screen.open": null,
   "screen.close": null,
+  "groupRow.setCount": null,
 };
 
 export const METHOD_NAMES = Object.keys(METHOD_CAPABILITY) as MethodName[];

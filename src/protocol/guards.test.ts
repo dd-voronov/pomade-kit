@@ -351,6 +351,7 @@ describe("METHOD_CAPABILITY", () => {
       "agentTabs.interrupt": "agentTabs.write",
       "screen.open": null,
       "screen.close": null,
+      "groupRow.setCount": null,
     });
     expect(METHOD_NAMES).toEqual(Object.keys(METHOD_CAPABILITY));
   });

@@ -34,6 +34,8 @@ import {
   checkOverlayAnchor,
   checkShowPanelParams,
   checkOpenScreenParams,
+  checkSetGroupRowCountParams,
+  groupRowGroupProblem,
   panelShowIcon,
   panelShowNotFound,
   checkTabRoute,
@@ -378,6 +380,7 @@ export class FakeHost {
   private readonly strip: readonly StripIcon[];
   private readonly shortcuts: readonly AppShortcut[];
   private readonly badgeMap = new Map<string, FakeBadge>();
+  private readonly groupRowCountMap = new Map<string, number>();
   private readonly data: DataContext;
   private readonly stateMap = new Map<string, string>();
   private gitRepos: GitRepoState[];
@@ -912,6 +915,11 @@ export class FakeHost {
     return Object.fromEntries([...this.badgeMap].map(([icon, badge]) => [icon, { ...badge }]));
   }
 
+  /** The numbers the app set on its group row (`groupRow.setCount`), by top-level group id; groups without one are absent. */
+  get groupRowCounts(): Record<string, number> {
+    return Object.fromEntries(this.groupRowCountMap);
+  }
+
   /** The app's state as stored, key → value (a snapshot; unset keys are absent). */
   get state(): Record<string, JsonValue> {
     return Object.fromEntries([...this.stateMap].map(([key, text]) => [key, JSON.parse(text) as JsonValue]));
@@ -1132,6 +1140,19 @@ export class FakeHost {
         }
         if (count === 0) this.badgeMap.delete(icon);
         else this.badgeMap.set(icon, { count, urgent });
+        return {};
+      }
+      case "groupRow.setCount": {
+        const checked = checkSetGroupRowCountParams(params, this.manifest.groupRow);
+        if (!checked.ok) throw new CallError(checked.code, checked.message);
+        const { groupId, count } = checked.value;
+        const problem = groupRowGroupProblem(groupId, (id) => {
+          const g = this.groupList.find((x) => x.id === id);
+          return g === undefined ? undefined : (g.parent ?? null);
+        });
+        if (problem) throw new CallError(problem.code, problem.message);
+        if (count === 0) this.groupRowCountMap.delete(groupId);
+        else this.groupRowCountMap.set(groupId, count);
         return {};
       }
       case "files.readFile":

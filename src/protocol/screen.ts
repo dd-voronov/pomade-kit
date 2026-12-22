@@ -2,14 +2,14 @@
 // Projects panel. The rules for `screen.open`'s params and which screen it shows. Pure; Pomade and
 // the fake host both serve the call with these.
 
-import { APP_TAB_KEY_RE } from "./app-tabs.js";
 import type { AppScreen, OpenScreenParams } from "./types.js";
 
 /** An app screen's id (manifest `screens`). */
 export const SCREEN_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
 
-/** A screen frame's key: one frame per (app, screen, key). The same rule as a keyed tab's key. */
-export const SCREEN_KEY_RE = APP_TAB_KEY_RE;
+/** A screen frame's key: one frame per (app, screen, key). A keyed tab's rule, except that it may start with
+ *  `_` or `-` too, as a group id Pomade makes may: a group's screen is keyed by the group's id (`groupRow`). */
+export const SCREEN_KEY_RE = /^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$/;
 
 /** `screen.open` params as the host serves them: `screen` resolved to a declared id. */
 export interface CheckedOpenScreenParams extends OpenScreenParams {

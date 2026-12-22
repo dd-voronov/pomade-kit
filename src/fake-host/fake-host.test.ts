@@ -1319,6 +1319,65 @@ describe("screens", () => {
   });
 });
 
+describe("group rows", () => {
+  const ROW_MANIFEST = {
+    id: "crew",
+    name: "Crew",
+    version: "0.1.0",
+    hostApi: 0,
+    capabilities: [],
+    screens: { "first-mate": { title: "First mate" } },
+    groupRow: { title: "First mate" },
+    backend: { entry: "b.mjs", mode: "with-pomade" },
+  };
+  const GROUPS = [
+    { id: "g-top", name: "Pomade" },
+    { id: "g-sub", name: "Tools", parent: "g-top" },
+    { id: "_other", name: "Job search" },
+  ];
+
+  it("groupRow.setCount records the number per top-level group; 0 clears it", async () => {
+    const host = fake({ manifest: ROW_MANIFEST, groups: GROUPS });
+    const tab = await client(host);
+    await tab.groupRow.setCount({ groupId: "g-top", count: 3 });
+    await tab.groupRow.setCount({ groupId: "_other", count: 2 });
+    expect(host.groupRowCounts).toEqual({ "g-top": 3, _other: 2 });
+    await tab.groupRow.setCount({ groupId: "g-top", count: 0 });
+    expect(host.groupRowCounts).toEqual({ _other: 2 });
+  });
+
+  it("a backend sets it too; a sub-group is invalid-params, an unknown group not-found, an app without a row not-found", async () => {
+    const host = fake({ manifest: ROW_MANIFEST, groups: GROUPS });
+    const got: HostToAppMessage[] = [];
+    const backend = host.attach((m) => got.push(m), { surface: "backend" });
+    backend.receive({ channel: "pomade", type: "hello", hostApi: 0 });
+    const call = (id: string, params: unknown): void =>
+      backend.receive({ channel: "pomade", type: "call", id, method: "groupRow.setCount", params });
+    call("1", { groupId: "g-top", count: 5 });
+    call("2", { groupId: "g-sub", count: 1 });
+    call("3", { groupId: "gone", count: 1 });
+    call("4", { groupId: "g-top", count: -1 });
+    expect(got.slice(1)).toMatchObject([
+      { ok: true, value: {} },
+      { ok: false, error: { code: "invalid-params" } },
+      { ok: false, error: { code: "not-found" } },
+      { ok: false, error: { code: "invalid-params" } },
+    ]);
+    expect(host.groupRowCounts).toEqual({ "g-top": 5 });
+    const bare = await client(fake({ manifest: { ...ROW_MANIFEST, groupRow: undefined }, groups: GROUPS }));
+    await expect(bare.groupRow.setCount({ groupId: "g-top", count: 1 })).rejects.toMatchObject({ code: "not-found" });
+  });
+
+  it("a group's screen frame is keyed by the group's id, also one that starts with _", async () => {
+    const host = fake({ manifest: ROW_MANIFEST, groups: GROUPS });
+    const screen = await connect({ transport: host.createTransport({ surface: "screen", key: "_other" }), keySource: null });
+    if (screen.status !== "connected") throw new Error("not connected");
+    expect(screen.host.welcome).toMatchObject({ surface: "screen", screen: "first-mate", key: "_other" });
+    await screen.host.screen.open({ key: "_other" });
+    expect(host.screenOpens).toEqual([{ screen: "first-mate", key: "_other" }]);
+  });
+});
+
 describe("files.readFolder", () => {
   it("lists direct children, sorted by path, with kind, size (UTF-8 bytes) and mtime", async () => {
     const host = await client(fake());

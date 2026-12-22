@@ -75,6 +75,8 @@ export type {
   OverlayAnchor,
   ResizeOverlayParams,
   ShowPanelParams,
+  SetGroupRowCountParams,
+  AppGroupRow,
   GitFileStatus,
   GitFileChange,
   GitRepoState,

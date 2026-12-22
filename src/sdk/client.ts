@@ -29,6 +29,7 @@ import {
   type ResizeOverlayParams,
   type ShowPanelParams,
   type OpenScreenParams,
+  type SetGroupRowCountParams,
   type ReadFileParams,
   type ReadFileResult,
   type RemoveFieldParams,
@@ -225,6 +226,12 @@ export interface HostClient {
   readonly strip: {
     /** Badge one of the app's own strip icons; `count: 0` clears it, `urgent: true` paints it red. */
     setBadge(params: SetBadgeParams): Promise<void>;
+  };
+  readonly groupRow: {
+    /** The number on this app's row (manifest `groupRow`) in one top-level group; `count: 0` clears it. It counts in the
+     *  folded group's red bubble even while the user hid the row. From any frame or the backend. A group that is no
+     *  group is `not-found`, a sub-group `invalid-params`. */
+    setCount(params: SetGroupRowCountParams): Promise<void>;
   };
   readonly tabs: {
     /** Open (or focus) a file in an editor tab, right of the active tab. */
@@ -607,6 +614,11 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
     strip: {
       async setBadge(params) {
         await call("strip.setBadge", params);
+      },
+    },
+    groupRow: {
+      async setCount(params) {
+        await call("groupRow.setCount", params);
       },
     },
     tabs: {
