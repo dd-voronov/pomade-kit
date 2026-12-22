@@ -52,16 +52,22 @@ export interface Span {
 /** A page's text without white space, between two `PAGE_EDGE`s. */
 export class PageText {
   private hashed: string | undefined;
+  private shaped: string | undefined;
 
   constructor(readonly text: string) {}
 
   get hash(): string {
     return (this.hashed ??= hashOf(this.text));
   }
+
+  /** The same for the text without its digits: on a page where only clocks and counters run, it stays. */
+  get shape(): string {
+    return (this.shaped ??= shapeOf(this.text));
+  }
 }
 
 /** cyrb53, a 53-bit string hash (public domain, bryc): it tells texts apart, it protects nothing. */
-function hashOf(text: string): string {
+export function hashOf(text: string): string {
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {
@@ -73,6 +79,9 @@ function hashOf(text: string): string {
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
+
+/** The hash of a text without its digits. */
+export const shapeOf = (text: string): string => hashOf(text.replace(/\d+/g, ""));
 
 /** Whether `at` lies between the two halves of one character. A half does not survive being stored. */
 function inCharacter(text: string, at: number): boolean {
@@ -138,12 +147,16 @@ export function textAnchor(page: PageText, span: Span): TextAnchor {
   };
 }
 
+/** Whether the anchor's piece stands at `at`. */
+export function isPieceAt(text: string, { head, tail, length, hash }: TextAnchor, at: number): boolean {
+  return text.startsWith(head, at) && text.endsWith(tail, at + length) && hashOf(text.slice(at, at + length)) === hash;
+}
+
 /** Where the anchor's piece is in the page's text now; null when it is gone, changed, or not certain. */
 export function findText(page: PageText, anchor: TextAnchor): Span | null {
   const { text } = page;
-  const { head, tail, length, hash, before, after, twins } = anchor;
-  const isPiece = (at: number): boolean =>
-    text.startsWith(head, at) && text.endsWith(tail, at + length) && hashOf(text.slice(at, at + length)) === hash;
+  const { head, length, before, after, twins } = anchor;
+  const isPiece = (at: number): boolean => isPieceAt(text, anchor, at);
   const spanAt = (start: number): Span => ({ start, end: start + length });
 
   if (text.length === anchor.page.length && page.hash === anchor.page.hash && isPiece(anchor.page.start))

@@ -55,6 +55,19 @@ export class TextMap {
     return start < end ? { start, end } : null;
   }
 
+  /** The text inside an element; empty, at the place where it would be, when it holds none. */
+  spanIn(element: Element): Span {
+    const place = (node: Text): number => element.compareDocumentPosition(node);
+    const first = this.firstNode((node) => (place(node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+    const next = this.firstNode(
+      (node) =>
+        (place(node) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY)) ===
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    const end = this.page.text.length - PAGE_EDGE.length;
+    return { start: this.starts[first] ?? end, end: this.starts[next] ?? end };
+  }
+
   /** The nodes' part of a span: from its first character to its last, white space around it left out. */
   rangeOf({ start, end }: Span): StaticRange {
     const from = this.pointOf(start);

@@ -21,7 +21,7 @@ function anchorIn(marked: string) {
 function expectFound(was: string, now: string): void {
   // By way of a file, as a host keeps it.
   const anchor = readPageAnchor(JSON.parse(JSON.stringify(anchorIn(was))));
-  if (!anchor) throw new Error("The anchor does not read back");
+  if (anchor?.kind !== "text") throw new Error("The anchor does not read back");
   const { page, span } = read(now);
   expect(findText(page, anchor)).toEqual(span);
 }

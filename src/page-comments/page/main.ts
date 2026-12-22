@@ -2,6 +2,7 @@
 
 import type { HostMessage, PageMessage } from "../messages.js";
 import { Comments } from "./comments.js";
+import { Shield } from "./shield.js";
 
 type Delivery = { pomadeComments: PageMessage[] };
 
@@ -12,14 +13,11 @@ interface PullHost {
   greet: () => void;
 }
 
+const world = globalThis as { pomadeComments?: PullHost };
+
 /** A host outside the page that can only call into it: it asks for the next messages and gets them once there are
  *  some. Meant for a world of its own, where the page does not see the global. */
-function startPull(): void {
-  const world = globalThis as { pomadeComments?: PullHost };
-  if (world.pomadeComments) {
-    world.pomadeComments.greet();
-    return;
-  }
+function startPull(shield: Shield): void {
   let queue: PageMessage[] = [];
   let asked: ((delivery: Delivery | null) => void) | null = null;
   const answer = (): void => {
@@ -30,10 +28,11 @@ function startPull(): void {
   };
   const comments = new Comments((message) => {
     // Only the latest of each type counts, so a host that does not ask costs nothing.
-    queue = queue.filter(({ type }) => type !== message.type && !(type === "moved" && message.type === "selection"));
+    const outdated = [message.type, message.type === "selection" && "moved", message.type === "pick" && "pick-moved"];
+    queue = queue.filter(({ type }) => !outdated.includes(type));
     queue.push(message);
     answer();
-  });
+  }, shield);
   world.pomadeComments = {
     send: (message) => {
       comments.receive(message);
@@ -53,8 +52,8 @@ function startPull(): void {
 }
 
 /** A host that is the page around this frame: messages go both ways by `postMessage`. */
-function startParent(): void {
-  const comments = new Comments((message) => parent.postMessage({ pomadeComments: [message] }, "*"));
+function startParent(shield: Shield): void {
+  const comments = new Comments((message) => parent.postMessage({ pomadeComments: [message] }, "*"), shield);
   const receive = (event: MessageEvent<{ pomadeComments?: HostMessage } | null>): void => {
     // Only the parent's own: the frame's scripts can make up an event, not a trusted one.
     if (!event.isTrusted || event.source !== parent) return;
@@ -67,7 +66,13 @@ function startParent(): void {
 }
 
 export default function start(host: "pull" | "parent"): void {
-  const run = host === "pull" ? startPull : startParent;
+  if (host === "pull" && world.pomadeComments) {
+    world.pomadeComments.greet();
+    return;
+  }
+  // At once, before the scripts of the page that come after this one.
+  const shield = new Shield();
+  const run = (): void => (host === "pull" ? startPull : startParent)(shield);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run, { once: true });
   else run();
 }

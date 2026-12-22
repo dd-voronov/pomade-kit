@@ -1567,10 +1567,11 @@ upstream file the kit has no copy of yet. The upstream copies are not in the pub
 
 ## Comments on a page
 
-`pomade-kit/page-comments` lets a host comment on the text of a rendered page. A script runs in the page or the
-frame: it reports what is selected there, with an **anchor** from which the same text is found again after a
-reload, and draws the marks. The host keeps the comments; the page gets ids and anchors, never the words. The
-host's side is pure and runs in Node and in the browser; the script is for Chromium.
+`pomade-kit/page-comments` lets a host comment on a rendered page: on its text, and in comment mode on its blocks (a
+section, a chart, a button) and on an area of it. A script runs in the page or the frame: it reports what is selected
+or picked there, with an **anchor** from which the same place is found again after a reload, and draws the marks. The
+host keeps the comments; the page gets ids and anchors, never the words. The host's side is pure and runs in Node and
+in the browser; the script is for Chromium.
 
 Two kinds of host, one script and the same messages:
 
@@ -1610,8 +1611,9 @@ addEventListener("message", (event) => {
 });
 ```
 
-Here the script shares its world with the frame's own scripts: they can disturb it and send messages in its name. The
-host's check of the messages holds all the same.
+Put the script before everything else in the frame: comment mode keeps the pointer and the keys only from listeners
+that come after it. It shares its world with the frame's own scripts: they can disturb it and send messages in its
+name. The host's check of the messages holds all the same.
 
 **What the script tells** (`PageMessage`):
 
@@ -1621,10 +1623,14 @@ host's check of the messages holds all the same.
 | `selection` | text was selected (with the mouse: at the release), or the selection went away | `selection`: `{ address, text, heading, anchor, place }` or `null` |
 | `moved` | the same selection is in another place: the page was scrolled, resized or changed | `place` |
 | `marks` | after each `marks` of the host, and when an answer changes | `address`, `marks`: `[{ id, found }]` |
-| `click` | a click on a mark, the shortest one where several overlap; the page gets the click too | `id` |
+| `click` | a click on a mark, the shortest or smallest one where several overlap; the page gets the click too. None in comment mode | `id` |
+| `mode` | comment mode is on or off: the answer to the host's `mode`, and when Esc in the page left it | `on` |
+| `pick` | a block was clicked or an area drawn in comment mode, which stays on | `pick`, see "Comment mode" |
+| `pick-moved` | the last pick is in another place; only while the mode is on | `place` |
+| `outlines` | the page is painted with the marks and outlines, or without them | `shown`, `place` of the last pick in that picture, or `null` |
 
-`place` is `{ box, view }` in the page's CSS pixels: `box` is the part of the selection in sight, `null` when none is;
-`view` is the size of the page's view, so the host's own size divided by it gives the zoom.
+`place` is `{ box, view }` in the page's CSS pixels: `box` is the part of the selection or pick in sight, `null` when
+none is; `view` is the size of the page's view, so the host's own size divided by it gives the zoom.
 
 **What the host tells it** (`HostMessage`):
 
@@ -1632,9 +1638,11 @@ host's check of the messages holds all the same.
 |---|---|---|
 | `marks` | draws these marks and no others | `marks`: `[{ id, anchor, look }]`, `look` is `comment`, `active` or `draft` |
 | `reveal` | scrolls the page, and the scrolled parts in it, until the mark is in sight | `id` |
+| `mode` | turns comment mode on or off; always answered with `mode` | `on` |
+| `outlines` | paints the marks and outlines, or keeps them out of a picture; always answered with `outlines` | `shown` |
 | `stop` | takes the marks and the script out of the page without a trace | |
 
-- **Found or not.** An anchor holds the text's own words (its ends and a hash when it is long), the words around it, and
+- **Found or not: text.** An anchor holds the text's own words (its ends and a hash when it is long), the words around it, and
   how like it the other occurrences of the same words were. White space and markup do not count, so reformatted html is
   the same text. Where the words around do not settle which of several occurrences it was, the answer is
   `found: false`, never a guess. A short word that occurs several times is therefore lost as soon as the text right
@@ -1648,11 +1656,79 @@ host's check of the messages holds all the same.
   size (`SELECTION_TEXT_MAX`, `SELECTION_HEADING_MAX`, `PAGE_ADDRESS_MAX`, `PAGE_MARKS_MAX`, `MARK_ID_MAX`). `text`,
   `heading` and `address` are still the page's words: clean them before they reach an agent. Look ids up in your own
   list. An anchor goes into a file as JSON; `readPageAnchor` checks one read back, `null` when it is none.
-- **The page is not changed.** Marks are CSS custom highlights: no element, attribute or layout changes. A page's script
+- **The page is not changed.** Marks of text are CSS custom highlights: no element, attribute or layout changes. A page's script
   can see in `CSS.highlights` and `document.adoptedStyleSheets` that marks are drawn and where, not what they say. Marks
   the page removes are drawn again within a second.
 - **Limits.** Text in the document itself only: none in shadow roots, in frames inside the page, or in form fields.
   Revealing a mark in a folded part does not unfold it.
+
+### Comment mode
+
+While it is on, clicks, keys, hovering and dragging do not reach the page; the wheel scrolls it, and the part of it
+under the pointer. The block under the pointer is outlined with its name, a click picks it, a drag draws an area. Esc
+in the page leaves the mode, or drops the area being drawn. The mode never takes the focus from the host: until the
+page is clicked, Esc is the host's to handle, with `{ type: "mode", on: false }`. Every new document starts with the
+mode off: `ready` means off, unless a `mode` follows it. While a mark in the look `draft` is drawn, the pointer outlines
+nothing; a click still picks.
+
+```ts
+import { pictureBox, type PagePick } from "pomade-kit/page-comments";
+
+send({ type: "mode", on: true });
+
+function handle(message: PageMessage) {
+  if (message.type === "mode") setModeButton(message.on);
+  if (message.type === "pick") void picked(message.pick);
+  if (message.type === "pick-moved") moveEditor(message.place);
+}
+
+async function picked(pick: PagePick) {
+  if (pick.kind === "block") {
+    pick.path;                 // "main > div.two > section:nth-of-type(2)"
+    pick.role;                 // "section": one of BLOCK_ROLES, the kit's own word
+    pick.label;                // "What it costs": its heading, label or alt text, else its first words, or ""
+    pick.text;                 // its text as the page shows it, or ""
+  } else {
+    pick.blocks;               // [{ path, role, label }], at most AREA_BLOCKS_MAX
+    // The picture of the area, without the script's outlines.
+    send({ type: "outlines", shown: false });
+    const { place } = await nextMessage("outlines");
+    const box = place && pictureBox(place, viewSize);        // viewSize: the view's own, from its getBounds()
+    const picture = box && await page.capturePage(box);
+    send({ type: "outlines", shown: true });
+  }
+  send({ type: "marks", marks: [...marks, { id: "draft", anchor: pick.anchor, look: "draft" }] });
+}
+```
+
+- **The picture.** `outlines` with `shown: false` hides the marks of text, the outlines and the name under the pointer,
+  and is answered once the page is painted so. The `place` in the answer is where the area is in that picture, also when
+  the page was scrolled since the pick. `pictureBox` turns it into whole pixels of the view, at any zoom of the page: a
+  rectangle for Electron's `capturePage`, `null` when nothing of it is in sight. A host around a frame adds the frame's
+  own offset. Always send `shown: true` afterwards. An area ends at the edge of what is in sight, so one picture holds it.
+- **What a block is.** What a person would point at: a word belongs to its sentence, a bar to its chart, a cell to its
+  row, an icon to its button; of a wrapper and its content with the same box, the one that says more counts. The page's
+  own background is none. An area takes a section, a card or a table as one block when it covers most of it.
+- **Found or not: blocks.** A block is found by its `id`, by its text, by a name that only it has (a heading in it, a
+  label, a picture's file), or between the same neighbors, so it may be found with other content: a comment often
+  asks for that. Ids and names that are numbers tell nothing, for they move to the next row. What does not settle which
+  block it was is `found: false`, never a guess.
+- **Areas.** An area is known only to the script that reported it: it keeps to the block that takes most of it, and is
+  `found: false` after a reload. An area anchor in a file is of no use to a later page.
+- **Outlines** follow their block when the page scrolls, changes size or draws it again. Blocks under an open modal
+  dialog or a fullscreen element have none until that closes. A click on one is reported from anywhere in the block, but
+  not from a button, link or field in it.
+- **What the page can notice.** While an outline is drawn or the mode is on, there is one more element,
+  `<pomade-comments>`, at the end of `<html>`, with a closed shadow root: page scripts see that it is there and nothing of
+  what is in it, and no layout changes. In comment mode the page's window loses the focus and what was hovered no
+  longer is, as when the pointer goes to another window; a listener that was on the page's window before the script
+  gets one `pointerover` and `mouseover` on that element each time the pointer comes in. A page that opens a dialog in the mode may see the pointer over it
+  for a moment. Only over a modal dialog, a fullscreen element or a page that takes the focus back does the script open a
+  modal dialog of its own: that closes the page's `popover="auto"` elements. `stop` leaves nothing.
+- **Limits.** No blocks inside shadow roots or inside frames of the page: the component or the frame is the block.
+  Outlines lie over a sticky header their block scrolls under. A page under the policy `sandbox` without
+  `allow-same-origin`, in a `pull` host: listeners that were on its window before the script still hear the pointer
+  and the keys.
 
 The script is `src/page-comments/page/`; `npm run page-comments:build` bundles it into `script.generated.ts`, which is
 committed. A unit test fails when it is not up to date.

@@ -1,19 +1,27 @@
-// The script's logic: watches the selection, finds and draws the marks. It knows its host only as `send` and
-// `receive` (./main.ts connects them).
+// The script's logic: watches the selection, finds and draws the marks, and runs comment mode (./mode.ts). It knows
+// its host only as `send` and `receive` (./main.ts connects them).
 
 import { findText, textAnchor, type Span } from "../anchor.js";
 import {
   PAGE_ADDRESS_MAX,
   SELECTION_HEADING_MAX,
   SELECTION_TEXT_MAX,
+  type AreaAnchor,
   type HostMessage,
+  type PageBox,
   type PageMark,
   type PageMessage,
   type PageSelection,
   type SelectionPlace,
 } from "../messages.js";
+import type { BlockAnchor } from "../block-anchor.js";
+import { CONTROLS, describe, textIn } from "./blocks.js";
 import { headingAbove } from "./heading.js";
+import { Mode } from "./mode.js";
+import { Overlay, type Outline } from "./overlay.js";
 import { Painter } from "./paint.js";
+import { Places } from "./places.js";
+import type { Shield } from "./shield.js";
 import { inSight, scrollToSight } from "./sight.js";
 import { TextMap } from "./text-map.js";
 
@@ -28,6 +36,10 @@ const NO_FRAME_MS = 250;
 const CHECK_MS = 1000;
 /** macOS selects the word under the pointer as a menu opens, this long after the press at most. */
 const MENU_WORD_MS = 500;
+/** Outlines are placed anew with every frame for this long after something has moved. */
+const MOVING_MS = 500;
+/** What may move a part of the page without changing its text. */
+const MOVES = ["scroll", "resize", "load", "transitionrun", "animationstart", "fullscreenchange"];
 
 const cut = (text: string, max: number): string => text.slice(0, max).replace(/[\ud800-\udbff]$/, "");
 const elementOf = (node: Node): Element | null => (node instanceof Element ? node : node.parentElement);
@@ -38,6 +50,9 @@ type Ends = [Node | null, number, Node | null, number];
 
 export class Comments {
   private readonly painter = new Painter();
+  private readonly overlay = new Overlay();
+  private readonly placed = new Places();
+  private readonly mode: Mode;
   private readonly observer = new MutationObserver(() => this.changed());
   private readonly checking: ReturnType<typeof setInterval>;
   /** The page's text; null once the page has changed. */
@@ -49,6 +64,15 @@ export class Comments {
 
   private marks: PageMark[] = [];
   private places = new Map<string, Span>();
+  /** The elements that the marks of blocks and areas are at. */
+  private blocks = new Map<string, { anchor: BlockAnchor | AreaAnchor; element: Element }>();
+  private readonly moves = new MutationObserver(() => this.wake());
+  private movingUntil = 0;
+  private moving = 0;
+  /** Whether the marks and outlines are painted. */
+  private isShown = true;
+  /** What was picked last, and its place as last told. */
+  private picked: { anchor: BlockAnchor | AreaAnchor; element: Element; place: string } | null = null;
   /** What the host was last told of the marks. */
   private told = "";
 
@@ -60,7 +84,16 @@ export class Comments {
   private menuWord: Ends | null = null;
   private frame = 0;
 
-  constructor(private readonly send: (message: PageMessage) => void) {
+  constructor(
+    private readonly send: (message: PageMessage) => void,
+    private readonly shield: Shield,
+  ) {
+    this.mode = new Mode(this.overlay, shield, {
+      pickBlock: (block) => this.pickBlock(block),
+      pickArea: (box, blocks) => this.pickArea(box, blocks),
+      leave: () => this.setMode(false),
+      isWriting: () => this.marks.some(({ look }) => look === "draft"),
+    });
     this.listen();
     this.checking = setInterval(() => this.check(), CHECK_MS);
     this.greet();
@@ -69,6 +102,7 @@ export class Comments {
   /** Says that the script runs, and what is selected: to a host that has just come. */
   greet(): void {
     this.send({ type: "ready" });
+    if (this.mode.isOn) this.send({ type: "mode", on: true });
     this.selected = null;
     this.readSelection();
   }
@@ -83,6 +117,12 @@ export class Comments {
       case "reveal":
         this.reveal(message.id);
         break;
+      case "mode":
+        this.setMode(message.on);
+        break;
+      case "outlines":
+        this.showOutlines(message.shown);
+        break;
       case "stop":
         this.stop();
         break;
@@ -91,6 +131,9 @@ export class Comments {
 
   private listen(): void {
     // Adding a listener that is there already changes nothing.
+    this.shield.listen();
+    for (const type of MOVES) addEventListener(type, this.onMove, { capture: true, passive: true });
+    addEventListener("toggle", this.onToggle, true);
     addEventListener("pointerdown", this.onPointer, true);
     addEventListener("pointermove", this.onPointer, true);
     addEventListener("pointerup", this.onPointer, true);
@@ -103,6 +146,14 @@ export class Comments {
   }
 
   private stop(): void {
+    this.mode.leave();
+    this.shield.stop();
+    for (const type of MOVES) removeEventListener(type, this.onMove, true);
+    removeEventListener("toggle", this.onToggle, true);
+    this.moves.disconnect();
+    cancelAnimationFrame(this.moving);
+    this.blocks.clear();
+    this.overlay.remove();
     removeEventListener("pointerdown", this.onPointer, true);
     removeEventListener("pointermove", this.onPointer, true);
     removeEventListener("pointerup", this.onPointer, true);
@@ -123,6 +174,7 @@ export class Comments {
     if (this.root !== document.documentElement) this.changed();
     this.listen();
     if (!this.painter.intact) this.draw();
+    if (this.blocks.size > 0) this.outline();
   }
 
   // ── The page's text ──
@@ -160,15 +212,24 @@ export class Comments {
 
   private readMarks(): void {
     this.places.clear();
+    this.blocks.clear();
     if (this.marks.length > 0) {
-      const { page } = this.read();
+      const map = this.read();
       for (const { id, anchor } of this.marks) {
-        const place = findText(page, anchor);
-        if (place) this.places.set(id, place);
+        if (anchor.kind === "text") {
+          const place = findText(map.page, anchor);
+          if (place) this.places.set(id, place);
+        } else {
+          const element = this.placed.find(map, anchor);
+          if (element) this.blocks.set(id, { anchor, element });
+        }
       }
     }
     this.draw();
-    const report = { address: address(), marks: this.marks.map(({ id }) => ({ id, found: this.places.has(id) })) };
+    this.outline();
+    this.wake();
+    const isFound = (id: string): boolean => this.places.has(id) || this.blocks.has(id);
+    const report = { address: address(), marks: this.marks.map(({ id }) => ({ id, found: isFound(id) })) };
     const said = JSON.stringify(report);
     if (said === this.told) return;
     this.told = said;
@@ -180,7 +241,7 @@ export class Comments {
     // The page has just changed: the reading that is due draws them.
     if (!map && this.places.size > 0) return;
     this.painter.draw(
-      this.marks.flatMap(({ id, look }) => {
+      (this.isShown ? this.marks : []).flatMap(({ id, look }) => {
         const place = this.places.get(id);
         return map && place ? [{ look, range: map.rangeOf(place) }] : [];
       }),
@@ -194,9 +255,146 @@ export class Comments {
     if (id !== null) this.send({ type: "click", id });
   };
 
+  // ── The outlines of blocks and areas ──
+
+  private readonly onMove = (event: Event): void => {
+    if (event.type === "fullscreenchange") this.onToggle(event);
+    else this.wake();
+  };
+
+  /** A dialog, a popover or a fullscreen element opened over ours, or closed. */
+  private readonly onToggle = (event: Event): void => {
+    const { target } = event;
+    const isOnTop = event.type !== "toggle" || (target instanceof Element && target.matches("dialog, [popover]"));
+    if (!isOnTop || !this.overlay.element) return;
+    this.overlay.raise();
+    this.wake();
+  };
+
+  /** Follows what moves, frame by frame, until it rests. */
+  private wake(): void {
+    if (this.blocks.size > 0) this.moves.observe(document, { attributes: true, subtree: true });
+    else this.moves.disconnect();
+    if (this.blocks.size === 0 && !this.mode.isOn) return;
+    this.movingUntil = performance.now() + MOVING_MS;
+    this.moving ||= requestAnimationFrame(this.onFrame);
+  }
+
+  private readonly onFrame = (): void => {
+    this.moving = 0;
+    if (this.mode.isOn) {
+      this.mode.tick();
+      this.followPick();
+    }
+    this.outline();
+    if (this.mode.isOn || performance.now() < this.movingUntil) this.moving = requestAnimationFrame(this.onFrame);
+  };
+
+  private outline(): void {
+    // Drawn again by the page a moment ago: the reading that is due finds them, and until then they stay.
+    if ([...this.blocks.values()].some(({ element }) => !element.isConnected)) return;
+    const shown: Outline[] = [];
+    if (this.blocks.size > 0) {
+      // What is open over the page hides what is under it.
+      const over = [...document.querySelectorAll("dialog:modal")];
+      if (document.fullscreenElement) over.push(document.fullscreenElement);
+      for (const { id, look } of this.marks) {
+        const block = this.blocks.get(id);
+        if (!block || (over.length > 0 && !over.some((one) => one.contains(block.element)))) continue;
+        const box = this.placed.outlineOf(block.anchor, block.element);
+        if (box) shown.push({ look, isArea: block.anchor.kind === "area", box });
+      }
+    }
+    this.overlay.draw(shown);
+  }
+
+  /** The outline at a point of the view, the smallest where several overlap. */
+  private outlineAt(x: number, y: number, target: Element): string | null {
+    const control = target.closest(CONTROLS);
+    let best: { id: string; size: number } | null = null;
+    for (const [id, { anchor, element }] of this.blocks) {
+      const box = this.placed.outlineOf(anchor, element);
+      if (!box || x < box.x || x > box.x + box.width || y < box.y || y > box.y + box.height) continue;
+      // Something else may lie over the block, and a button in it is there to be used.
+      if (anchor.kind === "block" ? !element.contains(target) || (control && !control.contains(element)) : control) continue;
+      const size = box.width * box.height;
+      if (!best || size < best.size) best = { id, size };
+    }
+    return best?.id ?? null;
+  }
+
+  // ── Comment mode ──
+
+  private setMode(on: boolean): void {
+    if (on && !this.mode.isOn) this.mode.enter();
+    else if (!on && this.mode.isOn) this.mode.leave();
+    this.outline();
+    this.wake();
+    this.send({ type: "mode", on });
+  }
+
+  private pickBlock(block: Element): void {
+    const anchor = this.placed.anchorOf(this.read(), block);
+    const place = this.pick(anchor, block);
+    const text = cut(textIn(block), SELECTION_TEXT_MAX);
+    this.send({ type: "pick", pick: { kind: "block", address: address(), ...describe(block), text, anchor, place } });
+  }
+
+  private pickArea(box: PageBox, blocks: Element[]): void {
+    const map = this.read();
+    const anchor = this.placed.areaOf(map, box, blocks);
+    const place = this.pick(anchor, this.placed.find(map, anchor) ?? document.documentElement);
+    this.send({
+      type: "pick",
+      pick: { kind: "area", address: address(), blocks: blocks.map(describe), anchor, place },
+    });
+  }
+
+  private pick(anchor: BlockAnchor | AreaAnchor, element: Element): SelectionPlace {
+    this.picked = { anchor, element, place: "" };
+    const place = this.pickPlace();
+    this.picked.place = JSON.stringify(place);
+    return place;
+  }
+
+  private pickPlace(): SelectionPlace {
+    const { picked } = this;
+    if (!picked) return placeIn(null);
+    if (!picked.element.isConnected) picked.element = this.placed.find(this.read(), picked.anchor) ?? picked.element;
+    const box = picked.element.isConnected ? this.placed.boxOf(picked.anchor, picked.element) : null;
+    // An area was drawn over what is in sight: only the view cuts it off.
+    return placeIn(box && inSight(box, picked.anchor.kind === "area" ? null : picked.element.parentElement));
+  }
+
+  private followPick(): void {
+    if (!this.picked) return;
+    const place = this.pickPlace();
+    const said = JSON.stringify(place);
+    if (said === this.picked.place) return;
+    this.picked.place = said;
+    this.send({ type: "pick-moved", place });
+  }
+
+  /** Answers once the page is painted so: the second frame begins when the first is done. */
+  private showOutlines(shown: boolean): void {
+    this.isShown = shown;
+    this.overlay.show(shown);
+    if (!this.map && this.marks.length > 0) this.readMarks();
+    this.draw();
+    let isAnswered = false;
+    const answer = (): void => {
+      if (isAnswered) return;
+      isAnswered = true;
+      const place = this.pickPlace();
+      this.send({ type: "outlines", shown, place: this.picked && place.box ? place : null });
+    };
+    requestAnimationFrame(() => requestAnimationFrame(answer));
+    setTimeout(answer, NO_FRAME_MS);
+  }
+
   /** The mark at a point of the view, the shortest where several overlap. */
   private markAt(x: number, y: number, target: EventTarget | undefined): string | null {
-    if (this.places.size === 0 || !(target instanceof Node)) return null;
+    if (!(target instanceof Node) || this.places.size + this.blocks.size === 0) return null;
     // The press itself may have changed the page.
     if (!this.map) this.readMarks();
     const map = this.read();
@@ -212,11 +410,18 @@ export class Comments {
         break;
       }
     }
-    return best?.id ?? null;
+    const element = elementOf(target);
+    return best?.id ?? (element && this.outlineAt(x, y, element));
   }
 
   private reveal(id: string): void {
     if (!this.map) this.readMarks();
+    const block = this.blocks.get(id);
+    if (block) {
+      const { anchor, element } = block;
+      scrollToSight(element.parentElement ?? element, () => this.placed.boxOf(anchor, element) ?? undefined);
+      return;
+    }
     const place = this.places.get(id);
     if (!place) return;
     const map = this.read();
@@ -329,9 +534,9 @@ function ends(): Ends {
   ];
 }
 
-function placeOf(range: Range): SelectionPlace {
-  return {
-    box: inSight(range.getBoundingClientRect(), elementOf(range.commonAncestorContainer)),
-    view: { width: innerWidth, height: innerHeight },
-  };
+const placeOf = (range: Range): SelectionPlace =>
+  placeIn(inSight(range.getBoundingClientRect(), elementOf(range.commonAncestorContainer)));
+
+function placeIn(box: PageBox | null): SelectionPlace {
+  return { box, view: { width: innerWidth, height: innerHeight } };
 }
