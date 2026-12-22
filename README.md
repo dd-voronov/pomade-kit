@@ -438,7 +438,8 @@ what the agent is doing — and focus, launch, resume, send a text, interrupt a 
 ```ts
 const tabs = await host.agentTabs.list({ projectId: "p1" });   // AgentTabInfo[] (agentTabs.read)
 // { tabId, projectId, agentId, cwd /* absolute, the session-store key */, launchedAt, sessionId | null,
-//   title, titleSource: "default" | "user" | "app", unnamed, state: "working" | "needs-you" | "idle" | "exited" }
+//   title, titleSource: "default" | "user" | "app", unnamed, state: "working" | "needs-you" | "idle" | "exited",
+//   groupId? /* a group's session only */ }
 await host.agentTabs.setTitle(tabs[0].tabId, "G4 tickets");     // agentTabs.write
 await host.agentTabs.setTitle(tabs[0].tabId, null);             // the session is unnamed: italic default title + dot
 await host.agentTabs.focus(tabs[0].tabId);                      // tabs.open
@@ -448,6 +449,7 @@ await host.agentTabs.resume({ agentId: "claude-pm", sessionId: "5f0c…", mode: 
 await host.agentTabs.launch({ agentId: "claude", projectId: "p1", prompt: "Fix the flaky test", background: true });    // nothing comes to the front
 await host.agentTabs.launch({ agentId: "codex", projectId: "p1", model: "gpt-5.5", effort: "high", prompt: "Review the diff" });   // on a named model and effort
 await host.agentTabs.launch({ agentId: "claude", projectId: "p1", prompt: "Fix the build", background: true, crewmate: true });   // a crewmate: no unread count
+await host.agentTabs.launch({ agentId: "claude", groupId: "g1", cwd: "Apps/crew/groups/g1", prompt: "Hello" });   // a group's session: no project, no tab strip
 await host.events.subscribe("agentTab.changed", ({ tab, changes, session }) => { /* opened · closed · session · title · state · project */ });
 ```
 
@@ -513,6 +515,22 @@ back the tab is a terminal again and the mark goes. Anything but a boolean is `i
 is the default. `resume` takes it too, for the tab it opens: a crewmate resumed into a new tab stays one; a live tab
 already bound to the session is returned as it is, marked or not. The fake host keeps it in `openedAgentTabs`
 (`crewmate: true`).
+
+**`groupId`** on `launch` and `resume` (pomade:T-403) starts a **group's session**: an agent session that
+belongs to a top-level group (`project.list` `groups`, `parentId: null`), not to a project — Crew's first
+mate. It has no project's tab strip and never comes to the front; the app shows it in its screen's popups
+(`popups.open` with `{ kind: "terminal", tabId }`, which offers no "Open in project" for it). `cwd` is the
+app's choice, default the workspace root, and every roster agent may run there (no project's agents list
+applies). `agentTabs.list` shows it with `projectId: "__workspace__"` and its `groupId`; `setTitle`,
+`sendText`, `interrupt` and `close` work as for any tab the app opened, and `focus` is `invalid-params`.
+In Pomade it adds to no unread count, a quit counts it among the agents still running, and it is kept
+across a restart: Pomade revives it at launch in its mode, on its model and at its effort, with no project
+to wait for. When its agent hands the shell back, or the group is deleted, the agent ends and the session's
+tab closes (`agentTab.changed` `closed`). A group that becomes a sub-group keeps it. A sub-group is
+`invalid-params`, an unknown group `not-found`; `groupId` with `projectId`, or with `crewmate`, is
+`invalid-params`. `groupSessionProblem(groupId, parentOf)` in `pomade-kit/protocol` is the group check
+both hosts apply. The fake host takes the groups from `FakeHostOptions.groups` and records `groupId` in
+`openedAgentTabs`.
 
 **`sendText`** submits a text to an agent that runs (pomade:T-382, `agentTabs.write`), in any project,
 without showing its tab:

@@ -7,8 +7,10 @@ import {
   AGENT_TAB_SESSION_CAUSES,
   checkAgentTabTitle,
   checkRosterList,
+  groupSessionProblem,
   isAgentTabChanged,
   parseAgentTabsParams,
+  pickAgentTabInfo,
   providerModes,
   type AgentTabInfo,
 } from "./agent-tabs.js";
@@ -129,6 +131,35 @@ describe("agentTabs params", () => {
       });
     }
     expect(parseAgentTabsParams("agentTabs.interrupt", { tabId: "t1", endBackgroundWork: true })).toEqual({ ok: true, params: { tabId: "t1" } });
+  });
+
+  it("groupId: a group's session on launch and resume; never beside projectId, nor a crewmate", () => {
+    const resume = { agentId: "claude", sessionId: "s1" };
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", groupId: "_g1", cwd: "Apps/crew/groups/g1", prompt: "Hi" })).toEqual({
+      ok: true,
+      params: { agentId: "claude", cwd: "Apps/crew/groups/g1", prompt: "Hi", groupId: "_g1" },
+    });
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, groupId: "g1", background: true })).toEqual({ ok: true, params: { ...resume, background: true, groupId: "g1" } });
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", groupId: "g1", crewmate: false })).toEqual({ ok: true, params: { agentId: "claude", groupId: "g1" } });
+    for (const groupId of ["", 1, null, true, {}, ["g1"]]) {
+      expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", groupId })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+      expect(parseAgentTabsParams("agentTabs.resume", { ...resume, groupId })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    }
+    const both = { code: "invalid-params", message: 'A session takes "groupId" or "projectId", not both' };
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", groupId: "g1", projectId: "p1" })).toMatchObject({ ok: false, error: both });
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, groupId: "g1", projectId: "p1" })).toMatchObject({ ok: false, error: both });
+    const crew = { code: "invalid-params", message: 'A group\'s session is no crewmate: "crewmate" goes with a project' };
+    expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", groupId: "g1", crewmate: true })).toMatchObject({ ok: false, error: crew });
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, groupId: "g1", crewmate: true })).toMatchObject({ ok: false, error: crew });
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, groupId: "g1", crewmate: false })).toEqual({ ok: true, params: { ...resume, groupId: "g1" } });
+  });
+
+  it("groupSessionProblem: a top-level group has a session of its own; an unknown one is not found, a sub-group refused", () => {
+    const parents: Record<string, string | null> = { top: null, sub: "top" };
+    const parentOf = (id: string) => parents[id];
+    expect(groupSessionProblem("top", parentOf)).toBeNull();
+    expect(groupSessionProblem("sub", parentOf)).toEqual({ code: "invalid-params", message: 'Group "sub" is a sub-group: only a top-level group has a session of its own' });
+    expect(groupSessionProblem("gone", parentOf)).toEqual({ code: "not-found", message: 'No group "gone"' });
   });
 
   it("cwd: a worktree folder under .pomade is accepted, any other path there is refused", () => {
@@ -274,6 +305,10 @@ describe("agentTab.changed", () => {
     expect(isAgentTabChanged({ tab: TAB, changes: ["renamed"] })).toBe(false);
     expect(isAgentTabChanged({ tab: { ...TAB, state: "busy" }, changes: ["state"] })).toBe(false);
     expect(isAgentTabChanged({ tab: { ...TAB, launchedAt: "yesterday" }, changes: ["state"] })).toBe(false);
+    expect(isAgentTabChanged({ tab: { ...TAB, projectId: "__workspace__", groupId: "g1" }, changes: ["opened"] })).toBe(true);
+    expect(isAgentTabChanged({ tab: { ...TAB, groupId: 7 }, changes: ["opened"] })).toBe(false);
+    expect(pickAgentTabInfo({ ...TAB, groupId: "g1", extra: 1 } as AgentTabInfo)).toEqual({ ...TAB, groupId: "g1" });
+    expect(pickAgentTabInfo(TAB)).not.toHaveProperty("groupId");
     expect(isAgentTabChanged({ tab: { ...TAB, titleSource: "agent" }, changes: ["title"] })).toBe(false);
   });
 

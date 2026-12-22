@@ -336,15 +336,18 @@ export interface HostClient {
     list(params?: AgentTabsListParams): Promise<AgentTabInfo[]>;
     /** Name a tab, or mark its session unnamed with `null` (`agentTabs.write`). */
     setTitle(tabId: string, title: string | null): Promise<void>;
-    /** Bring a tab to the front; its project becomes active (`tabs.open`). */
+    /** Bring a tab to the front; its project becomes active (`tabs.open`). A group's session is in no
+     *  tab strip: `invalid-params`. */
     focus(tabId: string): Promise<void>;
     /** Start an agent in a new tab (`tabs.open`), with `background: true` without bringing it to the front,
      *  with `model` on that model (`--model <model>` on its command) and `effort` at that effort level,
-     *  with `crewmate: true` as a crewmate (its tab does not add to its project's unread count);
+     *  with `crewmate: true` as a crewmate (its tab does not add to its project's unread count),
+     *  with `groupId` as a top-level group's session (in no tab strip; shown in the app's screen popups);
      *  resolves with the tab's id. */
     launch(params: AgentTabsLaunchParams): Promise<AgentTabsOpenResult>;
     /** Resume a session in a new tab, with `mode` in that mode and `model` / `effort` / `crewmate` as for `launch`, or focus the tab it is
-     *  bound to (`tabs.open`); with `background: true` nothing comes to the front. Resolves with the tab's id. */
+     *  bound to (`tabs.open`); with `background: true` nothing comes to the front; with `groupId` as the group's session.
+     *  Resolves with the tab's id. */
     resume(params: AgentTabsResumeParams): Promise<AgentTabsOpenResult>;
     /** Submit a text to the agent running in a tab as one message, without showing the tab
      *  (`agentTabs.write`). `sent: false` says why nothing was typed: keep the text, and try again on

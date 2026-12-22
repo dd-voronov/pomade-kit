@@ -496,6 +496,10 @@ export class FakeHost {
         workspace: this.workspace,
         workspaceRoot: this.workspaceRoot,
         project: (id) => this.data.project(id),
+        groupParent: (id) => {
+          const g = this.groupList.find((x) => x.id === id);
+          return g === undefined ? undefined : (g.parent ?? null);
+        },
         visibleAgents: (id) => (id === WORKSPACE_PROJECT_ID ? ["*"] : (this.projectAgents.get(id) ?? ["*"])),
         appId: parsed.manifest.id,
         activate: (id) => this.data.activate(id),

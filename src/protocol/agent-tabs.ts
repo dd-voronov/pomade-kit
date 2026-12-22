@@ -22,8 +22,11 @@ export const AGENT_TAB_TITLE_SOURCES: readonly AgentTabTitleSource[] = ["default
 /** One agent tab, bound to a session or not yet. */
 export interface AgentTabInfo {
   tabId: string;
-  /** The tab's project (`"__workspace__"` for the Workspace scope). */
+  /** The tab's project (`"__workspace__"` for the Workspace scope, and for a group's session). */
   projectId: string;
+  /** Present on a group's session only (`launch` / `resume` with `groupId`): the group it belongs to.
+   *  Such a session has no project and is in no tab strip; an app shows it in its screen's popups. */
+  groupId?: string;
   /** The agent's roster id. */
   agentId: string;
   /** The folder the agent was launched in: absolute, symlinks resolved — the key of the agent's
@@ -136,8 +139,14 @@ export interface AgentTabsLaunchParams {
   background?: boolean;
   /** `true`: the tab is a crewmate — an agent the app runs on the person's behalf. Its tab keeps its
    *  own unread dot, but does not add to its project's unread count; at quit, Pomade says how many
-   *  crewmates are at work. Kept with the tab while its agent runs, a revive included. Default `false`. */
+   *  crewmates are at work. Kept with the tab while its agent runs, a revive included. Default `false`.
+   *  Not with `groupId`. */
   crewmate?: boolean;
+  /** A top-level group's id (`project.list` `groups`, `parentId: null`): the session belongs to that
+   *  group, not to a project — a group's session, such as Crew's first mate. It is in no tab strip and
+   *  never comes to the front; the app shows it in its screen's popups. `cwd` defaults to the workspace
+   *  root, and every roster agent may run there. Not with `projectId` or `crewmate`. */
+  groupId?: string;
 }
 
 /** `agentTabs.resume` — resume a session in a new tab, or focus the tab it is already bound to (`background`: only return it). */
@@ -158,8 +167,10 @@ export interface AgentTabsResumeParams {
   /** `true`: as for `launch`; a tab already bound to the session is returned without being focused. */
   background?: boolean;
   /** `true`: the new tab is a crewmate, as for `launch`. A live tab already bound to the session is
-   *  returned as it is, marked or not. Default `false`. */
+   *  returned as it is, marked or not. Default `false`. Not with `groupId`. */
   crewmate?: boolean;
+  /** As for `launch`: the session is resumed as the group's session. Not with `projectId` or `crewmate`. */
+  groupId?: string;
 }
 
 /** `agentTabs.sendText` — submit a text to the agent running in a tab, as one message. */
@@ -311,6 +322,15 @@ function background(o: Record<string, unknown>): { background?: true } {
   return o.background === true ? { background: true } : {};
 }
 
+/** A group's session (`groupId`): a group id, never beside `projectId`. */
+function group(o: Record<string, unknown>): { groupId?: string } {
+  if (o.groupId === undefined) return {};
+  const groupId = str(o, "groupId");
+  if (groupId === "") fail("invalid-params", '"groupId" must be a group id');
+  if (o.projectId !== undefined) fail("invalid-params", 'A session takes "groupId" or "projectId", not both');
+  return { groupId };
+}
+
 function crewmate(o: Record<string, unknown>): { crewmate?: true } {
   if (o.crewmate !== undefined && typeof o.crewmate !== "boolean") fail("invalid-params", '"crewmate" must be a boolean');
   return o.crewmate === true ? { crewmate: true } : {};
@@ -344,6 +364,19 @@ function oneWord(o: Record<string, unknown>, key: "model" | "effort"): { model?:
   if (/[\s\p{Cc}]/u.test(v)) fail("invalid-params", `"${key}" must be one word: no blanks, line breaks or control characters`);
   if (v.startsWith("-")) fail("invalid-params", `"${key}" must not start with "-"`);
   return { [key]: v };
+}
+
+/** Why `groupId` cannot have a session of its own (`launch` / `resume` with `groupId`): a `not-found`
+ *  (no such group) or an `invalid-params` (a sub-group), or null for a top-level group. `parentOf`
+ *  answers a group's parent id (`null` at the top level), `undefined` for an unknown group. */
+export function groupSessionProblem(
+  groupId: string,
+  parentOf: (id: string) => string | null | undefined,
+): { code: "invalid-params" | "not-found"; message: string } | null {
+  const parent = parentOf(groupId);
+  if (parent === undefined) return { code: "not-found", message: `No group ${JSON.stringify(groupId)}` };
+  if (parent !== null) return { code: "invalid-params", message: `Group ${JSON.stringify(groupId)} is a sub-group: only a top-level group has a session of its own` };
+  return null;
 }
 
 /** A title to set: trimmed, one line, 1–`AGENT_TAB_TITLE_MAX` characters; or `null`. A problem as a message. */
@@ -383,17 +416,22 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
           const agentId = id(o, "agentId");
           const mode = o.mode === undefined ? {} : { mode: id(o, "mode") };
           const prompt = o.prompt === undefined ? {} : { prompt: agentText(o, "prompt") };
+          const groupId = group(o);
+          if (groupId.groupId !== undefined && o.crewmate === true) fail("invalid-params", 'A group\'s session is no crewmate: "crewmate" goes with a project');
           return {
             agentId, ...project(o), ...folder(o), ...mode, ...oneWord(o, "model"), ...oneWord(o, "effort"), ...prompt, ...background(o),
-            ...crewmate(o),
+            ...crewmate(o), ...groupId,
           };
         }
         case "agentTabs.resume": {
           const agentId = id(o, "agentId");
           const mode = o.mode === undefined ? {} : { mode: id(o, "mode") };
+          const groupId = group(o);
+          if (groupId.groupId !== undefined && o.crewmate === true) fail("invalid-params", 'A group\'s session is no crewmate: "crewmate" goes with a project');
           return {
             agentId, sessionId: session(o), ...project(o), ...folder(o), ...mode, ...oneWord(o, "model"), ...oneWord(o, "effort"), ...background(o),
             ...crewmate(o),
+            ...groupId,
           };
         }
         case "agentTabs.sendText":
@@ -423,6 +461,7 @@ export function isAgentTabInfo(v: unknown): v is AgentTabInfo {
     isObj(v) &&
     typeof v.tabId === "string" &&
     typeof v.projectId === "string" &&
+    (v.groupId === undefined || typeof v.groupId === "string") &&
     typeof v.agentId === "string" &&
     (v.cwd === null || typeof v.cwd === "string") &&
     (v.launchedAt === null || (typeof v.launchedAt === "string" && ISO_RE.test(v.launchedAt))) &&
@@ -439,6 +478,7 @@ export function pickAgentTabInfo(v: AgentTabInfo): AgentTabInfo {
   return {
     tabId: v.tabId,
     projectId: v.projectId,
+    ...(v.groupId !== undefined ? { groupId: v.groupId } : {}),
     agentId: v.agentId,
     cwd: v.cwd,
     launchedAt: v.launchedAt,
