@@ -178,6 +178,27 @@ describe("agent tabs in the fake host", () => {
     expect(await host.agentTabs.close(tabId)).toEqual({ closed: true });
   });
 
+  it.each(["backend", "screen"] as const)("a %s, in no project, launches and resumes a group's session by groupId alone", async (surface) => {
+    const fake = createFakeHost({
+      manifest: { ...MANIFEST, screens: { "first-mate": { title: "First mate" } } },
+      now: () => NOW,
+      groups: [{ id: "g-top", name: "Pomade" }],
+      projects: [{ id: "p-alpha", name: "Alpha", root: "Projects/alpha" }],
+      files: { "Projects/alpha/README.md": "# A\n" },
+      sessions: [{ agentId: "claude", sessionId: "s-old" }],
+    });
+    const r = await connect({ transport: fake.createTransport({ surface }), keySource: null });
+    if (r.status !== "connected") throw new Error(r.status);
+    const { tabId } = await r.host.agentTabs.launch({ agentId: "claude", groupId: "g-top" });
+    expect(fake.openedAgentTabs.at(-1)).toMatchObject({ tabId, projectId: "__workspace__", groupId: "g-top" });
+    const resumed = await r.host.agentTabs.resume({ agentId: "claude", sessionId: "s-old", groupId: "g-top" });
+    expect(fake.openedAgentTabs.at(-1)).toMatchObject({ tabId: resumed.tabId, projectId: "__workspace__", groupId: "g-top" });
+    // Naming no group still defaults to the Workspace project.
+    await r.host.agentTabs.launch({ agentId: "claude" });
+    expect(fake.openedAgentTabs.at(-1)).toMatchObject({ projectId: "__workspace__" });
+    expect(fake.openedAgentTabs.at(-1)).not.toHaveProperty("groupId");
+  });
+
   it("launch records the effort the app named, trimmed, beside the model", async () => {
     const { host, fake } = await client();
     await host.agentTabs.launch({ agentId: "claude", model: "opus", effort: " max " });

@@ -1799,16 +1799,18 @@ export function createFakeHost(options?: FakeHostOptions): FakeHost {
   return new FakeHost(options);
 }
 
-/** `params` with `projectId` defaulted to the Workspace scope; malformed params stay as given (refused later). */
 /** A socket client and a screen frame belong to no project: a call that names none acts in the Workspace scope. */
 function inNoProject(surface: Surface): boolean {
   return isSocketSurface(surface) || surface === "screen";
 }
 
+/** `params` with `projectId` defaulted to the Workspace scope, unless they name a group (a group's session names no
+ *  project); malformed params stay as given (refused later). */
 function withWorkspaceDefault(params: unknown): unknown {
   if (params === undefined) return { projectId: WORKSPACE_PROJECT_ID };
   if (typeof params !== "object" || params === null || Array.isArray(params)) return params;
-  return (params as Record<string, unknown>).projectId === undefined ? { ...params, projectId: WORKSPACE_PROJECT_ID } : params;
+  const given = params as Record<string, unknown>;
+  return given.projectId === undefined && given.groupId === undefined ? { ...params, projectId: WORKSPACE_PROJECT_ID } : params;
 }
 
 function publicTab(tab: AppTabRecord): FakeAppTab {
