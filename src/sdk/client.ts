@@ -290,8 +290,8 @@ export interface HostClient {
     /** Start an agent in a new tab (`tabs.open`), with `background: true` without bringing it to the front,
      *  with `model` on that model (`--model <model>` on its command); resolves with the tab's id. */
     launch(params: AgentTabsLaunchParams): Promise<AgentTabsOpenResult>;
-    /** Resume a session in a new tab, or focus the tab it is bound to (`tabs.open`); with
-     *  `background: true` nothing comes to the front. Resolves with the tab's id. */
+    /** Resume a session in a new tab, with `mode` in that mode, or focus the tab it is bound to
+     *  (`tabs.open`); with `background: true` nothing comes to the front. Resolves with the tab's id. */
     resume(params: AgentTabsResumeParams): Promise<AgentTabsOpenResult>;
     /** Submit a text to the agent running in a tab as one message, without showing the tab
      *  (`agentTabs.write`). `sent: false` says why nothing was typed: keep the text, and try again on

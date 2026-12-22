@@ -122,6 +122,25 @@ describe("agent tabs in the fake host", () => {
     expect(fake.openedAgentTabs).toHaveLength(3);
   });
 
+  it("resume opens a session in the mode the app names; an unknown mode is refused; a bound tab is returned as it runs", async () => {
+    const { host, fake } = await client({
+      sessions: [
+        { agentId: "claude", sessionId: "s-a" },
+        { agentId: "codex", sessionId: "s-b" },
+      ],
+      agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s-live", state: "idle" }],
+    });
+    const a = await host.agentTabs.resume({ agentId: "claude", sessionId: "s-a", mode: "full-autonomy" });
+    const b = await host.agentTabs.resume({ agentId: "codex", sessionId: "s-b" });
+    expect(fake.openedAgentTabs.map((t) => [t.tabId, t.sessionId, t.mode])).toEqual([
+      [a.tabId, "s-a", "full-autonomy"],
+      [b.tabId, "s-b", "normal"],
+    ]);
+    expect(await codeOf(host.agentTabs.resume({ agentId: "codex", sessionId: "s-b", mode: "turbo" }))).toBe("invalid-params");
+    expect(await host.agentTabs.resume({ agentId: "claude", sessionId: "s-live", mode: "full-autonomy" })).toEqual({ tabId: "t1" });
+    expect(fake.openedAgentTabs).toHaveLength(2);
+  });
+
   it("resume opens a known session, focuses the tab already bound to it, refuses an unknown one", async () => {
     const { host, fake } = await client({
       sessions: [{ agentId: "claude", sessionId: "s-old", cwd: "Projects/alpha" }],

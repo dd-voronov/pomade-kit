@@ -123,6 +123,18 @@ describe("agentTabs params", () => {
     }
   });
 
+  it("resume mode: a mode id, as on launch; anything else is refused", () => {
+    expect(parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "s1", mode: "full-autonomy" })).toEqual({
+      ok: true,
+      params: { agentId: "claude", sessionId: "s1", mode: "full-autonomy" },
+    });
+    expect(parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "s1" })).toEqual({ ok: true, params: { agentId: "claude", sessionId: "s1" } });
+    for (const mode of ["", " plan", "a/b", "a\nb", 5, null, true]) {
+      expect(parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "s1", mode })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+      expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", mode })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+    }
+  });
+
   it("capabilities: read and write for the list and titles, tabs.open for opening and focusing", () => {
     expect(METHOD_CAPABILITY["agentTabs.list"]).toBe("agentTabs.read");
     expect(METHOD_CAPABILITY["agentTabs.setTitle"]).toBe("agentTabs.write");

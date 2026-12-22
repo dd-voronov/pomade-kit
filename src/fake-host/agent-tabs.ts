@@ -248,8 +248,12 @@ export class FakeAgentTabs {
         };
       }
       case "agentTabs.resume": {
-        const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string; background?: true };
-        if (!this.roster.some((a) => a.id === p.agentId)) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
+        const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string; mode?: string; background?: true };
+        const agent = this.roster.find((a) => a.id === p.agentId);
+        if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
+        if (p.mode !== undefined && !(agent.modes ?? providerModes(agent.provider)).some((m) => m.id === p.mode)) {
+          throw new CallError("invalid-params", `Agent ${JSON.stringify(agent.id)} has no mode ${JSON.stringify(p.mode)}`);
+        }
         const project = this.ctx.project(p.projectId);
         const cwd = this.folder(p.cwd, project);
         const bound = this.tabs.find((t) => t.agentId === p.agentId && t.sessionId === p.sessionId && t.state !== "exited");
@@ -262,7 +266,7 @@ export class FakeAgentTabs {
         }
         const known = this.sessions.some((s) => s.agentId === p.agentId && s.sessionId === p.sessionId && (s.cwd === undefined || s.cwd === cwd));
         if (!known) throw new CallError("not-found", `No session ${JSON.stringify(p.sessionId)} of ${JSON.stringify(p.agentId)} in ${JSON.stringify(cwd)}`);
-        return { tabId: this.open({ projectId: project.id, agentId: p.agentId, cwd, mode: DEFAULT_AGENT_MODE, sessionId: p.sessionId, ...(p.background ? { background: true } : {}) }) };
+        return { tabId: this.open({ projectId: project.id, agentId: p.agentId, cwd, mode: p.mode ?? DEFAULT_AGENT_MODE, sessionId: p.sessionId, ...(p.background ? { background: true } : {}) }) };
       }
       case "agentTabs.sendText": {
         const p = parsed.params as AgentTabsSendTextParams;

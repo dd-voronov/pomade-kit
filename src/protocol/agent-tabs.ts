@@ -125,6 +125,9 @@ export interface AgentTabsResumeParams {
   projectId?: string;
   /** The folder the session ran in, workspace-relative; default the project's folder. As for `launch`. */
   cwd?: string;
+  /** A mode the roster lists for the agent: its `args` go with the resume command. Default none of
+   *  them — the agent's own settings. A live tab already bound to the session is returned as it runs. */
+  mode?: string;
   /** `true`: as for `launch`; a tab already bound to the session is returned without being focused. */
   background?: boolean;
 }
@@ -308,7 +311,8 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
         }
         case "agentTabs.resume": {
           const agentId = id(o, "agentId");
-          return { agentId, sessionId: session(o), ...project(o), ...folder(o), ...background(o) };
+          const mode = o.mode === undefined ? {} : { mode: id(o, "mode") };
+          return { agentId, sessionId: session(o), ...project(o), ...folder(o), ...mode, ...background(o) };
         }
         case "agentTabs.sendText":
           return { tabId: str(o, "tabId"), text: agentText(o, "text"), ...(o.sessionId !== undefined ? { sessionId: session(o) } : {}) };

@@ -411,6 +411,7 @@ await host.agentTabs.setTitle(tabs[0].tabId, null);             // the session i
 await host.agentTabs.focus(tabs[0].tabId);                      // tabs.open
 const { tabId } = await host.agentTabs.launch({ agentId: "claude-pm", projectId: "p1", mode: "full-autonomy", prompt: "Triage the inbox" });
 await host.agentTabs.resume({ agentId: "claude", sessionId: "5f0c…", projectId: "p1" });  // focuses a live tab already on it
+await host.agentTabs.resume({ agentId: "claude-pm", sessionId: "5f0c…", mode: "full-autonomy", background: true });  // in a mode
 await host.agentTabs.launch({ agentId: "claude", projectId: "p1", prompt: "Fix the flaky test", background: true });    // nothing comes to the front
 await host.agentTabs.launch({ agentId: "codex", projectId: "p1", model: "gpt-5.5", prompt: "Review the diff" });   // on a named model
 await host.events.subscribe("agentTab.changed", ({ tab, changes, session }) => { /* opened · closed · session · title · state · project */ });
@@ -431,7 +432,14 @@ settings, or what its command or mode names). The named model wins over a model 
 `args` (Pomade leaves that flag out) and over one in a Claude agent's command (the later flag wins). Codex
 refuses the flag twice, so in Pomade a Codex agent whose command itself names a model (`--model`, `-m`) is
 `invalid-params`; a shell alias that hides one is not seen, and its tab shows Codex's error. `resume` takes
-no model: the session resumes as the agent's own settings say. The fake host keeps the model in
+no model: the session resumes as the agent's own settings say (in Pomade, a tab launched on a model
+keeps it, and Pomade passes it again when it revives that tab).
+
+**`mode`** on `resume` (pomade:T-395) resumes the session in one of the agent's modes, as on `launch`:
+its `args` go with the agent's resume command (`claude --dangerously-skip-permissions --resume <id>`,
+`codex --dangerously-bypass-approvals-and-sandbox resume <id>`). Absent, the session resumes with none of
+them — the agent's own settings. A mode the agent does not have is `invalid-params`. A live tab already
+bound to the session is returned (or focused) as it runs: its mode does not change. The fake host keeps the model in
 `openedAgentTabs`.
 
 **`sendText`** submits a text to an agent that runs (pomade:T-382, `agentTabs.write`), in any project,
