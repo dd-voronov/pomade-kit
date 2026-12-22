@@ -31,6 +31,7 @@ import {
   HOST_API_VERSION,
   METHOD_CAPABILITY,
   WORKSPACE_PROJECT_ID,
+  pickProjectIcon,
   checkOverlayAnchor,
   checkShowPanelParams,
   checkOpenScreenParams,
@@ -76,6 +77,7 @@ import {
   type OverlayAnchor,
   type ProjectChange,
   type ProjectCreateResult,
+  type ProjectIcon,
   type ProjectRef,
   type Theme,
   type RosterAgent,
@@ -139,6 +141,8 @@ export interface FakeProject {
   visibleAgents?: string[];
   /** The app's own settings for this project; default `{}`. */
   settings?: Record<string, JsonValue>;
+  /** The project's icon in `project.list`; absent = none chosen (`null`). */
+  icon?: ProjectIcon | null;
 }
 
 export interface FakeHostOptions {
@@ -395,6 +399,7 @@ export class FakeHost {
   private readonly projects: ProjectRef[];
   private readonly groupList: FakeGroup[];
   private readonly projectGroup = new Map<string, string>();
+  private readonly projectIcons = new Map<string, ProjectIcon>();
   private readonly projectAgents = new Map<string, string[]>();
   private readonly projectSettings = new Map<string, Record<string, JsonValue>>();
   private readonly projectScopeFolders = new Map<string, string[]>();
@@ -460,6 +465,7 @@ export class FakeHost {
       this.projectGroup.set(p.id, p.group);
     }
     for (const p of options.projects ?? []) {
+      if (p.icon) this.projectIcons.set(p.id, p.icon);
       this.projectAgents.set(p.id, [...(p.visibleAgents ?? ["*"])]);
       this.projectSettings.set(p.id, structuredClone(p.settings ?? {}));
     }
@@ -488,7 +494,7 @@ export class FakeHost {
       reveals: this.reveals,
       openedLinks: this.openedLinks,
       webLinksOpenIn: options.webLinksOpenIn ?? "pomade",
-      listProjects: () => listProjects(this.groupList, this.projects, this.projectGroup),
+      listProjects: () => listProjects(this.groupList, this.projects, this.projectGroup, this.projectIcons),
       projectAgents: this.projectAgents,
       projectSettings: this.projectSettings,
       projectScopeFolders: this.projectScopeFolders,
@@ -696,11 +702,14 @@ export class FakeHost {
     return this.themeNow;
   }
 
-  /** Rename, move or regroup a project, or change its visible agents, as the user does in Pomade;
-   *  its id stays. Emits `project.renamed` for a new name or folder, `project.updated` for a new
-   *  group or agent list, and `project.changed` when it is the active project and its name or
-   *  folder changed — as Pomade does. */
-  updateProject(id: string, patch: { name?: string; root?: string; group?: string | null; visibleAgents?: string[] }): void {
+  /** Rename, move or regroup a project, or change its visible agents or its icon, as the user does in
+   *  Pomade; its id stays. Emits `project.renamed` for a new name or folder, `project.updated` for a new
+   *  group or agent list and another, alone, for a new icon, and `project.changed` when it is the active project and its name or
+   *  folder changed — as Pomade does. `icon: null` takes the icon away. */
+  updateProject(
+    id: string,
+    patch: { name?: string; root?: string; group?: string | null; visibleAgents?: string[]; icon?: ProjectIcon | null },
+  ): void {
     const project = this.projects.find((p) => p.id === id);
     if (!project) throw new Error(`fake host: no project ${JSON.stringify(id)}`);
     if (patch.group !== undefined && patch.group !== null && !this.groupList.some((g) => g.id === patch.group)) {
@@ -715,11 +724,14 @@ export class FakeHost {
     const previous = { ...project };
     const previousGroup = this.projectGroup.get(id) ?? null;
     const previousAgents = this.projectAgents.get(id) ?? ["*"];
+    const previousIcon = JSON.stringify(this.projectIcons.get(id) ?? null);
     if (patch.name !== undefined) project.name = patch.name;
     if (patch.root !== undefined) project.root = controlPath(patch.root);
     if (patch.group === null) this.projectGroup.delete(id);
     else if (patch.group !== undefined) this.projectGroup.set(id, patch.group);
     if (agents !== undefined) this.projectAgents.set(id, agents);
+    if (patch.icon === null) this.projectIcons.delete(id);
+    else if (patch.icon !== undefined) this.projectIcons.set(id, pickProjectIcon(patch.icon)!);
     // A moved project's git scope follows its new root.
     if (patch.root !== undefined) this.refreshGitWatches();
     const renamed = project.name !== previous.name || project.root !== previous.root;
@@ -728,6 +740,8 @@ export class FakeHost {
     if ((this.projectGroup.get(id) ?? null) !== previousGroup) changes.push("group");
     if (agents !== undefined && !sameList(previousAgents, agents)) changes.push("agents");
     if (changes.length > 0) this.publishProjectUpdated(id, changes);
+    // An icon change goes alone: an app on an older kit drops it and loses nothing else.
+    if (JSON.stringify(this.projectIcons.get(id) ?? null) !== previousIcon) this.publishProjectUpdated(id, ["icon"]);
     if (!renamed || this.active.id !== id) return;
     this.active = { ...project };
     this.bus.publish("project.changed", { ...project });
@@ -741,6 +755,7 @@ export class FakeHost {
     if (at === -1) throw new Error(`fake host: no project ${JSON.stringify(id)}`);
     const [project] = this.projects.splice(at, 1);
     this.projectGroup.delete(id);
+    this.projectIcons.delete(id);
     this.projectAgents.delete(id);
     this.projectSettings.delete(id);
     this.projectScopeFolders.delete(id);

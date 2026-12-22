@@ -47,6 +47,7 @@ export type {
   OpenAttachedParams,
   OpenLinkParams,
   GroupInfo,
+  ProjectIcon,
   ProjectInfo,
   ProjectListResult,
   JsonValue,

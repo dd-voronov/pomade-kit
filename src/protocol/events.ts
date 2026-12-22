@@ -48,13 +48,14 @@ export interface ProjectRenamedPayload {
 
 /** What changed in a `project.updated` event. `group`: the project moved to another group, or its
  *  group's path changed (a group renamed or moved); `agents`: its visible agents; `settings`: the
- *  receiving app's own settings for the project. */
-export type ProjectChange = "group" | "agents" | "settings";
+ *  receiving app's own settings for the project; `icon`: its icon (`ProjectInfo.icon`). */
+export type ProjectChange = "group" | "agents" | "settings" | "icon";
 
-export const PROJECT_CHANGES: readonly ProjectChange[] = ["group", "agents", "settings"];
+export const PROJECT_CHANGES: readonly ProjectChange[] = ["group", "agents", "settings", "icon"];
 
-/** `project.updated` — a project's place in the sidebar, its visible agents or the app's settings
- *  for it changed. `settings` reaches only the app whose settings changed. */
+/** `project.updated` — a project's place in the sidebar, its visible agents, its icon or the app's
+ *  settings for it changed. `settings` reaches only the app whose settings changed; `icon` always
+ *  comes alone (`changes: ["icon"]`), so an app on an older kit, which drops it, loses nothing else. */
 export interface ProjectUpdatedPayload {
   /** The project as it is now. */
   project: ProjectInfo;
@@ -85,7 +86,7 @@ export interface PlatformEvents {
   /** A project (or the Workspace scope) became active for the first time since Pomade started. */
   "project.opened": ProjectRef;
   "project.changed": ProjectRef;
-  /** A project's group, visible agents or this app's settings for it changed. */
+  /** A project's group, visible agents, icon or this app's settings for it changed. */
   "project.updated": ProjectUpdatedPayload;
   /** Pomade's theme changed. Every frame gets it without subscribing. */
   "theme.changed": ThemeChangedPayload;

@@ -24,12 +24,14 @@ import {
   symlinkScopeCovers,
   FILES_DELETE_MAX_PATHS,
   WORKSPACE_PROJECT_ID,
+  pickProjectIcon,
   type AppTabKind,
   type CheckedOpenAppParams,
   type DeleteFileResult,
   type FileChange,
   type GroupInfo,
   type MethodName,
+  type ProjectIcon,
   type ProjectInfo,
   type ProjectChange,
   type ProjectListResult,
@@ -72,6 +74,8 @@ export interface FakeGroup {
   name: string;
   /** The containing group's id; absent = top level. */
   parent?: string;
+  /** The group's icon in `project.list`; absent = none chosen (`null`). */
+  icon?: ProjectIcon | null;
 }
 
 /** What the data methods need from the fake host. */
@@ -439,6 +443,7 @@ export function listProjects(
   groups: readonly FakeGroup[],
   projects: readonly ProjectRef[],
   projectGroup: ReadonlyMap<string, string>,
+  projectIcons: ReadonlyMap<string, ProjectIcon> = new Map(),
 ): ProjectListResult {
   const outGroups: GroupInfo[] = [];
   const outProjects: ProjectInfo[] = [];
@@ -449,11 +454,12 @@ export function listProjects(
     root: p.root,
     groupId,
     groupPath: [...groupPath],
+    icon: pickProjectIcon(projectIcons.get(p.id) ?? null),
   });
   const walk = (parent: string | undefined, parentPath: string[]): void => {
     for (const g of groups.filter((x) => x.parent === parent)) {
       const path = [...parentPath, g.name];
-      outGroups.push({ id: g.id, name: g.name, parentId: g.parent ?? null, path });
+      outGroups.push({ id: g.id, name: g.name, parentId: g.parent ?? null, path, icon: pickProjectIcon(g.icon ?? null) });
       for (const p of projects) if (projectGroup.get(p.id) === g.id) outProjects.push(project(p, g.id, path));
       walk(g.id, path);
     }
