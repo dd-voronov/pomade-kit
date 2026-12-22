@@ -155,6 +155,32 @@ describe("agent tabs in the fake host", () => {
     expect(fake.openedAgentTabs).toHaveLength(2);
   });
 
+  it("resume records the model and effort the app named, trimmed; refuses a malformed one; a bound tab is returned as it runs", async () => {
+    const { host, fake } = await client({
+      sessions: [
+        { agentId: "claude", sessionId: "s-a" },
+        { agentId: "codex", sessionId: "s-b" },
+        { agentId: "claude", sessionId: "s-c" },
+      ],
+      agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s-live", state: "idle" }],
+    });
+    await host.agentTabs.resume({ agentId: "claude", sessionId: "s-a", model: " opus ", effort: "max" });
+    await host.agentTabs.resume({ agentId: "codex", sessionId: "s-b", mode: "full-autonomy", effort: "high" });
+    await host.agentTabs.resume({ agentId: "claude", sessionId: "s-c" });
+    expect(fake.openedAgentTabs.map((t) => [t.sessionId, t.mode, t.model, t.effort])).toEqual([
+      ["s-a", "normal", "opus", "max"],
+      ["s-b", "full-autonomy", undefined, "high"],
+      ["s-c", "normal", undefined, undefined],
+    ]);
+    expect(fake.openedAgentTabs[2]).not.toHaveProperty("model");
+    expect(fake.openedAgentTabs[2]).not.toHaveProperty("effort");
+    for (const bad of [{ model: "a b" }, { effort: "-x" }, { model: "" }]) {
+      expect(await codeOf(host.agentTabs.resume({ agentId: "claude", sessionId: "s-a", ...bad }))).toBe("invalid-params");
+    }
+    expect(await host.agentTabs.resume({ agentId: "claude", sessionId: "s-live", model: "sonnet" })).toEqual({ tabId: "t1" });
+    expect(fake.openedAgentTabs).toHaveLength(3);
+  });
+
   it("resume opens a known session, focuses the tab already bound to it, refuses an unknown one", async () => {
     const { host, fake } = await client({
       sessions: [{ agentId: "claude", sessionId: "s-old", cwd: "Projects/alpha" }],

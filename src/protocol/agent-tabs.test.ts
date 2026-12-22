@@ -65,7 +65,7 @@ describe("agentTabs params", () => {
     }
   });
 
-  it("launch model: trimmed, kept as named; anything but one word not starting with - is refused; resume drops it", () => {
+  it("launch model: trimmed, kept as named; anything but one word not starting with - is refused", () => {
     for (const [given, kept] of [
       ["opus", "opus"],
       ["claude-opus-5-5", "claude-opus-5-5"],
@@ -81,7 +81,6 @@ describe("agentTabs params", () => {
       expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", model })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
     }
     expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", model: undefined })).toEqual({ ok: true, params: { agentId: "claude" } });
-    expect(parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "s1", model: "opus" })).toEqual({ ok: true, params: { agentId: "claude", sessionId: "s1" } });
   });
 
   it("background: true is kept, false is the default and dropped, anything else is refused — on launch and resume", () => {
@@ -123,7 +122,7 @@ describe("agentTabs params", () => {
     }
   });
 
-  it("launch effort: the same form as model; resume drops it", () => {
+  it("launch effort: the same form as model", () => {
     expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", model: "opus", effort: " xhigh " })).toEqual({
       ok: true,
       params: { agentId: "claude", model: "opus", effort: "xhigh" },
@@ -132,7 +131,24 @@ describe("agentTabs params", () => {
     for (const effort of ["", "  ", "very high", "a\nb", "a\u0000b", "-max", "--resume", 3, null, ["high"]]) {
       expect(parseAgentTabsParams("agentTabs.launch", { agentId: "claude", effort })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
     }
-    expect(parseAgentTabsParams("agentTabs.resume", { agentId: "claude", sessionId: "s1", effort: "high" })).toEqual({ ok: true, params: { agentId: "claude", sessionId: "s1" } });
+  });
+
+  it("resume model and effort: the same form as on launch; anything else is refused", () => {
+    const resume = { agentId: "claude", sessionId: "s1" };
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, model: " opus ", effort: "xhigh\t" })).toEqual({
+      ok: true,
+      params: { ...resume, model: "opus", effort: "xhigh" },
+    });
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, mode: "full-autonomy", model: "gpt-5.5" })).toEqual({
+      ok: true,
+      params: { ...resume, mode: "full-autonomy", model: "gpt-5.5" },
+    });
+    expect(parseAgentTabsParams("agentTabs.resume", { ...resume, effort: "high" })).toEqual({ ok: true, params: { ...resume, effort: "high" } });
+    for (const key of ["model", "effort"]) {
+      for (const bad of ["", "  ", "a b", "x --resume y", "a\nb", "a\u0000b", "-x", "--dangerously-skip-permissions", 5, null, ["opus"]]) {
+        expect(parseAgentTabsParams("agentTabs.resume", { ...resume, [key]: bad })).toMatchObject({ ok: false, error: { code: "invalid-params" } });
+      }
+    }
   });
 
   it("resume mode: a mode id, as on launch; anything else is refused", () => {

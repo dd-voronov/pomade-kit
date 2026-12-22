@@ -291,7 +291,7 @@ export interface HostClient {
      *  with `model` on that model (`--model <model>` on its command) and `effort` at that effort level;
      *  resolves with the tab's id. */
     launch(params: AgentTabsLaunchParams): Promise<AgentTabsOpenResult>;
-    /** Resume a session in a new tab, with `mode` in that mode, or focus the tab it is bound to
+    /** Resume a session in a new tab, with `mode` in that mode and `model` / `effort` as for `launch`, or focus the tab it is bound to
      *  (`tabs.open`); with `background: true` nothing comes to the front. Resolves with the tab's id. */
     resume(params: AgentTabsResumeParams): Promise<AgentTabsOpenResult>;
     /** Submit a text to the agent running in a tab as one message, without showing the tab

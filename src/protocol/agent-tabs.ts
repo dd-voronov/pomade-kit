@@ -132,6 +132,11 @@ export interface AgentTabsResumeParams {
   /** A mode the roster lists for the agent: its `args` go with the resume command. Default none of
    *  them — the agent's own settings. A live tab already bound to the session is returned as it runs. */
   mode?: string;
+  /** The model the session resumes on, as for `launch`: Pomade adds `--model <model>` to the resume
+   *  command. Default the agent's own. A live tab already bound to the session is returned as it runs. */
+  model?: string;
+  /** The effort level the session resumes at, as for `launch`. Default the agent's own. */
+  effort?: string;
   /** `true`: as for `launch`; a tab already bound to the session is returned without being focused. */
   background?: boolean;
 }
@@ -263,7 +268,7 @@ function agentText(o: Record<string, unknown>, key: string): string {
   return text;
 }
 
-/** A launch model or effort: trimmed, one word, not starting with `-` — it is one argument on the
+/** A launch or resume model or effort: trimmed, one word, not starting with `-` — it is one argument on the
  *  agent's command line, which Pomade also reads back (a resume flag inside it would mislead that). */
 function oneWord(o: Record<string, unknown>, key: "model" | "effort"): { model?: string } | { effort?: string } {
   if (o[key] === undefined) return {};
@@ -316,7 +321,7 @@ export function parseAgentTabsParams<M extends AgentTabsMethod>(method: M, param
         case "agentTabs.resume": {
           const agentId = id(o, "agentId");
           const mode = o.mode === undefined ? {} : { mode: id(o, "mode") };
-          return { agentId, sessionId: session(o), ...project(o), ...folder(o), ...mode, ...background(o) };
+          return { agentId, sessionId: session(o), ...project(o), ...folder(o), ...mode, ...oneWord(o, "model"), ...oneWord(o, "effort"), ...background(o) };
         }
         case "agentTabs.sendText":
           return { tabId: str(o, "tabId"), text: agentText(o, "text"), ...(o.sessionId !== undefined ? { sessionId: session(o) } : {}) };

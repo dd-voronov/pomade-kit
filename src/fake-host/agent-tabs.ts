@@ -46,9 +46,9 @@ export interface FakeOpenedAgentTab {
   /** Workspace-relative. */
   cwd: string;
   mode: string;
-  /** Launch only: present when the app named one. */
+  /** Present when the app named one. */
   model?: string;
-  /** Launch only: present when the app named one. */
+  /** Present when the app named one. */
   effort?: string;
   prompt?: string;
   /** Resume only. */
@@ -251,7 +251,7 @@ export class FakeAgentTabs {
         };
       }
       case "agentTabs.resume": {
-        const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string; mode?: string; background?: true };
+        const p = parsed.params as { agentId: string; sessionId: string; projectId?: string; cwd?: string; mode?: string; model?: string; effort?: string; background?: true };
         const agent = this.roster.find((a) => a.id === p.agentId);
         if (!agent) throw new CallError("not-found", `No agent ${JSON.stringify(p.agentId)} in the roster`);
         if (p.mode !== undefined && !(agent.modes ?? providerModes(agent.provider)).some((m) => m.id === p.mode)) {
@@ -269,7 +269,18 @@ export class FakeAgentTabs {
         }
         const known = this.sessions.some((s) => s.agentId === p.agentId && s.sessionId === p.sessionId && (s.cwd === undefined || s.cwd === cwd));
         if (!known) throw new CallError("not-found", `No session ${JSON.stringify(p.sessionId)} of ${JSON.stringify(p.agentId)} in ${JSON.stringify(cwd)}`);
-        return { tabId: this.open({ projectId: project.id, agentId: p.agentId, cwd, mode: p.mode ?? DEFAULT_AGENT_MODE, sessionId: p.sessionId, ...(p.background ? { background: true } : {}) }) };
+        return {
+          tabId: this.open({
+            projectId: project.id,
+            agentId: p.agentId,
+            cwd,
+            mode: p.mode ?? DEFAULT_AGENT_MODE,
+            ...(p.model !== undefined ? { model: p.model } : {}),
+            ...(p.effort !== undefined ? { effort: p.effort } : {}),
+            sessionId: p.sessionId,
+            ...(p.background ? { background: true } : {}),
+          }),
+        };
       }
       case "agentTabs.sendText": {
         const p = parsed.params as AgentTabsSendTextParams;
