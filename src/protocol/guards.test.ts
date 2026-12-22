@@ -312,6 +312,7 @@ describe("METHOD_CAPABILITY", () => {
       "project.addScopeFolder": "project.write",
       "project.removeScopeFolder": "project.write",
       "project.activate": "tabs.open",
+      "project.create": "project.create",
       "files.symlink": "files.symlink",
       "files.removeSymlink": "files.symlink",
       "files.pickFolder": "files.read",
