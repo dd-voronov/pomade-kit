@@ -8,7 +8,7 @@
 // every level, and a live state it does not know is read as none.
 
 import { AGENT_PROMPT_MAX } from "./agent-tabs.js";
-import { isPids, LIVE_AGENT_STATES, PIDS_RULE, SESSION_LIVE_STATES, type LiveAgentState, type SessionLiveState } from "./agent-sessions.js";
+import { isPids, LIVE_AGENT_STATES, PIDS_RULE, SESSION_LIVE_STATES, SESSIONS_APP_ID, type LiveAgentState, type SessionLiveState } from "./agent-sessions.js";
 import { checkAppPage } from "./app-page.js";
 import { attempt, fail, foreignId, id, isId, isObj, LABEL_MAX, line, list, obj, place, ReportError } from "./report-fields.js";
 import type { AppPage } from "./types.js";
@@ -16,6 +16,11 @@ import type { AppPage } from "./types.js";
 /** The methods a provider calls on the agents app. */
 export const PROVIDER_REPORT_AGENT_METHOD = "provider.reportAgent";
 export const PROVIDER_REPORT_SESSIONS_METHOD = "provider.reportSessions";
+
+/** The agents app's event, as a provider subscribes to it (payload `{}`): the agents app has begun to serve
+ *  its calls and knows of no live session. A provider reports its agent and all its sessions again each time,
+ *  and stays subscribed for as long as it runs. */
+export const PROVIDER_READY_EVENT = `${SESSIONS_APP_ID}:provider.ready`;
 
 /** The most sessions one `provider.reportSessions` call takes; a call with more is refused whole. */
 export const REPORT_SESSIONS_MAX = 200;
@@ -116,10 +121,12 @@ export interface LiveRun {
   /** A state the reader does not know is read as working. */
   state: LiveAgentState;
   /** The folder it changes files in: absolute, symlinks resolved. Absent = it changes none (it only
-   *  reads): people see that it is live, and git never waits for it. */
+   *  reads): people see that it is live, and git never waits for it. Name its `pids` then: `pomade-git` finds
+   *  `claude` and `codex` processes by itself, and only by `pids` knows one as this session's. */
   cwd?: string;
   /** Root processes of the session, one is enough: a command it runs knows its own session by an
-   *  ancestor among them. They change when the program restarts; the provider then reports again. */
+   *  ancestor among them. The session's own child process, never the backend all sessions descend from: a
+   *  process is the root of one session only. They change when the program restarts; the provider then reports again. */
   pids?: number[];
 }
 

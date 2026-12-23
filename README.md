@@ -2298,7 +2298,7 @@ expect(fake.openedPages).toEqual([{ app: "pomade-crew", page: { screen: { screen
 An app that runs agents (a provider) tells the agents app, `SESSIONS_APP_ID` (`"pomade-agents"`), who its
 agent is and which sessions are its own. The kit holds the names, shapes and checks; the agents app
 publishes and serves the two calls through the broker, so a provider names `"pomade-agents"` in its
-manifest's `calls`. Whose report it is comes from the broker's caller, never from a field.
+manifest's `calls`, and `"pomade-agents:provider.ready"` in its `events.subscribe` ("When to report" below). Whose report it is comes from the broker's caller, never from a field.
 
 | Call | Takes | Answers |
 |---|---|---|
@@ -2307,8 +2307,8 @@ manifest's `calls`. Whose report it is comes from the broker's caller, never fro
 
 ```ts
 import {
-  checkReportSessionsResult, PROVIDER_REPORT_AGENT_METHOD, PROVIDER_REPORT_SESSIONS_METHOD, SESSIONS_APP_ID,
-  usageQuarterAt, type JsonValue, type ProviderAgent, type ProviderSession,
+  checkReportSessionsResult, PROVIDER_READY_EVENT, PROVIDER_REPORT_AGENT_METHOD, PROVIDER_REPORT_SESSIONS_METHOD,
+  SESSIONS_APP_ID, usageQuarterAt, type JsonValue, type ProviderAgent, type ProviderSession,
 } from "pomade-kit/protocol";
 
 const agent: ProviderAgent = {
@@ -2328,7 +2328,7 @@ const session: ProviderSession = {
   place: { project: "alpha" },                     // or { group: "tools" }: Pomade's ids, exactly one
   startedBy: "crew-3",                             // the session that started it; absent = unknown, or the user
   page: { screen: { screen: "bridge", key: "tools" } },               // where this app shows the session
-  live: { state: "working", cwd: "/ws/Projects/alpha", pids: [process.pid] },   // it runs now; absent = it does not
+  live: { state: "working", cwd: "/ws/Projects/alpha", pids: [child.pid] },   // it runs now, as this child process; absent = it does not
   own: {                                           // only for a session without a transcript the agents app can read
     title: "Look for repeated questions",
     startedAt: "2026-03-02T09:00:00Z",
@@ -2356,10 +2356,26 @@ with `closed: false`.
 
 **A session that runs now** has `live`, with a transcript or without one: `{ state, cwd?, pids? }`.
 `state` is `working`, `needs-you` or `idle`. `cwd` is the folder it changes files in (absolute, symlinks
+**When to report.** A provider reports its agent and all its sessions when it starts, **and again each time it
+hears `PROVIDER_READY_EVENT`** (`pomade-agents:provider.ready`, payload `{}`): the agents app has begun to serve
+its calls, and it knows of no live session until the provider reports it. A provider that starts first gets
+`app-absent` until then, and an event is not replayed, so neither alone is enough. It **stays subscribed for as
+long as it runs**: with a Pomade that does not send `app.backend`, nobody listening is the agents app's sign that
+the provider is gone. In between it reports a session whenever its facts change.
+
+```ts
+// manifest: "calls": ["pomade-agents"], "events": { "subscribe": ["pomade-agents:provider.ready"] }
+await host.events.subscribe(PROVIDER_READY_EVENT, () => void reportAll());   // in every onConnect
+await reportAll();                                                           // app-absent: the event will come
+```
+
 resolved): while it works there, git waits. Without `cwd` the session changes no folder: people see that it is
-live, and git never waits for it. `pids` are root processes of the session, one is enough: a command the
-session runs finds itself by its own ancestors, so it never waits for itself. They change when the program
-restarts; report again then.
+live, and git never waits for it — provided it names its `pids`: `pomade-git` finds `claude` and `codex` processes
+by their working directory, and knows one as this session's only by them. `pids` are root processes of the
+session, one is enough: a command the session runs finds itself by its own ancestors, so it never waits for
+itself. **A pid belongs to one session only:** name the session's own child process, never the backend
+(`process.pid`), from which all its sessions descend — they would count as one caller. They change when the
+program restarts; report again then.
 
 **A report without `live` means the session is not running**, from the moment `provider.reportSessions` has
 answered. To let git work in a session's folder: end the session, report it without `live`, wait for the
@@ -2387,7 +2403,9 @@ sanitise it: show it only as an image (`<img src="data:image/svg+xml,…">`, the
   than `REPORT_SESSIONS_MAX`; answer it with `invalid-params`.
 - Refused: a session id twice in one call (the first good one is taken), a quarter twice in one session, a
   model twice in one quarter, a `quarter` that is a time in seconds or milliseconds, a time without its
-  zone. Ids are at most 128 characters with no slashes; names, labels, titles, models and efforts are one
+  zone. Ids are at most 128 characters with no slashes; a session's id must also name a file: the agents app
+  takes only `[A-Za-z0-9][A-Za-z0-9._-]*` and refuses any other session one by one, in `refused` (the kit's check
+  lets it through); names, labels, titles, models and efforts are one
   line of at most `REPORT_LABEL_MAX` (200) characters.
 - Not refused: an unknown field is dropped, at every level; an unknown `own.state` is read as none and an
   unknown `live.state` as `working` (`"closed"` there is refused: leave `live` out); a first or last message

@@ -5,7 +5,9 @@ import {
   checkReportAgentParams,
   checkReportSessionsParams,
   checkReportSessionsResult,
+  checkSubscribe,
   mergeUsageQuarters,
+  PROVIDER_READY_EVENT,
   PROVIDER_REPORT_AGENT_METHOD,
   PROVIDER_REPORT_SESSIONS_METHOD,
   REPORT_LABEL_MAX,
@@ -78,6 +80,8 @@ describe("names and limits", () => {
   it("the methods are broker method names", () => {
     expect([PROVIDER_REPORT_AGENT_METHOD, PROVIDER_REPORT_SESSIONS_METHOD]).toEqual(["provider.reportAgent", "provider.reportSessions"]);
     for (const m of [PROVIDER_REPORT_AGENT_METHOD, PROVIDER_REPORT_SESSIONS_METHOD]) expect(m).toMatch(API_METHOD_RE);
+    expect(PROVIDER_READY_EVENT).toBe("pomade-agents:provider.ready");
+    expect(checkSubscribe({ publish: [], subscribe: [PROVIDER_READY_EVENT] }, { name: PROVIDER_READY_EVENT })).toMatchObject({ ok: true });
   });
   it("the limits", () => {
     expect([REPORT_SESSIONS_MAX, AGENT_ICON_MAX_BYTES, REPORT_LABEL_MAX, REPORT_MESSAGE_MAX, USAGE_QUARTER_MS]).toEqual([200, 16384, 200, 16384, 900000]);
