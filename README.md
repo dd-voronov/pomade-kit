@@ -51,7 +51,7 @@ else if (result.status === "rejected") {
   const host = result.host;
   host.welcome.project;                         // the project the frame was opened in
   const { surface, icon, route, key, kind } = host.welcome; // what the frame was opened for — render `route`
-  await host.info();                            // { pomadeVersion, hostApi, appId, startId, surface, icon?, route, key?, kind?, skills }
+  await host.info();                            // { pomadeVersion, hostApi, appId, startId, surface, icon?, route, key?, kind?, skills, visible? }
   await host.project.getActive();               // ProjectRef; the Workspace scope when none
   const off = host.project.onChange((project) => { /* switch */ });
 
@@ -110,8 +110,10 @@ else if (result.status === "rejected") {
   panel sees what the overlay stored without re-reading. `checkStateKey` / `checkStateValue` /
   `isJsonValue` (`pomade-kit/protocol`) are the rules both hosts apply.
 - `host.tabs.openApp({ route?, projectId? })` opens or focuses the app's own tab at `route`
-  (default `""`) in `projectId` (a `ProjectRef.id`, the Workspace scope included; default the active
-  project; an unknown id is `not-found`), and brings the user there. A route equal to a strip
+  (default `""`) in `projectId` (a `ProjectRef.id`, the Workspace scope included; an unknown id is
+  `not-found`), and brings the user there. Without `projectId` a tab frame's call acts in its own tab's
+  project, also while another project is in front, and that one stays in front; a panel's or an overlay's
+  acts in the active project; a backend's, a command's and a screen frame's in the Workspace scope. A route equal to a strip
   icon's `route` (an icon with action `tab` or `both`) is that icon's tab; any other route is the
   app's one icon-less tab, navigated to the route. A frame already showing that tab gets
   `route.changed` (`host.onRouteChange`); `host.welcome.route` stays the route the frame opened
@@ -128,6 +130,33 @@ else if (result.status === "rejected") {
   "icon": "output.svg" } }`): the tab shows its icon (else the app's). `title` or `kind` without
   `key`, a bad key, a blank title or an undeclared kind is `invalid-params`. Without `key`, `openApp`
   is as above — a notice's `openApp` action and an app shortcut never open a keyed tab.
+- **In the background** — `openApp({ …, background: true })` opens or updates the tab, keyed or not, without
+  coming in front: the active tab and the active project stay. An older Pomade does not know it and opens the
+  tab in front.
+- **What a keyed tab shows** — `host.tabs.update({ key, projectId?, title?, state?, unread?, quiet? })` changes
+  the tab in the tab strip without bringing it in front, from a frame or the backend; a field left out stays:
+
+  ```ts
+  await host.tabs.update({ key: "session:s1", projectId: "alpha", state: "working" });  // or "needs-you", "idle"; null = none
+  await host.tabs.update({ key: "session:s1", projectId: "alpha", state: "idle", unread: true });
+  ```
+
+  `state` shows as on an agent's terminal tab. `unread` marks what the person has not seen: the tab in front —
+  the active one of the active project, with no screen over it — is never unread, and coming in front clears it.
+  Pomade's window does not count here: a tab in front of a minimized window is not marked, though its frame's
+  `visible` (below) is false. `quiet: true` keeps the tab out of its project's unread number,
+  as a crewmate's terminal is. `title` follows `setTitle`'s rule: the user's own name stays. `projectId`
+  defaults as for `openApp`: a tab frame's own project, whichever project is in front. A tab that
+  is not open is `not-found`, malformed params `invalid-params` (`checkUpdateAppTab`), an older Pomade
+  `unknown-method`.
+- **Whether the person can see this frame now** — `host.info()` answers `visible`, and
+  `host.onVisibilityChange(cb)` hears each change (`visibility.changed`, sent to that frame without subscribing).
+  It is true only while the frame can be seen: a tab frame while its tab is in front in the active project, a
+  panel, overlay or screen frame while that shows (a tab or panel behind a screen does not) — and Pomade's window
+  is neither minimized nor wholly hidden (covered by other windows, on another Space, the display asleep or
+  locked). A window covered in part counts as seen. Subscribe first, then ask, and no change is missed. It is for
+  what only matters while someone looks: streaming, polling, marking read. `visible` is
+  absent for a backend and a command, and from an older Pomade.
 - `host.tabs.setRoute(route)` tells Pomade the route the frame's own tab is at after the app navigated
   by itself (a card closed): Pomade records it for that tab — icon-less, keyed or an icon's — and
   sends no `route.changed` back. From then on `host.info()`, a reload and a restart use it, and a
@@ -463,6 +492,10 @@ names the tab (default: the command). A missing path or folder is `not-found`, a
 file (or the reverse) `io-error`, an unknown project `not-found`.
 
 ```ts
+await host.tabs.openBrowser({ key: task.id });                                   // an agent's browser page, in its project
+```
+
+```ts
 await host.tabs.openAttached({ session: { app: "pomade-runner", session: "svc:coda-web" } });   // any app's session
 await host.tabs.openAttached({ session: { app: "hello", session: "ticker" }, title: "Ticker", projectId: "p1" });
 ```
@@ -689,17 +722,28 @@ It also answers Pomade's questions about sessions (pomade:E-043; `SESSIONS_APP_I
 { folder: "/ws/Projects/app/.claude/worktrees/t1", branch?: "agent/t1" }
   → { sessions: RepoSession[] }   // { id, agent, name | null, status, live, cwd, branch | null, project | null, startedAt, lastActiveAt }
 // sessions.liveIn — "is an agent live here?" (merge blocking, pomade-git's skip): agent tabs
-// (prompted or not) and Runner runs at or below the folder.
-{ folder: "/ws/Projects/app" } → { live: boolean, sessions: LiveSession[] }   // { sessionId | null, agent, cwd, source: "tab" | "run", job | null, state? }
+// (prompted or not), Runner runs and apps' own sessions at or below the folder.
+{ folder: "/ws/Projects/app" } → { live: boolean, sessions: LiveSession[] }   // { sessionId | null, agent, cwd | null, source: "tab" | "run" | "provider", job | null, state?, pids? }
 ```
 
 A live session's `state` (`LiveAgentState`: `"working" | "needs-you" | "idle"`, `LIVE_AGENT_STATES`)
 says what the agent is doing when the app knows; absent, Pomade counts it as working. `pomade-git`
 skips a repo only for an agent that works or waits for the person, not an idle one. A run is never
-`idle`.
+`idle`. The source `provider` is a session an app runs itself, without a terminal (`ProviderSession.live`,
+"Agent providers" below). `pids` are root processes of the session: a process descended from one of them is
+this session's, whatever its program is called.
+
+**`cwd: null`** says that the session changes no folder and its processes are not to be waited for, wherever they
+stand. It is allowed only with `pids`, is in the answer whatever folder was asked, and does not make `live` true:
+`live` is true exactly when a session with a folder is in the answer. Without such an entry `pomade-git`, which
+finds every `claude` and `codex` process by its working directory, would wait for the session. A session that
+changes no folder and names no `pids` is not in the answer.
 
 `checkRepoSessions` drops a malformed session (a malformed answer is no answer: no link);
-`checkLiveIn` refuses a malformed answer whole, and Pomade answers from its own terminals.
+`checkLiveIn` refuses a malformed answer whole, and Pomade answers from its own terminals. A source it does
+not know is no fault: the session is read as `source: "other"`, `state: "working"`. **One compatibility
+break:** a kit from before `provider` refuses an answer with that source whole, so an agents app answers with
+it only to a Pomade whose kit knows it; with an older one Pomade falls back to its own terminals.
 
 ## Git state
 
@@ -803,6 +847,9 @@ host.events.onSubscribersChange((name, subscribed) => { /* first subscriber came
 | `agentTab.exited` | `{ tabId, projectId, agentId, sessionId \| null, reason }` | an agent process in a tab ended — `reason` `exit` · `crash` · `tab-closed` · `quit` |
 | `agentTab.promptDropped` | `{ tabId, projectId, agentId }` | a background launch's prompt was not handed over: the agent showed neither its input box nor a prompt of its own for 30 s. The tab stays. Delivered **only to the app whose launch opened the tab** (`EventBus.publishTo`) |
 | `attachedTab.action` | `{ session: { app, session }, action, projectId }` | a person clicked a header action the app contributed on an attached tab; delivered **only to the app that owns the session** (`EventBus.publishTo`) |
+| `power.sleep` · `power.wake` | `{}` | the Mac is about to sleep · is awake again |
+| `app.backend` | `{ app, state: "started" \| "stopped" }` | an app's backend began, or ended for whatever reason (an update, a crash, a removal). Not sticky |
+| `browsers.changed` · `browsers.returned` · `browsers.slotFree` · `browsers.unanswered` | "Browser pages for an app's agents" below | one of the app's browser pages changed, or its agent is to be woken; delivered **only to the app whose browser it is** |
 
 **App events** travel as `<appId>:<event>` (`pomade-runner:run.finished`); an event name is
 dot-separated lowerCamel words (`EVENT_NAME_RE`, at most 64 characters). A published event reaches
@@ -827,7 +874,14 @@ await host.notices.post({
 // action kinds: { kind: "openApp", route?, projectId? } — your own tab, exactly tabs.openApp
 //               { kind: "openFile", path, projectId? } · { kind: "openTerminal", cwd, command?, title?, projectId? }
 //               { kind: "openAttached", session: { app, session }, title?, projectId? } — exactly tabs.openAttached
+//               { kind: "openPage", page } — a page of your own app: { tab: { key, kind?, title?, route?, projectId? } }
+//                 or { screen: { screen?, key?, route? } }
 ```
+
+`openPage` takes an `AppPage` of the posting app (`checkAppPage`) and needs no capability. A tab without
+`projectId` opens in the project the notice was posted in. A screen or a tab kind the app does not declare
+shows only at the click. An older Pomade refuses the whole notice (`invalid-params`): post it again with
+`openApp`.
 
 **A notice you can take back** has a `key`, your app's own name for it (any string, 1–200 characters):
 
@@ -932,27 +986,30 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.setAgentBackgroundWork(tabId, running)` | — (work the agent's turn started, a shell left running, still goes, or has ended: while the agent is idle `agentTabs.close` answers `working` unless the app passes `endBackgroundWork: true`, and `agentTabs.interrupt` answers `idle`) |
 | `fake.refuseAgentInterrupt(tabId, reason)` | — (the tab's `agentTabs.interrupt` answers `reason` until set back to `null`: `"needs-you"`, its agent waits at a prompt outside a turn; `"working"`, its turn does not end in time). `fake.interruptedAgentTabs` lists every tab whose turn the app interrupted |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |
+| `fake.workingAgents` · `fake.powerHold` · `fake.refusePowerHold(refuse)` | — (the agents of the backend's last `work.report`, `[]` once it is gone; the reason of its `power.hold`, `null` when nothing is held; `true`: the system refuses the next holds, `io-error`, until set back) |
 | `fake.subscribeAs(appId, name, heard?)` | — (another app subscribes to this app's event `name`: `hasSubscribers` turns true and `events.subscribersChanged` fires; what it hears is pushed to `heard`; returns its unsubscribe). `fake.published` lists every `events.publish` (`{ name, payload }`), `fake.subscriptions` the names the frames subscribe to |
 | `fake.readFile(path)` | — (returns the file's text: what the app's writes left) |
 | `fake.symlink(path, target)` | `create` (a link listings report as its target's kind) |
 | `fake.isSymlink(path)` | — (true when a symlink is at `path`) |
 | `fake.answerPick(path \| null)` | — (queues the user's next picker choice, a folder for `pickFolder` and a file for `pickFile`; an answer outside the root, of the wrong kind or, for `pickFile`, of another extension is refused and the next answer used; none left = cancel). `fake.pickRequests` logs `{ kind, root, initial }` per picker, plus `extensions` for `pickFile` (its `under` is both `root` and `initial`) |
 | `fake.setGitRepos(repos)` | `git.changed` to each git watch whose scope's repos changed |
-| `fake.openedTabs` | — (every `tabs.openFile` / `openTerminal` / `openApp`, in order: `{ kind: "file", projectId, path }` · `{ kind: "terminal", projectId, cwd, command?, title? }` · `{ kind: "app", projectId, route, key?, title?, tabKind? }`; the call switches the active project like Pomade) |
+| `fake.openedTabs` | — (every `tabs.openFile` / `openTerminal` / `openApp`, in order: `{ kind: "file", projectId, path }` · `{ kind: "terminal", projectId, cwd, command?, title? }` · `{ kind: "app", projectId, route, key?, title?, tabKind?, background? }`; the call switches the active project like Pomade, unless in the background) |
 | `fake.openedLinks` | — (every `tabs.openLink`, in order: `{ url, place, projectId }` — the address normalized (`checkWebLink`), `place` the `webLinksOpenIn` option it followed, the target project; `place: "pomade"` switches the active project like Pomade, `"default-browser"` moves nothing) |
 | `fake.reveals` | — (every `files.reveal`, in order: `{ projectId, path }` — the project whose Files panel shows the path, the Workspace scope's when the path lies outside the target project's folder; the call switches the active project like Pomade) |
 | `fake.gitReveals` | — (every `git.reveal`, in order: `{ projectId, path }` — the project whose Git panel shows the repo, the Workspace scope's when the repo is outside the target project's scope, and `path` as passed; the call switches the active project like Pomade) |
 | `fake.openAppTab({ projectId?, icon?, route? })` | `project.changed` when the project changes (the user opens the app's tab from the new-tab menu, or a strip icon whose action opens a tab; an open one is focused — the icon-less one navigated to `route`; returns the tab) |
-| `fake.appTabs` · `fake.appTabChanges` · `fake.onAppTab(listener)` | — (the app's own tabs as Pomade's tab strip keeps them, below: the open tabs `{ tabId, projectId, icon?, route, key?, kind?, title?, renamed? }`, every `{ change: "open" \| "focus" \| "route" \| "title" \| "close", tab }` in order, and a listener for each as it happens; returns its unsubscribe) |
+| `fake.appTabs` · `fake.appTabChanges` · `fake.onAppTab(listener)` | — (the app's own tabs as Pomade's tab strip keeps them, below: the open tabs `{ tabId, projectId, icon?, route, key?, kind?, title?, renamed?, state?, unread?, quiet? }`, every `{ change: "open" \| "focus" \| "route" \| "title" \| "update" \| "close", tab }` in order, and a listener for each as it happens; returns its unsubscribe) |
+| `fake.focusAppTab(tabId)` · `fake.appTabInFront` | — (the user picks one of the app's tabs: it comes in front with its project, and is read · the app's tab in front: the active one of the active project with no screen over it, else `null`. It decides `unread` and the `visible` of the tab's frames, attached or not. The fake host knows the app's own tabs only: a file or terminal opened leaves the app's tab in front) |
 | `fake.renameAppTab(tabId, title)` · `fake.closeAppTab(tabId)` | — (the user renames one of the app's tabs — `tabs.setTitle` and `openApp`'s `title` then leave it — or closes it: it leaves `fake.appTabs`, and the frames showing it get `onClose`) |
 | `fake.overlays` | — (every `overlay.open`, in order: `{ route, height?, anchor }` — `height` as given, absent when none; `anchor` `"center"` when none) |
 | `fake.overlayResizes` | — (every height an overlay frame asked for with `overlay.resize`, in order, as given) |
 | `fake.pictureShows` | — (every `pictures.show`, in order: `{ paths, start }` — the paths normalized, `start` 0 when none was given) |
 | `fake.panelShows` | — (every `panel.show`, in order: `{ icon, route? }` — the icon shown, the call's or the app's first panel icon; `route` as given, absent when none) |
-| `fake.screenPopups(key?)` · `fake.closePopup(item?, key?)` · `fake.popupFrameSize` | — (a screen frame's popups as `PopupsState`; the user's × on one, or on all; the frame size the popups are laid out in, default `{ width: 1280, height: 800 }`) |
+| `fake.screenPopups(key?)` · `fake.closePopup(item?, key?)` · `fake.openPopupPage(viewKey, key?)` · `fake.popupFrameSize` | — (a screen frame's popups as `PopupsState`; the user's × on one, or on all; a click on "Open in project" of a view that shows; the frame size the popups are laid out in, default `{ width: 1280, height: 800 }`) |
 | `fake.screenOpens` | — (every `screen.open`, in order: `{ screen, key?, route? }` — the screen shown, the call's or the app's first; `key` and `route` as given, absent when none) |
 | `fake.openedPages` | — (every `apps.open`, in order: `{ app, page }` — the page as Pomade serves it: `{ tab }` with `projectId` the project it opened in, `{ screen }` with `screen` resolved; a page of the app itself is in `fake.openedTabs` or `fake.screenOpens` too) |
 | `fake.groupRowCounts` | — (the numbers the app set with `groupRow.setCount`, by top-level group id; a cleared group is absent) |
+| `fake.browsers` | `browsers.*` (the user and the pages behind the app's browsers: "Browser pages for an app's agents" below) |
 
 **The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab`)
 opens or focuses the app's tab as Pomade does: a route that a strip icon's tab renders (an icon with
@@ -1088,8 +1145,9 @@ await pomade.close();
   shows its panel, `tab` or `both` opens its tab — `fake.openAppTab({ icon })`); the first panel
   icon's panel shown at load. Panel frames are `panel-frame-<iconId>`, mounted on first show, one
   shown at a time (the others hidden: `setHidden`). The tab strip shows `fake.appTabs` — those open
-  when the page connects too, the last in front — as the fake host's tab model changes: opened and
-  focused (shown), retitled, closed (removed); a tab is `tab-<tabId>` with its close button
+  when the page connects too — and the frame of the one in front (`fake.appTabInFront`; with none in front the
+  page keeps the one it shows), as the fake host's tab model changes; a tab is `tab-<tabId>` (a click is
+  `fake.focusAppTab`) with its close button
   `close-tab-<tabId>` (`fake.closeAppTab`), and its frame `tab-frame-<tabId>` with `data-tab-id`,
   `data-project-id`; "+" (`new-tab`) is the new-tab menu (`fake.openAppTab()`). A tab frame follows
   its tab's route. Every frame is mounted by `mountApp` — `allow="clipboard-write"`, and an overlay a
@@ -1258,9 +1316,9 @@ frame only, else `invalid-params`) answers, then the frame goes away; when it wa
 comes back. The fake host attaches a screen frame with `fake.createTransport({ surface: "screen",
 screen?, key?, route? })` (`attach`, `mountApp` take the same); it welcomes it in the Workspace scope,
 records each open in `fake.screenOpens` (`{ screen, key?, route? }`), shows that screen's frame — the
-app's other screen frames are hidden, the route given reaches it as `route.changed` — and runs a screen
-frame's `onClose` after `screen.close` is answered. It keeps no layout behind the screen: tab and panel
-frames stay as they are.
+app's other screen frames, and tab and panel frames behind it, are hidden, the route given reaches it as
+`route.changed` — and runs a screen frame's `onClose` after `screen.close` is answered. The project comes back
+in front after that, and with whatever shows a project (`fake.setActiveProject`, a tab opened, `panel.show`).
 
 **The group row — the app's row in every top-level group.** An app with a screen per group (Crew's first
 mate) declares a `groupRow`: Pomade draws it first in every top-level group of the Projects panel —
@@ -1293,16 +1351,20 @@ the fake host serves the call against its `groups` (`createFakeHost({ groups })`
 `fake.groupRowCounts` (`{ "g-top": 3 }`; a cleared group is absent).
 
 **Popups over the screen — a live terminal, a file, the app's card.** From a screen frame the app opens
-popups over its screen: a terminal or agent tab (the very tab, kept running) or a file in Pomade's own
-viewer, as the **main popup** in the middle, or **beside** it. The main popup may be the app's own card,
+popups over its screen: a terminal or agent tab (the very tab, kept running), a file in Pomade's own
+viewer, a view of its own inside Pomade's frame, or an agent's browser page
+(`{ kind: "browser", key }`, "Browser pages for an app's agents" below), as the **main popup** in the middle, or **beside** it. The main popup may be the app's own card,
 which Pomade does not draw: it says where (`card`), and the app draws it there.
 
 ```ts
 await host.popups.open({ main: { kind: "card", key: cardId }, area: { top: 64, right: 24, bottom: 120, left: 24 } });
-await host.popups.open({ beside: { kind: "terminal", tabId } });        // the stack: the terminal first, then files
+await host.popups.open({ beside: { kind: "terminal", tabId } });        // the stack: the terminal first, then the rest
 await host.popups.open({ beside: { kind: "file", path: "Projects/x/docs/limits.md" } });
+await host.popups.open({ beside: { kind: "view", key: "s1", title: "QuizLab · Theme toggle", label: "Session",
+  page: { tab: { key: "s1", kind: "session", projectId } } } });   // label and page are optional
 host.popups.onChange((p) => {
   drawCard(p.card);                                    // PopupRect | null, px in the screen frame
+  drawViews(p.views);                                  // { key, rect }[]: the inside of each view that shows
   waitingList.hidden = p.main?.kind === "card" && p.beside.length > 0;
 });
 await host.popups.arrange({ swapped: true });          // the stack on the left
@@ -1311,10 +1373,22 @@ await host.popups.close();                             // all; what was beside t
 await host.popups.forget({ main: { kind: "card", key: cardId } });  // a card that is done
 ```
 
-Every call answers the screen's `PopupsState` — `{ main, beside, open, swapped, expanded, card }`; the
+Every call answers the screen's `PopupsState` — `{ main, beside, open, swapped, expanded, card, views }`; the
 same reaches `host.popups.onChange` on every change, the user's included (a ×, a rolled line, the divider,
-a header dragged to swap the sides, ⤢). `beside` is a stack in a fixed order — the terminal first (one; another replaces it), then the files in the order opened —
-with one open (`open`, its index) and the others rolled up to a line each. The stack, the open item, the
+a header dragged to swap the sides, ⤢). `beside` is a stack in a fixed order — the terminal first (one; another replaces it), then the views, files and browser pages in the order opened —
+with one open (`open`, its index) and the others rolled up to a line each. A **view** `{ kind: "view", key, title, label?, page? }` has Pomade's frame and header: `label`, a word of at
+most 24 characters (`POPUP_LABEL_MAX`), stands before `title` as "Terminal" does before a terminal's, and
+"Open in project" opens `page`, an `AppPage` of the same app, as its own `tabs.openApp` or `screen.open` from
+this screen would (a tab without `projectId` in the Workspace scope; one the app does not declare fails at the
+click). Without `label` there is no label, without `page` no button. The app draws
+the inside, on its own screen, exactly in the `rect` that `views` gives for its `key` — above the scrim, on an opaque
+background, with `border-radius: 0 0 9px 9px`, the inside of the popup's round corners. Pointer, wheel and keys
+there are the app's; a view that comes to show gives the keyboard to the app's frame. A view rolled up,
+hidden behind an expanded popup or closed is not in `views`: draw nothing for it. The key follows a card's
+rule and alone names the view: opening it again replaces its title, label and page as a whole, wherever it stands
+— also beside a card kept closed. A view that shows keeps its place and stays expanded, so that is how a title
+changes while it is open; one rolled up is opened by it. Alone, a view is 820 px wide.
+An older Pomade refuses a view (`invalid-params`), and its `views` is always `[]`. The stack, the open item, the
 divider position and the side are kept per main popup (a card by `key`) for the run. `area` is the box the
 popups lie in, px in from the frame's edges (default 0). Only a screen frame may call; `popups.open` needs
 `tabs.open`. Refused: `beside` with no main popup or equal to it, swapping or expanding what is not open,
@@ -1325,7 +1399,8 @@ are exported from `pomade-kit/protocol`, Pomade's own.
 
 The fake host serves popups for a screen frame, laid out in `fake.popupFrameSize` (default 1280 × 800):
 `fake.screenPopups(key?)` is the screen frame's `PopupsState` (of the frame with that key, else the first
-screen frame), `fake.closePopup(item?, key?)` is the user's × (`popups.changed` follows). A terminal must be
+screen frame), `fake.closePopup(item?, key?)` is the user's × (`popups.changed` follows), `fake.openPopupPage(viewKey, key?)` a
+click on a view's "Open in project". A terminal must be
 one of the fake's agent tabs (`agentTabs.list`), a file one of the fake workspace's.
 
 `skills` lists the agent skills the app ships — folders inside the build, each holding a
@@ -1361,7 +1436,18 @@ with its own runtime and that talks to it over the socket ("Backends and command
 
 `entry` is a `.js`, `.mjs` or `.cjs` file inside the build; `mode` is `"with-pomade"` (runs while
 Pomade runs, restarted after a crash) or `"always-on"` (a login item that keeps running when Pomade
-quits); `restartOnUpdate: true` (always-on only) lets an update restart the running backend.
+quits); `restartOnUpdate: true` (always-on only) lets an update restart the running backend. Two more keys
+are for `with-pomade` only:
+
+- `update`: when a new version of the app takes over. `"now"` (the default) restarts the backend at the
+  install; `"next-start"` changes nothing while Pomade runs — backend, frames, commands and manifest stay on
+  the version Pomade started with until Pomade starts again. For an app whose agents must not be cut off.
+- `stopGraceMs`: the time the backend has from SIGTERM to SIGKILL, a whole number from
+  `BACKEND_STOP_GRACE_MIN_MS` (1000) to `BACKEND_STOP_GRACE_MAX_MS` (10000), default `BACKEND_STOP_GRACE_MS`
+  (3000). SIGTERM is the only word that the backend must stop; Pomade answers its calls until it has exited.
+  The `startId` of `pomade.ready` tells a restart of the backend alone (the same id) from a start of Pomade.
+
+The manifest keeps both as given, absent when not given. A Pomade that does not know them ignores them.
 Bundle the backend into its entry — an installed build has no `node_modules`. Invalid keys are
 reported as `"backend.mode"` etc. The id `pomade` is reserved for Pomade itself.
 
@@ -2156,7 +2242,7 @@ client — its backend, else a frame — and back:
 ```ts
 // Serve (in the backend, or a frame): one handler per method; return plain JSON.
 await host.api.serve({
-  jobsForRepo: async (params, { from }) => ({ jobs: await jobsFor((params as { repo: string }).repo) }),
+  jobsForRepo: async (params, { from, client }) => ({ jobs: await jobsFor((params as { repo: string }).repo) }),
 });
 
 // Call: reject with HostError — fall back on "app-absent" / "app-not-responding".
@@ -2176,9 +2262,15 @@ try {
   away), `app-error` (the handler threw something other than `HostError`, or answered non-JSON), or
   the `HostError` code the handler threw. `params` default to `{}`.
 - A handler gets `from`: the caller's app id, `"pomade"` for Pomade itself (rule 7 reads).
+- It also gets `client`, the kind of client that called (`ClientKind`): `"frame"`, `"command"`, `"backend"`,
+  or `"pomade"` for Pomade's own surfaces (its command `pomade-git` is a `"command"` with `from: "pomade"`).
+  Pomade sets it from the connection the call came on (`clientKindOf(surface)`); nothing in a call can set
+  it, and a socket client is never a `"frame"`. So a method only a person may use checks
+  `client === "frame"`. An older Pomade does not say: `client` is absent, which is never proof of a frame.
 - Fake host: `createFakeHost({ apps: { "pomade-agents": { "sessions.last": () => ({…}) }, "slow": "not-responding" } })`
-  scripts other apps (a `FakeApp` value also says what an app declares, below); `fake.callApi(method, params, { from })` calls the app's own served API — its
-  backend on the fake host's socket when it serves, else the frame that served last.
+  scripts other apps (a `FakeApp` value also says what an app declares, below); `fake.callApi(method, params, { from, client })` calls the app's own served API — its
+  backend on the fake host's socket when it serves, else the frame that served last. `client` is by default
+  `"pomade"` for the platform and `"backend"` for another app; `null` plays a Pomade that does not say.
 
 ## Opening another app's page
 
@@ -2216,12 +2308,170 @@ const fake = createFakeHost({ manifest, apps: { "pomade-crew": { screens: { "fir
 // …the click in the app
 expect(fake.openedPages).toEqual([{ app: "pomade-crew", page: { screen: { screen: "first-mate", key: "g1" } } }]);
 
+## Browser pages for an app's agents
+
+An app that runs agents opens web pages for them: one **browser** per key — the app's own name for it, such
+as a task's id — with at most two pages. Pomade keeps the pages, the addresses that may be opened, the
+kept sign-ins and who holds a page; the app keeps its agent's command, its cards and the words it wakes an
+agent with. The manifest says so once:
+
+```jsonc
+"browsers": { "command": "quiz-browser" }
+```
+
+`command` is the word Pomade's answers use ("Run `quiz-browser snapshot`"). It need not be one of the
+manifest's `commands`. The key is the permission: without it every `browsers.*` call, `tabs.openBrowser` and a
+popup's `browser` item are `capability-denied`. It is no value of `capabilities`, since an older Pomade refuses an app over
+a capability it does not know, while it only lists an unknown top-level key.
+
+```ts
+// the backend, on every connect
+for (const name of ["browsers.changed", "browsers.returned", "browsers.slotFree", "browsers.unanswered"] as const) {
+  await host.events.subscribe(name, …);
+}
+const { browsers, wakes } = await host.browsers.list();   // unknown-method: an older Pomade, go on without pages
+
+const answer = await host.browsers.run({
+  key: task.id,
+  title: task.title,                                       // the user reads "<project> · <title>" above the page
+  projectId: task.projectId,                               // default the Workspace scope
+  saveTo: join(taskFolder, "evidence"),                    // absolute: pictures; downloads go into downloads/ below it
+  uploadFrom: workingCopy,                                 // absolute; without it the agent uploads nothing
+  op: "navigate",
+  input: { url: "http://localhost:5173/" },
+});
+answer.text;                                               // the whole answer, in words for the agent
+```
+
+**Who may call.** `run`, `request`, `turn`, `stop`, `close` and `heard` are the backend's
+(`BACKEND_ONLY_METHODS`), `take` and `useSignIn` a visible frame's (`FRAME_ONLY_METHODS`; a hidden frame's call
+is `invalid-params`), `list`, `get` and `tabs.openBrowser` anyone's in the app. An app reaches only its own browsers.
+
+| `op` | `input` |
+|---|---|
+| `navigate` | exactly one of `url` (opens the browser when the key has none), `go` (`back`, `forward`, `reload`), `page` (1 or 2) |
+| `inspect` | nothing, or `waitFor`, `ref`, `find`, `from` (a line), `full` (with `from` only); `show` (`console`, `network`) alone |
+| `act` | `action`: `click`, `hover`, `drag` (`ref`, `to`), `set` (`ref`, `text`), `fill` (1 to 50 `fields`), `press` (`key`), `scroll` (`ref` or `direction`), `upload` (`files`) |
+| `capture` | `ref` or `fullPage`, `name`, `reason` — needed once the page may show the user's account |
+| `close` | nothing: stop the browser; `page: 2`: close that page; `withdraw: true`: take a waiting request back |
+| `pages` | nothing |
+
+The words assume a command with these subcommands: `open`, `back`, `forward`, `reload`, `snapshot`, `wait`,
+`click`, `hover`, `drag`, `fill`, `fillform`, `upload`, `press`, `scroll`, `screenshot`, `pages`, `selectpage`,
+`closepage`, `console`, `network`, `withdraw`, `stop`. The answer (`BrowserAnswer`) also carries its facts typed: `page`, `body`,
+`next`, `picture` (a path, never the bytes), `diagnostics`, `pages`.
+
+**Refusals.** A call the app made wrongly rejects with a `HostError`: `invalid-params`, `not-found` (project, folder),
+`capability-denied` and `outside-workspace` (folders). What the agent must hear is an answer: `refused: "invalid"` when it asked wrongly, else
+`refused: "refused"` with a `reason`:
+
+| `reason` | |
+|---|---|
+| `full` | no place for another browser; the key hears `browsers.slotFree` |
+| `held` | `held: "waiting"`: the agent asked for help (`close` with nothing or `withdraw` still works); `held: "user"`: the user has the page |
+| `no-browser` | none is open; the words say why it stopped |
+| `stale-ref` | a ref from before the page moved, the user had it, or of an earlier browser |
+| `address` | an address this browser does not open |
+| `busy` | another step did not end in time; nothing was done |
+| `timeout` | the step did not end in time and may still take effect |
+| `other` | the words say |
+
+A page that did not load is an ordinary answer.
+
+**Time.** One step at a time per browser, in the order the calls came. A step takes at most 30 s, opening the
+browser included (`BROWSER_STEP_MS`), and a call waits at most 25 s for its turn (`BROWSER_QUEUE_MS`): `run` answers
+within 55 s, since an app's command has to end within a minute. There is no cancel. A step that began runs to its end; one
+still waiting when the connection ends is dropped. Never send a lost call again: the fact's `did` says what was done last. `browsers.stop` and `close` drop the waiting steps
+as `busy`.
+
+**Sizes.** A read shows at most 400 lines or 20,000 characters, `find` 6,000, with `next` to read on; `text` and `body` end at
+1,000,000 characters (`BROWSER_TEXT_MAX`).
+
+**Folders.** `saveTo` lies in the app's own folder: `Apps/<app id>/` of the workspace or its state folder
+(`POMADE_APP_STATE`); it is made when missing and needs no `files.write`. `uploadFrom` lies there too, or, with `files.read`,
+anywhere in the workspace. Of the folders named `.pomade` only the workspace's own top one is closed, but for
+its worktrees; one below the app's own folder or in a project is open, such as
+`Apps/quiz-lab/engine/g1/.pomade/worktrees/tasks/shop`. Paths are checked with links followed; a file
+goes up only from below `uploadFrom` and from no `.git`. `checkBrowserFolder` and `isBrowserUpload` are the rules.
+
+**The fact.** `browsers.changed`, `list` and `get` carry the same one, whole (`BrowserFact`): `state`, `handle`
+(`{ session, generation }`, which browser of the key), `site`, `url`, `title`, `pages`, `did`, `watched`, `control`,
+`request` and `offer`, or for a stopped one `stopped`, `at` and `quit`. `control` is `waiting` (the agent asked for help),
+`taking` (the user pressed Take control, a step still ends) or `user`. While the user has the page the
+fact stands still, and nothing of what they type, open or answer crosses the socket. A browser that was open when Pomade quit is
+`stopped: "gone"`, `quit: true`, and keeps its handle.
+
+**Help on a card.**
+
+```ts
+const asked = await host.browsers.request({ key, site: "shop.example.com",
+  reason: "Sign in to see the order", after: "Read the order's number", signIn: true });   // backend
+if (asked.paused) putUpCard({ handle: asked.handle });
+else tellAgent(asked.text);                                // no-browser, held, or another site
+
+// the card's buttons, in the app's frame: from nothing but the user's press
+const taken = await host.browsers.take(key, handle);       // { taken: false, reason: "stopped" | "quit" }: take the card down
+await host.browsers.useSignIn({ key, handle, site: fact.offer.site });
+```
+
+- `request` pauses the browser and answers once the running step has ended. `reason` and `after` take 1 to 200 characters
+  each (`browserRequestTextProblem` checks one, `invalid-params` otherwise). It is withdrawn by `run` with
+  `op: "close"`, `input: { withdraw: true }`.
+- `take` hands over exactly the browser of `handle`, never a newer one of the key, whether or not a request waits, and shows its page: beside the main popup
+  of a screen (as the main one when none is open), from any other frame as a tab.
+- `offer` in the fact is a sign-in the user keeps that fits the page: `useSignIn` lets the waiting browser use it and gives it back to
+  the agent. Show it on the card and never tell the agent. `signInFailed: true` in a later `request` says that it did not
+  work: the browser that may use it already is offered nothing, so `offer.failed` shows at a later browser.
+- Frame-only keeps out an agent's shell, the app's commands and its backend. It proves no press: any script in the
+  app's visible frame can call, so keep what an agent wrote away from the client.
+
+**Events, and three that wake an agent.** All go only to the app whose browser it is.
+
+| Event | Payload | When |
+|---|---|---|
+| `browsers.changed` | `{ key, browser }`, `null` once closed | the fact changed: at most four a second per browser, the last state always |
+| `browsers.returned` | `{ id, key, handle, site, after?, saved?, kept?, cancelled? }` | the user gave the page back or let a kept sign-in be used (`saved`); `cancelled`: it stopped or crashed, or the app stayed away, while the agent waited or the user had it |
+| `browsers.slotFree` | `{ id, key }` | a browser stopped after this key was refused as `full` |
+| `browsers.unanswered` | `{ id, key, handle, site, url }` | nothing answers any more at a local address the agent opened, noticed when the user looks; once per outage |
+
+A `changed` still waiting is sent before the answer of `run`, `request`, `take`, `useSignIn`, `stop` and `close`, and before every wake of
+its key, whatever the rate: a copy of the facts is right when the answer or the wake arrives.
+
+The last three are **wakes**, kept by Pomade until `browsers.heard` names their ids. So that none is lost or acted on twice:
+on every connect subscribe, then `list`; put each wake, from an event or from `list`, in the app's own lasting inbox under its
+`id`, dropping an id that is there; then `heard`. An unheard wake never comes again as an event. One that no longer holds is dropped, and
+an unheard `returned` outlives Pomade's quit.
+
+**Life.** When the backend's connection ends, its browsers stay for 60 s (`BROWSER_GRACE_MS`) and are found again by key; then
+they stop, one the user has only when they give it back. They stop at once when the app is removed, the workspace switched or Pomade
+quits — the quit wakes nobody — and after 30 minutes unused, unwatched and not waited for. `browsers.stop` keeps the address, so the user can open the page
+again; `browsers.close` forgets the key, for a task that is over. The 200 browsers stopped last are kept.
+
+**In the user's sight.** `host.popups.open({ beside: { kind: "browser", key } })` shows the page over a screen, `host.tabs.openBrowser({ key })`
+as a tab of its project (`tabs.open` for both). Pomade draws all of it. A file of the project needs none of this: `tabs.openFile` and a popup's
+`file` show an HTML file as its page.
+
+The fake host shows scripted pages instead of a browser, and `fake.browsers` plays the user:
+
+```ts
+const fake = createFakeHost({ manifest, browsers: {
+  pages: { "http://localhost:5173/": { title: "Shop", controls: [{ role: "link", name: "Cart", opens: "http://localhost:5173/cart" }] } },
+  places: 2, signIns: ["example.com"], times: { step: 200, grace: 200 },
+} });
+await fake.browsers.takeControl("t1");
+fake.browsers.returnControl("t1");                         // browsers.returned
+```
+
+`facts`, `wakes`, `tabs`, `turns`, `headerOf`, `saved` and `uploads` read; `takeControl`, `userGoes`, `returnControl`, `stopPage`, `openAgain`, `watch`,
+`closeTab` and `keepSignIn` are the user; `holdSteps`, `silence`, `crash`, `idle`, `download` and `restartPomade` what happens to the pages. An
+address with no scripted page shows a small one of the fake's. `browsers: false` plays a Pomade without browser pages.
+
 ## Agent providers — what an app reports about its agent and its sessions
 
 An app that runs agents (a provider) tells the agents app, `SESSIONS_APP_ID` (`"pomade-agents"`), who its
 agent is and which sessions are its own. The kit holds the names, shapes and checks; the agents app
 publishes and serves the two calls through the broker, so a provider names `"pomade-agents"` in its
-manifest's `calls`. Whose report it is comes from the broker's caller, never from a field.
+manifest's `calls`, and `"pomade-agents:provider.ready"` in its `events.subscribe` ("When to report" below). Whose report it is comes from the broker's caller, never from a field.
 
 | Call | Takes | Answers |
 |---|---|---|
@@ -2230,8 +2480,8 @@ manifest's `calls`. Whose report it is comes from the broker's caller, never fro
 
 ```ts
 import {
-  checkReportSessionsResult, PROVIDER_REPORT_AGENT_METHOD, PROVIDER_REPORT_SESSIONS_METHOD, SESSIONS_APP_ID,
-  usageQuarterAt, type JsonValue, type ProviderAgent, type ProviderSession,
+  checkReportSessionsResult, PROVIDER_READY_EVENT, PROVIDER_REPORT_AGENT_METHOD, PROVIDER_REPORT_SESSIONS_METHOD,
+  SESSIONS_APP_ID, usageQuarterAt, type JsonValue, type ProviderAgent, type ProviderSession,
 } from "pomade-kit/protocol";
 
 const agent: ProviderAgent = {
@@ -2240,6 +2490,7 @@ const agent: ProviderAgent = {
   role: "Works on tasks in small crews",          // the role line
   icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">…</svg>',
   settings: { tab: { route: "settings" } },        // an AppPage of this app; absent until there is one
+  folder: "Harbor-agent",                          // Agents/Harbor-agent is the provider's own, no agent of the roster; optional
 };
 
 const session: ProviderSession = {
@@ -2250,6 +2501,7 @@ const session: ProviderSession = {
   place: { project: "alpha" },                     // or { group: "tools" }: Pomade's ids, exactly one
   startedBy: "crew-3",                             // the session that started it; absent = unknown, or the user
   page: { screen: { screen: "bridge", key: "tools" } },               // where this app shows the session
+  live: { state: "working", cwd: "/ws/Projects/alpha", pids: [child.pid] },   // it runs now, as this child process; absent = it does not
   own: {                                           // only for a session without a transcript the agents app can read
     title: "Look for repeated questions",
     startedAt: "2026-03-02T09:00:00Z",
@@ -2269,11 +2521,42 @@ const answer = await host.apps.call(SESSIONS_APP_ID, PROVIDER_REPORT_SESSIONS_ME
 const refused = checkReportSessionsResult(answer);   // null: a malformed answer, nothing is known of what was taken
 ```
 
+**When to report.** A provider reports its agent and all its sessions when it starts, **and again each time it
+hears `PROVIDER_READY_EVENT`** (`pomade-agents:provider.ready`, payload `{}`): the agents app has begun to serve
+its calls, and it knows of no live session until the provider reports it. A provider that starts first gets
+`app-absent` until then, and an event is not replayed, so neither alone is enough. It **stays subscribed for as
+long as it runs**: with a Pomade that does not send `app.backend`, nobody listening is the agents app's sign that
+the provider is gone. In between it reports a session whenever its facts change.
+
+```ts
+// manifest: "calls": ["pomade-agents"], "events": { "subscribe": ["pomade-agents:provider.ready"] }
+await host.events.subscribe(PROVIDER_READY_EVENT, () => void reportAll());   // in every onConnect
+await reportAll();                                                           // app-absent: the event will come
+```
+
 **What a report means.** A report is the whole of a session's facts and replaces the one before: a field
 left out is cleared, and the same report again changes nothing. One exception: `own.usage` replaces the
 quarters it names and leaves the others, so `usage: []` leaves the known ones alone and a long history can go
 in several calls. A report without `own` clears it, its usage included. A task that opens again is reported
 with `closed: false`.
+
+**A session that runs now** has `live`, with a transcript or without one: `{ state, cwd?, pids? }`.
+`state` is `working`, `needs-you` or `idle`. `cwd` is the folder it changes files in (absolute, symlinks
+resolved): while it works there, git waits. Without `cwd` the session changes no folder: people see that it is
+live, and git never waits for it — provided it names its `pids`: `pomade-git` finds `claude` and `codex` processes
+by their working directory, and knows one as this session's only by them. `pids` are root processes of the
+session, one is enough: a command the session runs finds itself by its own ancestors, so it never waits for
+itself. **A pid belongs to one session only:** name the session's own child process, never the backend
+(`process.pid`), from which all its sessions descend — they would count as one caller. They change when the
+program restarts; report again then.
+
+**A report without `live` means the session is not running**, from the moment `provider.reportSessions` has
+answered. To let git work in a session's folder: end the session, report it without `live`, wait for the
+answer, then start git.
+
+**Who counts tokens and cost.** The agents app, from the transcript, whenever there is one. Send `own`, and
+with it `usage`, only for a session without a transcript. If both exist, the transcript counts and
+`own.usage` is ignored.
 
 **Usage by quarter of an hour.** `quarter` is `floor(ms / USAGE_QUARTER_MS)` from the UTC epoch
 (`usageQuarterAt(ms)`); whole quarters sum to the calendar days of any time zone. `spent: []` = active,
@@ -2293,10 +2576,13 @@ sanitise it: show it only as an image (`<img src="data:image/svg+xml,…">`, the
   than `REPORT_SESSIONS_MAX`; answer it with `invalid-params`.
 - Refused: a session id twice in one call (the first good one is taken), a quarter twice in one session, a
   model twice in one quarter, a `quarter` that is a time in seconds or milliseconds, a time without its
-  zone. Ids are at most 128 characters with no slashes; names, labels, titles, models and efforts are one
+  zone. Ids are at most 128 characters with no slashes; a session's id must also name a file: the agents app
+  takes only `[A-Za-z0-9][A-Za-z0-9._-]*` and refuses any other session one by one, in `refused` (the kit's check
+  lets it through); names, labels, titles, models and efforts are one
   line of at most `REPORT_LABEL_MAX` (200) characters.
-- Not refused: an unknown field is dropped, at every level; an unknown `state` is read as none; a first or
-  last message is cut to `REPORT_MESSAGE_MAX` (16,384) characters, and a blank one is none.
+- Not refused: an unknown field is dropped, at every level; an unknown `own.state` is read as none and an
+  unknown `live.state` as `working` (`"closed"` there is refused: leave `live` out); a first or last message
+  is cut to `REPORT_MESSAGE_MAX` (16,384) characters, and a blank one is none.
 - Whether an agent id is free, and whether a project, group, account or agent exists, is the agents app's check.
 
 **Test the app that serves the calls** with the fake host's test provider, an invented app that calls it
@@ -2306,7 +2592,7 @@ through the broker:
 import { createFakeHost, createTestProvider } from "pomade-kit/fake-host";
 
 const fake = createFakeHost({ manifest });          // the agents app's; its backend or a frame serves the calls
-const provider = createTestProvider();              // { appId, projectId, groupId, startedAt, sessionIds }, all optional
+const provider = createTestProvider();              // { appId, projectId, groupId, startedAt, sessionIds, cwd, pids }, all optional
 await provider.reportAgent(fake);                   // an icon, no settings page
 await provider.reportSessions(fake, provider.reports.started);            // resolves with the refused ones
 await provider.reportSessions(fake, provider.reports.firstMateRenewed);
@@ -2314,10 +2600,10 @@ await provider.reportSessions(fake, provider.reports.firstMateRenewed);
 
 | `provider.reports` | What it reports |
 |---|---|
-| `started` | a chain of three: a first mate started a crewmate, which started a lookout — a role no app knows, without a transcript, its usage in several quarters |
-| `firstMateRenewed` | the first mate under another session id, the same `member`; its crewmate still works |
-| `taskClosed` | the crewmate's task closed; the lookout over, its last quarter named again and a new one |
-| `taskReopened` | the task open again |
+| `started` | a chain of three, all `live`: a first mate (idle, no folder) started a crewmate (working in `cwd`, with `pids`), both with a transcript; the crewmate started a lookout — a role no app knows, without a transcript (`own` beside `live`), its usage in several quarters |
+| `firstMateRenewed` | the first mate under another session id, the same `member`: the old session no longer live, the new one live; its crewmate still works |
+| `taskClosed` | the crewmate's task closed and its session ended (no `live`); the lookout over too, its last quarter named again and a new one |
+| `taskReopened` | the task open again, the crewmate working |
 
 The same options give the same reports: no clock, no random ids. Two providers with different `appId`s are
 two callers. `reportSessions` and `reportAgent` take any other value too, a bad one included.
@@ -2407,11 +2693,33 @@ if (up.status === "connected") up.host;      // up.launched: this call started i
   `stopGraceMs`, default 5 s) before `failed` resolves.
 - Pomade's own commands (`pomade-git`) connect as the platform client (`appId: "pomade"`, the
   platform key) and may call `host.agents.liveIn(folder)` →
-  `{ live, agents: [{ agentId, cwd, state?, terminalPids? }] }` (`LiveAgentEntry`) — agents running
-  at or below an absolute folder (Pomade's terminals, and the agents app's tabs and Runner runs);
+  `{ live, agents: [{ agentId, cwd, state?, terminalPids? }], noFolderPids? }` (`LiveAgentEntry`) — agents
+  that can change an absolute folder: running in it, below it or in a folder that holds it (Pomade's
+  terminals, and the agents app's tabs, Runner runs and apps' own sessions);
   `state` (`"working" | "needs-you" | "idle"`) when known, absent = count it as working;
   `terminalPids` the shells of the Pomade terminals it runs in, so an agent process descended from
-  one is known as this agent's. For an app it is `capability-denied` (`PLATFORM_CAPABILITY`). They reach app APIs with `host.apps.call` like apps.
+  one is known as this agent's; `noFolderPids` the root processes of the sessions that change no folder
+  (`LiveSession.cwd` `null`), which are no entry of `agents`. For an app it is `capability-denied` (`PLATFORM_CAPABILITY`). They reach app APIs with `host.apps.call` like apps.
+- **A backend with agents at work** tells Pomade so. Both last as long as the connection, so do them again in
+  every `onConnect`; both are the backend's alone (`BACKEND_ONLY_METHODS`: a frame or a command gets
+  `capability-denied`), and an older Pomade answers `unknown-method`:
+
+  ```ts
+  // Who is in the middle of work now, one entry per agent: Pomade asks before a quit cuts them off.
+  await host.work.report({ agents: [{ place: { project: "alpha" }, label: "crewmate", labelMany: "crewmates" }] });
+  await host.work.report({ agents: [] });                  // each report replaces the one before
+  // Keep the Mac awake: the screen may go dark, a closed lid still sleeps.
+  await host.power.hold({ reason: "Two crewmates at work" });   // one hold per app; again = a new reason
+  await host.power.release();                              // nothing held is no error
+  await host.events.subscribe("power.wake", () => { /* pick the work up again; "power.sleep" comes before */ });
+  ```
+
+  `place` is a `SessionPlace`, a project or a group by Pomade's ids. `power.hold` is `io-error` when
+  the system refuses the hold: nothing is held, and calling again is fine. When a backend has two connections,
+  the one that reported or held last counts. `checkWorkReport` and `checkPowerHold` hold the rules. In the
+  fake host `fake.workingAgents` is the last report, `fake.powerHold` the reason held for or `null`,
+  `fake.refusePowerHold(true)` makes the system refuse, and `fake.emitEvent` plays `power.sleep`,
+  `power.wake` and `app.backend`.
 - `host.onClose(cb)` runs when the client closes — `close()`, or Pomade went away.
 - `appStateDir()` is the app's machine-local state folder, `POMADE_APP_STATE`
   (`<userData>/app-state/<id>/`, absolute) — run history, captured output, caches, a control

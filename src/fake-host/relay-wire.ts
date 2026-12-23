@@ -25,6 +25,8 @@ export type ShellToRelay =
   | { type: "detach"; frame: RelayFrameId }
   /** The user opens the app's tab: a strip icon that opens one, or the new-tab menu (no icon). */
   | { type: "openAppTab"; icon?: string }
+  /** The user picks one of the app's tabs. */
+  | { type: "focusAppTab"; tabId: string }
   /** The user closes one of the app's tabs. */
   | { type: "closeAppTab"; tabId: string };
 
@@ -50,5 +52,5 @@ export type RelayToShell =
   | { type: "overlayOpen"; frame: RelayFrameId; overlay: FakeOpenedOverlay }
   /** `FrameOptions.onOverlayResize`. */
   | { type: "overlayResize"; frame: RelayFrameId; height: number }
-  /** One of the app's own tabs changed (`fake.onAppTab`). */
-  | { type: "appTab"; change: FakeAppTabChange };
+  /** One of the app's own tabs changed (`fake.onAppTab`); `front`: the id of the one in front now (`fake.appTabInFront`). */
+  | { type: "appTab"; change: FakeAppTabChange; front: string | null };

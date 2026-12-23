@@ -2,21 +2,25 @@
 // rules every host checks, and the closed-Pomade queue's file format — shared by Pomade, the fake
 // host and `pomade-kit/node`'s `postNotice`.
 
+import { checkAppPage } from "./app-page.js";
 import { checkSessionRef, type SessionRef } from "./attach.js";
 import { APP_ID_RE } from "./manifest.js";
 import { isPomadeFolderPath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
 import { commandTabOf } from "./socket.js";
+import type { AppPage } from "./types.js";
 
 /** What clicking a notice does: open a file or a terminal tab, open a terminal tab attached to a
  *  keeper's session (exactly `tabs.openAttached`), open the posting app's own tab at a route (exactly
- *  `tabs.openApp`), or nothing. `projectId` defaults to the project the notice was posted in. */
+ *  `tabs.openApp`), open one of its own pages — a keyed tab or a screen — or nothing. `projectId`, a
+ *  page's tab's too, defaults to the project the notice was posted in. */
 export type NoticeAction =
   | { kind: "openFile"; path: string; projectId?: string }
   | { kind: "openTerminal"; cwd: string; command?: string; title?: string; projectId?: string }
   | { kind: "openAttached"; session: SessionRef; title?: string; projectId?: string }
-  | { kind: "openApp"; route?: string; projectId?: string };
+  | { kind: "openApp"; route?: string; projectId?: string }
+  | { kind: "openPage"; page: AppPage };
 
-export const NOTICE_ACTION_KINDS: readonly NoticeAction["kind"][] = ["openFile", "openTerminal", "openAttached", "openApp"];
+export const NOTICE_ACTION_KINDS: readonly NoticeAction["kind"][] = ["openFile", "openTerminal", "openAttached", "openApp", "openPage"];
 
 /** `notices.post` — one notice. */
 export interface NoticeParams {
@@ -106,6 +110,10 @@ function checkAction(raw: unknown): Checked<NoticeAction> {
       if (raw.route !== undefined && typeof raw.route !== "string") return invalid('"action.route" must be a string');
       return { ok: true, value: { kind: "openApp", route: (raw.route as string | undefined) ?? "", ...project } };
     }
+    case "openPage": {
+      const page = checkAppPage(raw.page);
+      return page.ok ? { ok: true, value: { kind: "openPage", page: page.value } } : invalid(`"action.page": ${page.message}`);
+    }
     default:
       return invalid(`"action.kind" must be one of ${NOTICE_ACTION_KINDS.join(", ")} (got ${JSON.stringify(raw.kind)})`);
   }
@@ -167,9 +175,9 @@ function sameFields(a: unknown, b: unknown): boolean {
 
 /** The capability a notice's action needs from the posting app, or `null`: opening a file, a
  *  terminal or an attached terminal is `tabs.open` (as `tabs.openFile` / `tabs.openTerminal` /
- *  `tabs.openAttached`); the app's own tab needs none. */
+ *  `tabs.openAttached`); the app's own tab and pages need none. */
 export function noticeActionCapability(action: NoticeAction | undefined): "tabs.open" | null {
-  return action && action.kind !== "openApp" ? "tabs.open" : null;
+  return action && action.kind !== "openApp" && action.kind !== "openPage" ? "tabs.open" : null;
 }
 
 // ── The closed-Pomade queue ─────────────────────────────────────────────────

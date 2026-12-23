@@ -1,7 +1,7 @@
 // pomade-kit/sdk — what an app uses to talk to Pomade: `connect()` and the typed client.
 
 export { connect, type ConnectOptions, type ConnectResult } from "./connect.js";
-export { HostError, type ApiHandler, type AppCallOptions, type FileWatch, type GitWatch, type HostClient, type Welcome } from "./client.js";
+export { HostError, type ApiCaller, type ApiHandler, type AppCallOptions, type FileWatch, type GitWatch, type HostClient, type Welcome } from "./client.js";
 export { applyTheme, followTheme, THEME_ATTRIBUTE, type ThemeRoot } from "./theme.js";
 export { postMessageTransport, type MessageWindow, type Transport } from "./transport.js";
 export {
@@ -69,6 +69,7 @@ export type {
   PickFolderParams,
   PickFolderResult,
   OpenAppParams,
+  UpdateAppTabParams,
   SetTabRouteParams,
   SetTabTitleParams,
   AppTabKind,
@@ -78,6 +79,10 @@ export type {
   ShowPanelParams,
   SetGroupRowCountParams,
   AppGroupRow,
+  ClientKind,
+  WorkReportParams,
+  WorkingAgent,
+  PowerHoldParams,
   GitFileStatus,
   GitFileChange,
   GitRepoState,

@@ -18,6 +18,28 @@ import type { FindByNameParams, FindByNameResult } from "./name-search.js";
 import type { AttachedTabActionPayload, SessionRef } from "./attach.js";
 import type { LiveAgentState } from "./agent-sessions.js";
 import type {
+  BrowserAnswer,
+  BrowserChangedPayload,
+  BrowserKey,
+  BrowserKeyParams,
+  BrowserReturnedPayload,
+  BrowserSlotFreePayload,
+  BrowsersGetResult,
+  BrowsersHeardParams,
+  BrowsersListResult,
+  BrowsersRequestParams,
+  BrowsersRequestResult,
+  BrowsersRunParams,
+  BrowsersTakeParams,
+  BrowsersTakeResult,
+  BrowsersTurnParams,
+  BrowsersUseSignInParams,
+  BrowsersUseSignInResult,
+  BrowserUnansweredPayload,
+  OpenBrowserTabParams,
+} from "./browsers.js";
+import type { AppBackendPayload, PowerHoldParams, PowerPayload, WorkReportParams } from "./app-life.js";
+import type {
   AgentTabChangedPayload,
   AgentTabPromptDroppedPayload,
   AgentTabsCloseParams,
@@ -54,6 +76,19 @@ export type Surface = "tab" | "panel" | "overlay" | "screen" | ClientRole;
 export type ClientRole = "backend" | "command";
 
 export const CLIENT_ROLES: readonly ClientRole[] = ["backend", "command"];
+
+/** What kind of client called an app's API (`RequestMessage.client`): a frame of any surface, a command,
+ *  a backend, or Pomade itself — its own surfaces, not one of its commands (`pomade-git`), which is a
+ *  `command` whose `from` is `"pomade"`. */
+export type ClientKind = "frame" | ClientRole | "pomade";
+
+export const CLIENT_KINDS: readonly ClientKind[] = ["frame", ...CLIENT_ROLES, "pomade"];
+
+/** The kind of client a connection is, from the surface Pomade opened it as — never from what the
+ *  client says of itself. A socket client is never a `frame`. */
+export function clientKindOf(surface: Surface): ClientKind {
+  return surface === "backend" || surface === "command" ? surface : "frame";
+}
 
 /** Pomade's theme (HOST-API §3 `welcome`, §4 `theme.changed`). Pomade's design tokens key each
  *  theme by `data-theme` on the root element (`pomade-kit/tokens.css`, `followTheme`). */
@@ -235,6 +270,15 @@ export interface HostInfo extends FrameTarget {
   /** Each manifest `skills` folder: its name and the absolute path of the folder in the installed
    *  (or dev-linked) build; `path: null` for a dev-server link (no local folder). `[]` when none. */
   skills: SkillLocation[];
+  /** Whether the person can see the frame now: its tab is in front in the active project, its panel, screen or
+   *  overlay shows, and Pomade's window is neither minimized nor wholly covered. Later changes are
+   *  `visibility.changed`. Absent for a backend and a command, and from a Pomade that does not say. */
+  visible?: boolean;
+}
+
+/** `visibility.changed` — the person can see this frame now, or no longer. */
+export interface VisibilityChangedPayload {
+  visible: boolean;
 }
 
 /** Where one shipped skill is (`host.info`). */
@@ -627,7 +671,9 @@ export interface StateSetParams {
 export interface OpenAppParams {
   /** What the tab renders; default "" (the app's default view). */
   route?: string;
-  /** The project whose tab strip gets the tab (a `ProjectRef.id`, the Workspace scope included); default the active project. Pomade switches to it. */
+  /** The project whose tab strip gets the tab (a `ProjectRef.id`, the Workspace scope included). Pomade switches to it.
+   *  Default: a tab frame's own tab's project, also while another is in front — which then stays in front; a panel's or an
+   *  overlay's is the active project; a backend's, a command's and a screen frame's the Workspace scope. */
   projectId?: string;
   /** A keyed tab: one per (app, key, project), opened right of the active tab or focused (`APP_TAB_KEY_RE`).
    *  Without it the call opens the icon-less tab or an icon's tab. */
@@ -636,6 +682,27 @@ export interface OpenAppParams {
   title?: string;
   /** The keyed tab's app tab kind (a manifest `tabKinds` id); needs `key`. Gives the tab its icon and default title. */
   kind?: string;
+  /** Open or update the tab without coming in front: the active tab and the active project stay. Default `false`. */
+  background?: boolean;
+}
+
+/** `tabs.update` — change what one of the app's own keyed tabs shows in the tab strip, without bringing it in
+ *  front. A field left out stays as it is. */
+export interface UpdateAppTabParams {
+  /** The keyed tab's key (`APP_TAB_KEY_RE`). */
+  key: string;
+  /** The tab's project. Default as `OpenAppParams.projectId`: a tab frame's own tab's project, also while another is in
+   *  front; a panel's or an overlay's the active project; a backend's, a command's and a screen frame's the Workspace scope. */
+  projectId?: string;
+  /** Trimmed, non-empty. A tab the user renamed keeps their title. */
+  title?: string;
+  /** The state the tab shows, as an agent's terminal tab does; `null` = none. */
+  state?: LiveAgentState | null;
+  /** The tab has something the person has not seen. The tab in front — the active one of the active project, no
+   *  screen over it — is never unread, whether or not the window can be seen; coming in front clears it. */
+  unread?: boolean;
+  /** The tab is not counted in its project's unread number, as a crewmate's terminal is not. */
+  quiet?: boolean;
 }
 
 /** `tabs.setRoute` — a tab frame tells the host the route it navigated to by itself. */
@@ -702,7 +769,7 @@ export interface OpenScreenParams {
 
 /** One place of an app: a tab of its own (`tabs.openApp`'s params) or one of its screens (`screen.open`'s
  *  params) — exactly one of the two keys. Checked by `checkAppPage`. */
-export type AppPage = { tab: OpenAppParams } | { screen: OpenScreenParams };
+export type AppPage = { tab: Omit<OpenAppParams, "background"> } | { screen: OpenScreenParams };
 
 /** `apps.open` — bring a page of an app in front, from a visible frame of the caller. */
 export interface AppsOpenParams {
@@ -714,9 +781,39 @@ export interface AppsOpenParams {
 
 // ── Popups over a screen (HOST-API §4 `popups`) ──────────────────────────────
 
-/** What a popup Pomade draws holds: a terminal or agent tab — the very tab, kept running — or a file in
- *  Pomade's own viewer (workspace-relative path). */
-export type PopupItem = { kind: "terminal"; tabId: string } | { kind: "file"; path: string };
+/** What a popup with Pomade's frame and header holds: a terminal or agent tab — the very tab, kept running —,
+ *  a file in Pomade's own viewer (workspace-relative path), a view of the app's own, which the app draws
+ *  inside the frame, where `PopupsState.views` says, or an agent's browser page, which Pomade draws. */
+export type PopupItem = { kind: "terminal"; tabId: string } | { kind: "file"; path: string } | PopupView | PopupBrowser;
+
+/** An agent's browser page (`browsers.run`), by its key among the app's own. Pomade draws all of it, the header
+ *  with the project and the title included; a key with no browser yet shows that there is no page. Closing the
+ *  popup stops nothing. Needs the manifest's `browsers`; an older Pomade refuses the item (`invalid-params`). */
+export interface PopupBrowser {
+  kind: "browser";
+  key: BrowserKey;
+}
+
+/** A view of the app's own in a popup. `key` (`POPUP_CARD_KEY_RE`) alone names it: the same key is the same view,
+ *  and opening it again replaces its `title`, `label` and `page` as a whole (one left out is gone). */
+export interface PopupView {
+  kind: "view";
+  key: string;
+  /** Stands in Pomade's header and on the rolled-up line (trimmed, non-empty). */
+  title: string;
+  /** The word on the label before the title, as "Terminal" is on a terminal's: trimmed, 1 to `POPUP_LABEL_MAX`
+   *  characters. Without it there is no label. */
+  label?: string;
+  /** The page of the same app that "Open in project" in the header opens, as the app's own `tabs.openApp` or
+   *  `screen.open` from this screen would. Without it there is no button. An older Pomade shows neither. */
+  page?: AppPage;
+}
+
+/** Where the app draws one of its views: the inside of the popup's frame, under its header (frame viewport px). */
+export interface PopupViewRect {
+  key: string;
+  rect: PopupRect;
+}
 
 /** The app's own card as the main popup: the app draws it, where `PopupsState.card` says. `key` (`APP_TAB_KEY_RE`)
  *  names it: what is beside a card, the divider and the side it is on are kept per key. */
@@ -725,7 +822,7 @@ export interface PopupCard {
   key: string;
 }
 
-/** The main popup: the app's card, or a popup Pomade draws. */
+/** The main popup: the app's card, or an item in Pomade's frame. */
 export type PopupMain = PopupCard | PopupItem;
 
 /** Where the popups lie inside the screen frame: px from each edge of the frame's viewport. */
@@ -751,8 +848,8 @@ export type PopupExpanded = "main" | "beside" | null;
 export interface PopupsState {
   /** The main popup; `null` = no popup is open. */
   main: PopupMain | null;
-  /** The popups beside the main one, a stack in a fixed order: the terminal first, then the files in the order they
-   *  were opened. Empty = nothing beside. */
+  /** The popups beside the main one, a stack in a fixed order: the terminal first, then the views, files and
+   *  browser pages in the order they were opened. Empty = nothing beside. */
   beside: PopupItem[];
   /** The index in `beside` of the one shown open; the others are rolled up to one line each. -1 when `beside` is empty. */
   open: number;
@@ -761,6 +858,9 @@ export interface PopupsState {
   expanded: PopupExpanded;
   /** Where the app draws its card (frame viewport px): set while the main popup is a card and shown. */
   card: PopupRect | null;
+  /** Where the app draws each view that shows; a rolled-up or hidden one is not in it. `[]` from a Pomade
+   *  without views. */
+  views: PopupViewRect[];
 }
 
 /** `popups.open` — open a main popup, or one beside the main popup, or both. */
@@ -829,8 +929,12 @@ export interface AgentsLiveInParams {
 
 export interface AgentsLiveInResult {
   live: boolean;
-  /** Each agent running with its working directory at or below `folder`. */
+  /** Each agent running that can change `folder`: its folder is `folder`, below it, or holds it. */
   agents: LiveAgentEntry[];
+  /** Root processes of the sessions that change no folder (`LiveSession.cwd` `null`), whatever `folder` is:
+   *  an agent process whose nearest named ancestor, itself included, is one of them is not to be waited for.
+   *  Those sessions are not in `agents` and do not make `live` true. Absent when there are none. */
+  noFolderPids?: number[];
 }
 
 /** One agent `agents.liveIn` reports: by its roster id and its folder at launch. */
@@ -886,7 +990,9 @@ export interface HostMethods {
   "state.get": { params: StateGetParams; result: StateGetResult };
   "state.set": { params: StateSetParams; result: Record<string, never> };
   "tabs.openApp": { params: OpenAppParams; result: Record<string, never> };
+  "tabs.openBrowser": { params: OpenBrowserTabParams; result: Record<string, never> };
   "tabs.setRoute": { params: SetTabRouteParams; result: Record<string, never> };
+  "tabs.update": { params: UpdateAppTabParams; result: Record<string, never> };
   "tabs.setTitle": { params: SetTabTitleParams; result: Record<string, never> };
   "tabs.close": { params: Record<string, never>; result: Record<string, never> };
   "overlay.open": { params: OpenOverlayParams; result: Record<string, never> };
@@ -924,12 +1030,26 @@ export interface HostMethods {
   "popups.forget": { params: ForgetPopupsParams; result: PopupsState };
   "screen.close": { params: Record<string, never>; result: Record<string, never> };
   "groupRow.setCount": { params: SetGroupRowCountParams; result: Record<string, never> };
+  "work.report": { params: WorkReportParams; result: Record<string, never> };
+  "power.hold": { params: PowerHoldParams; result: Record<string, never> };
+  "power.release": { params: Record<string, never>; result: Record<string, never> };
+  "browsers.run": { params: BrowsersRunParams; result: BrowserAnswer };
+  "browsers.request": { params: BrowsersRequestParams; result: BrowsersRequestResult };
+  "browsers.turn": { params: BrowsersTurnParams; result: Record<string, never> };
+  "browsers.stop": { params: BrowserKeyParams; result: Record<string, never> };
+  "browsers.close": { params: BrowserKeyParams; result: Record<string, never> };
+  "browsers.heard": { params: BrowsersHeardParams; result: Record<string, never> };
+  "browsers.list": { params: Record<string, never>; result: BrowsersListResult };
+  "browsers.get": { params: BrowserKeyParams; result: BrowsersGetResult };
+  "browsers.take": { params: BrowsersTakeParams; result: BrowsersTakeResult };
+  "browsers.useSignIn": { params: BrowsersUseSignInParams; result: BrowsersUseSignInResult };
 }
 export type MethodName = keyof HostMethods;
 export type MethodParams<M extends MethodName> = HostMethods[M]["params"];
 export type MethodResult<M extends MethodName> = HostMethods[M]["result"];
 
-/** The capability each method needs; `null` = no capability (HOST-API §4). */
+/** The capability each method needs; `null` = no capability (HOST-API §4). The `browsers.*` methods and
+ *  `tabs.openBrowser` need the manifest's `browsers` as well (`needsBrowsers`). */
 export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> = {
   "host.info": null,
   "project.getActive": "project.read",
@@ -969,8 +1089,10 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "state.get": null,
   "state.set": null,
   "tabs.openApp": null,
+  "tabs.openBrowser": "tabs.open",
   "tabs.setRoute": null,
   "tabs.setTitle": null,
+  "tabs.update": null,
   "tabs.close": null,
   "overlay.open": null,
   "overlay.resize": null,
@@ -1007,9 +1129,27 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "popups.forget": null,
   "screen.close": null,
   "groupRow.setCount": null,
+  "work.report": null,
+  "power.hold": null,
+  "power.release": null,
+  "browsers.run": null,
+  "browsers.request": null,
+  "browsers.turn": null,
+  "browsers.stop": null,
+  "browsers.close": null,
+  "browsers.heard": null,
+  "browsers.list": null,
+  "browsers.get": null,
+  "browsers.take": null,
+  "browsers.useSignIn": null,
 };
 
 export const METHOD_NAMES = Object.keys(METHOD_CAPABILITY) as MethodName[];
+
+/** Whether a method is `capability-denied` for an app whose manifest has no `browsers`. */
+export function needsBrowsers(method: MethodName): boolean {
+  return method === "tabs.openBrowser" || method.startsWith("browsers.");
+}
 
 // ── Events ──────────────────────────────────────────────────────────────────
 
@@ -1042,6 +1182,7 @@ export interface HostEvents {
   "state.changed": StateChangedPayload;
   "route.changed": RouteChangedPayload;
   "popups.changed": PopupsState;
+  "visibility.changed": VisibilityChangedPayload;
   "git.changed": GitChangedPayload;
   // The event bus (pomade:E-031): platform events a frame subscribed to, and the publisher's news.
   "pomade.ready": PomadeReadyPayload;
@@ -1054,6 +1195,13 @@ export interface HostEvents {
   "agentTab.changed": AgentTabChangedPayload;
   "agentTab.promptDropped": AgentTabPromptDroppedPayload;
   "attachedTab.action": AttachedTabActionPayload;
+  "power.sleep": PowerPayload;
+  "power.wake": PowerPayload;
+  "app.backend": AppBackendPayload;
+  "browsers.changed": BrowserChangedPayload;
+  "browsers.returned": BrowserReturnedPayload;
+  "browsers.slotFree": BrowserSlotFreePayload;
+  "browsers.unanswered": BrowserUnansweredPayload;
   "events.subscribersChanged": SubscribersChangedPayload;
 }
 export type EventName = keyof HostEvents;
@@ -1151,6 +1299,9 @@ export interface RequestMessage {
   id: string;
   /** The calling app's id (`"pomade"` for the platform). */
   from: string;
+  /** Which kind of client called, set by Pomade from the connection the call came on; the caller cannot
+   *  set it. Absent = this Pomade does not say, which proves nothing about the caller. */
+  client?: ClientKind;
   method: string;
   params: JsonValue;
 }

@@ -7,14 +7,20 @@
 // A newer provider never breaks an older reader: a field the reader does not know is dropped, at
 // every level, and a live state it does not know is read as none.
 
-import { AGENT_PROMPT_MAX, AGENT_TAB_TITLE_MAX } from "./agent-tabs.js";
-import { SESSION_LIVE_STATES, type SessionLiveState } from "./agent-sessions.js";
+import { AGENT_PROMPT_MAX } from "./agent-tabs.js";
+import { isPids, LIVE_AGENT_STATES, PIDS_RULE, SESSION_LIVE_STATES, SESSIONS_APP_ID, type LiveAgentState, type SessionLiveState } from "./agent-sessions.js";
 import { checkAppPage } from "./app-page.js";
+import { attempt, fail, foreignId, id, isId, isObj, LABEL_MAX, line, list, obj, place, ReportError } from "./report-fields.js";
 import type { AppPage } from "./types.js";
 
 /** The methods a provider calls on the agents app. */
 export const PROVIDER_REPORT_AGENT_METHOD = "provider.reportAgent";
 export const PROVIDER_REPORT_SESSIONS_METHOD = "provider.reportSessions";
+
+/** The agents app's event, as a provider subscribes to it (payload `{}`): the agents app has begun to serve
+ *  its calls and knows of no live session. A provider reports its agent and all its sessions again each time,
+ *  and stays subscribed for as long as it runs. */
+export const PROVIDER_READY_EVENT = `${SESSIONS_APP_ID}:provider.ready`;
 
 /** The most sessions one `provider.reportSessions` call takes; a call with more is refused whole. */
 export const REPORT_SESSIONS_MAX = 200;
@@ -23,7 +29,7 @@ export const REPORT_SESSIONS_MAX = 200;
 export const AGENT_ICON_MAX_BYTES = 16 * 1024;
 
 /** The longest name, label, title, model or effort in a report, in characters; each is one line. */
-export const REPORT_LABEL_MAX = AGENT_TAB_TITLE_MAX;
+export const REPORT_LABEL_MAX = LABEL_MAX;
 
 /** How much of a first or last message a report keeps, in characters; the rest is cut off. */
 export const REPORT_MESSAGE_MAX = AGENT_PROMPT_MAX;
@@ -48,6 +54,10 @@ export interface ProviderAgent {
   icon: string;
   /** The page of the agent's settings in the reporting app; absent = there is none. */
   settings?: AppPage;
+  /** The agent folder that is the provider's own, by its name under the workspace's `Agents/`
+   *  (`"Harbor-agent"`): where its sessions sign in and leave their transcripts, and no agent of the
+   *  roster. Absent = it has none. */
+  folder?: string;
 }
 
 /** The role a session was started in: the provider's own, never one of a fixed list. */
@@ -91,8 +101,33 @@ export interface ProviderSession {
   startedBy?: string;
   /** The page of the reporting app that shows the session. */
   page?: AppPage;
-  /** Present exactly when the session has no transcript the agents app can read. */
+  /**
+   * The session runs now, in the provider's own process and not in a terminal; with a transcript or
+   * without one. A report without it means the session is not running, from the moment
+   * `provider.reportSessions` has answered. So a provider that wants git to work in a session's folder
+   * ends the session, reports it, waits for the answer, and then starts git.
+   */
+  live?: LiveRun;
+  /**
+   * Present exactly when the session has no transcript the agents app can read. Tokens and cost are
+   * the agents app's to count, from the transcript, whenever there is one: if both exist, the
+   * transcript counts and `own.usage` is ignored.
+   */
   own?: OwnSession;
+}
+
+/** A session at work now (`ProviderSession.live`). */
+export interface LiveRun {
+  /** A state the reader does not know is read as working. */
+  state: LiveAgentState;
+  /** The folder it changes files in: absolute, symlinks resolved. Absent = it changes none (it only
+   *  reads): people see that it is live, and git never waits for it. Name its `pids` then: `pomade-git` finds
+   *  `claude` and `codex` processes by itself, and only by `pids` knows one as this session's. */
+  cwd?: string;
+  /** Root processes of the session, one is enough: a command it runs knows its own session by an
+   *  ancestor among them. The session's own child process, never the backend all sessions descend from: a
+   *  process is the root of one session only. They change when the program restarts; the provider then reports again. */
+  pids?: number[];
 }
 
 /** What the agents app cannot read for itself, for a session without a transcript. */
@@ -101,7 +136,7 @@ export interface OwnSession {
   /** First and last activity (ISO 8601 with a time zone). */
   startedAt: string;
   lastActiveAt: string;
-  /** Absent = not known. */
+  /** Absent = not known. Whether the session runs is `ProviderSession.live`'s to say, and its state wins. */
   state?: SessionLiveState;
   model?: string;
   effort?: string;
@@ -170,44 +205,6 @@ export function mergeUsageQuarters(known: readonly UsageQuarter[], reported: rea
   return [...byQuarter.values()].sort((a, b) => a.quarter - b.quarter);
 }
 
-class ReportError extends Error {}
-
-function fail(field: string, rule: string): never {
-  throw new ReportError(`"${field}" ${rule}`);
-}
-
-type Obj = Record<string, unknown>;
-
-function isObj(v: unknown): v is Obj {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function obj(v: unknown, field: string): Obj {
-  return isObj(v) ? v : fail(field, "must be an object");
-}
-
-/** No slashes, line breaks or surrounding blanks, at most 128 characters: the ids of agents and sessions everywhere in the kit. */
-const isId = (v: unknown): v is string => typeof v === "string" && /^[^\s/\\][^/\\\r\n]{0,127}$/.test(v) && v === v.trim();
-
-function id(v: unknown, field: string): string {
-  return isId(v) ? v : fail(field, "must be an id: 1 to 128 characters, no slashes, line breaks or surrounding blanks");
-}
-
-/** An id another app or Pomade made: kept as given. */
-function foreignId(v: unknown, field: string, what: string): string {
-  return typeof v === "string" && v.trim() !== "" ? v : fail(field, `must be ${what}`);
-}
-
-/** A name, label or title: trimmed. */
-function line(v: unknown, field: string): string {
-  if (typeof v !== "string") return fail(field, "must be a string");
-  const text = v.trim();
-  if (text === "") fail(field, "must not be empty");
-  if (/[\r\n]/.test(text)) fail(field, "must be one line");
-  if ([...text].length > REPORT_LABEL_MAX) fail(field, `must be at most ${REPORT_LABEL_MAX} characters`);
-  return text;
-}
-
 /** A message, cut to `REPORT_MESSAGE_MAX` characters and never inside one; a blank one is none. */
 function message(v: unknown, field: string): string | undefined {
   if (typeof v !== "string") return fail(field, "must be a string");
@@ -231,12 +228,8 @@ function time(v: unknown, field: string): string {
     : fail(field, 'must be an ISO 8601 time with its time zone, like "2026-03-02T09:30:00Z"');
 }
 
-function list(v: unknown, field: string): unknown[] {
-  return Array.isArray(v) ? v : fail(field, "must be a list");
-}
-
 /** `{ [key]: read(o[key]) }`, or `{}` when the field is absent (or read as none). */
-function optional<K extends string, T>(o: Obj, key: K, at: string, read: (v: unknown, field: string) => T | undefined): { [P in K]?: T } {
+function optional<K extends string, T>(o: Record<string, unknown>, key: K, at: string, read: (v: unknown, field: string) => T | undefined): { [P in K]?: T } {
   const value = o[key] === undefined ? undefined : read(o[key], at + key);
   return (value === undefined ? {} : { [key]: value }) as { [P in K]?: T };
 }
@@ -265,12 +258,23 @@ function task(v: unknown): SessionTask {
   return { id: id(o.id, "task.id"), label: line(o.label, "task.label"), ...optional(o, "title", "task.", line), closed: flag(o.closed, "task.closed") };
 }
 
-function place(v: unknown): SessionPlace {
-  const o = obj(v, "place");
-  if ((o.project === undefined) === (o.group === undefined)) fail("place", 'must have "project" or "group", exactly one');
-  return o.project !== undefined
-    ? { project: foreignId(o.project, "place.project", "a project id") }
-    : { group: foreignId(o.group, "place.group", "a group id") };
+/** One folder's name. */
+function folder(v: unknown, field: string): string {
+  return isId(v) && v !== "." && v !== ".." ? v : fail(field, 'must be the name of a folder under "Agents/": 1 to 128 characters, no slashes');
+}
+
+/** An unknown state counts as working, so nothing is taken from under it. "closed" is refused: a
+ *  session that ended has no `live`. */
+function live(v: unknown): LiveRun {
+  const o = obj(v, "live");
+  if (typeof o.state !== "string" || o.state === "" || o.state === "closed") {
+    fail("live.state", `must be one of ${LIVE_AGENT_STATES.join(", ")}; a session that does not run has no "live"`);
+  }
+  return {
+    state: LIVE_AGENT_STATES.find((known) => known === o.state) ?? "working",
+    ...optional(o, "cwd", "live.", (cwd, field) => (typeof cwd === "string" && cwd.startsWith("/") ? cwd : fail(field, "must be an absolute path"))),
+    ...optional(o, "pids", "live.", (pids, field) => (isPids(pids) ? [...pids] : fail(field, PIDS_RULE))),
+  };
 }
 
 function spend(v: unknown, at: string): ModelSpend {
@@ -350,18 +354,9 @@ function session(v: unknown): ProviderSession {
     place: place(v.place),
     ...startedBy,
     ...optional(v, "page", "", page),
+    ...optional(v, "live", "", live),
     ...optional(v, "own", "", own),
   };
-}
-
-/** `read()`, or the message of the rule its input breaks. */
-function attempt<T>(read: () => T): { ok: true; value: T } | { ok: false; message: string } {
-  try {
-    return { ok: true, value: read() };
-  } catch (err) {
-    if (err instanceof ReportError) return { ok: false, message: err.message };
-    throw err;
-  }
 }
 
 /** Check `provider.reportAgent` params: the agent with only `ProviderAgent`'s fields, its texts
@@ -375,6 +370,7 @@ export function checkReportAgentParams(params: unknown): { ok: true; value: Repo
       role: line(params.role, "role"),
       icon: icon(params.icon),
       ...optional(params, "settings", "", page),
+      ...optional(params, "folder", "", folder),
     };
   });
 }

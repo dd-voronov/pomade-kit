@@ -26,7 +26,13 @@ import {
   isJsonValue,
   parseAppCall,
   type ErrorPayload,
+  BACKEND_ONLY_METHODS,
   FRAME_ONLY_METHODS,
+  checkPowerHold,
+  checkWorkReport,
+  clientKindOf,
+  type ClientKind,
+  type WorkingAgent,
   isSocketSurface,
   HOST_API_VERSION,
   METHOD_CAPABILITY,
@@ -52,10 +58,17 @@ import {
   closePopups,
   arrangePopups,
   forgetPopups,
+  dropPopupItem,
+  needsBrowsers,
   popupsState,
   type PopupsModel,
   type PopupsState,
   type PopupMain,
+  type PopupView,
+  type AppPage,
+  type UpdateAppTabParams,
+  checkUpdateAppTab,
+  type LiveAgentState,
   panelShowIcon,
   panelShowNotFound,
   checkTabRoute,
@@ -107,6 +120,7 @@ import {
   dispatchProjects,
   dispatchReveal,
   dispatchSymlinks,
+  type BringTab,
   dispatchTabs,
   existingFile,
   listProjects,
@@ -121,6 +135,7 @@ import {
   type FakeWriteFailure,
 } from "./data.js";
 import { repoAt, reposInScope, scriptedRepos, type FakeGitReveal, type GitWatchState } from "./git.js";
+import { FakeBrowserModel, type FakeBrowserOptions, type FakeBrowsers } from "./browsers.js";
 import { DEFAULT_FAKE_ROSTER, FakeAgentTabs, type FakeAgentTabSeed, type FakeOpenedAgentTab, type FakeSentAgentText, type FakeSession } from "./agent-tabs.js";
 import { booleanParam, CallError, paramsObject, requestPath, requireAllowedTarget, stringParam } from "./params.js";
 import { controlPath, Workspace } from "./workspace.js";
@@ -193,6 +208,10 @@ export interface FakeHostOptions {
   workspaceRoot?: string;
   /** The person's "Web links open in" setting `tabs.openLink` follows. Default `"pomade"`, Pomade's own default. */
   webLinksOpenIn?: FakeWebLinksOpenIn;
+  /** The pages, places and kept sign-ins behind `browsers.*` (`fake.browsers`). `false`: a Pomade from before
+   *  browser pages — the calls are `unknown-method`, a popup's `browser` item is `invalid-params`, and nothing ever
+   *  arrives for the events. */
+  browsers?: FakeBrowserOptions | false;
 }
 
 /** Another app as `apps.call` reaches it in the fake host. */
@@ -221,6 +240,9 @@ function asFakeApp(app: FakeApi | FakeApp): FakeApp {
 export interface CallApiOptions {
   /** The calling app's id; default `"pomade"` (the platform). */
   from?: string;
+  /** The kind of client that calls. Default `"pomade"` for the platform, `"backend"` for another app;
+   *  `null` = a Pomade that does not say. */
+  client?: ClientKind | null;
   /** Default 5000 ms. */
   timeoutMs?: number;
 }
@@ -249,7 +271,8 @@ export interface FrameOptions {
   onOverlayOpen?: (overlay: FakeOpenedOverlay) => void;
   /** An overlay frame asked for a height (`overlay.resize`, as given): size it here, as Pomade does. */
   onOverlayResize?: (height: number) => void;
-  /** The frame starts hidden — a tab in the background, a panel not shown; `overlay.open` refuses a hidden frame. Default `false`. */
+  /** The frame starts hidden — a panel not shown, a window that cannot be seen; `overlay.open` refuses a hidden frame.
+   *  Default `false`. A frame of an app tab (`tabId`) needs none for a tab in the background: the fake host knows. */
   hidden?: boolean;
 }
 
@@ -314,11 +337,17 @@ export interface FakeAppTab {
   title?: string;
   /** The user renamed the tab (`fake.renameAppTab`): the app's titles no longer change it. */
   renamed?: boolean;
+  /** The state a keyed tab shows (`tabs.update`); absent when none. */
+  state?: LiveAgentState;
+  /** A keyed tab has something the person has not seen (`tabs.update`); absent when not. */
+  unread?: true;
+  /** A keyed tab is not counted in its project's unread number (`tabs.update`); absent when it is. */
+  quiet?: true;
 }
 
-/** What happened to an app tab: opened (and focused), focused, navigated to a new route, retitled, or closed. */
+/** What happened to an app tab: opened (and focused), focused, navigated to a new route, retitled, closed, or changed in its state, unread mark or `quiet` (`update`). */
 export interface FakeAppTabChange {
-  change: "open" | "focus" | "route" | "title" | "close";
+  change: "open" | "focus" | "route" | "title" | "update" | "close";
   tab: FakeAppTab;
 }
 
@@ -330,7 +359,8 @@ export interface FrameConnection {
   detach(): void;
   /** Navigate the frame's tab to `route`, as Pomade does for `tabs.openApp`: `route.changed` when it differs (after welcome), and `host.info` answers it. A frame of an app tab (`tabId`) navigates that tab and every frame showing it. */
   navigate(route: string): void;
-  /** Hide or show the frame, as Pomade does when the user switches tabs or panels. */
+  /** Hide or show the frame, as Pomade does when the user switches panels, or when its window cannot be seen. Which app
+   *  tab is in front is not told by this: `fake.focusAppTab`. */
   setHidden(hidden: boolean): void;
   /** An overlay frame opened for a shortcut: the height the shortcut declares (`AppShortcut.height`); absent otherwise. */
   readonly shortcutHeight?: number;
@@ -358,7 +388,10 @@ interface Frame {
   onClose: (() => void) | undefined;
   onOverlayOpen: ((overlay: FakeOpenedOverlay) => void) | undefined;
   onOverlayResize: ((height: number) => void) | undefined;
+  /** `FrameOptions.hidden`, `setHidden`: the frame itself is not shown. */
   hidden: boolean;
+  /** What the frame was last told of `visible`. */
+  visible: boolean;
   welcomed: boolean;
   /** The app tab the frame shows, if any. */
   tab: AppTabRecord | null;
@@ -382,6 +415,7 @@ const WORKSPACE_DEFAULT_METHODS: readonly string[] = [
   "tabs.openAttached",
   "tabs.openLink",
   "tabs.openApp",
+  "tabs.update",
   "agentTabs.launch",
   "agentTabs.resume",
 ];
@@ -441,6 +475,10 @@ export class FakeHost {
   private readonly projectSettings = new Map<string, Record<string, JsonValue>>();
   private readonly projectScopeFolders = new Map<string, string[]>();
   private active: ProjectRef;
+  /** Each project's active tab, when it is one of the app's: its id. */
+  private readonly activeTabs = new Map<string, string>();
+  /** A screen, this app's or another's, is in front of the project. */
+  private screenShown = false;
   private themeNow: Theme;
   private readonly frames = new Set<Frame>();
   private nextWatchId = 1;
@@ -461,6 +499,10 @@ export class FakeHost {
   readonly notices: NoticeParams[] = [];
   /** Per notice: the project it belongs to — the poster's (an app tab's frame: its tab's project; another frame: the active one then; a socket client: the Workspace). */
   private readonly noticeProjects: string[] = [];
+  /** What the backend reported last (`work.report`) and its hold (`power.hold`), each with the connection it lasts as long as. */
+  private work: { frame: Frame; agents: WorkingAgent[] } | null = null;
+  private hold: { frame: Frame; reason: string } | null = null;
+  private powerHoldRefused = false;
   /** Every open, focus and route change of the app's own tabs, in order. */
   readonly appTabChanges: FakeAppTabChange[] = [];
   private readonly appTabList: AppTabRecord[] = [];
@@ -472,11 +514,17 @@ export class FakeHost {
   private readonly appFolder: string;
   private nextRequestId = 1;
   private readonly agentTabModel: FakeAgentTabs;
+  private readonly browserModel: FakeBrowserModel;
+  /** Without browser pages, as an older Pomade (`FakeHostOptions.browsers: false`). */
+  private readonly withoutBrowsers: boolean;
+  /** The app's state folder (`POMADE_APP_STATE`), where `browsers.run` may save. Default `/fake/app-state/<id>`;
+   *  `serveFakeHost` sets the one it made. */
+  appState: string;
   private readonly requests = new Map<string, { frame: Frame; settle(outcome: { ok: true; value: JsonValue } | { ok: false; error: ErrorPayload }): void }>();
 
   constructor(options: FakeHostOptions = {}) {
     const parsed = parseManifest(
-      options.manifest ?? { id: "fake-app", name: "Fake app", version: "0.0.0", hostApi: HOST_API_VERSION, capabilities: [...CAPABILITIES] },
+      options.manifest ?? { id: "fake-app", name: "Fake app", version: "0.0.0", hostApi: HOST_API_VERSION, capabilities: [...CAPABILITIES], browsers: { command: "fake-app-browser" } },
     );
     if (!parsed.ok) throw new Error(`fake host: invalid manifest: ${parsed.errors.map((e) => e.message).join("; ")}`);
     this.manifest = parsed.manifest;
@@ -522,9 +570,9 @@ export class FakeHost {
         return { ...project };
       },
       activate: (id) => this.setActiveProject(id === WORKSPACE_PROJECT_ID ? null : id),
-      openApp: (projectId, params) => {
-        if (params.key !== undefined) this.openKeyedTab(projectId, params.key, params);
-        else this.openOwnTab(projectId, this.iconForRoute(params.route), params.route);
+      openApp: (projectId, params, bring) => {
+        if (params.key !== undefined) this.openKeyedTab(projectId, params.key, params, bring);
+        else this.openOwnTab(projectId, this.iconForRoute(params.route), params.route, bring);
       },
       tabKinds: parsed.manifest.tabKinds,
       openedTabs: this.openedTabs,
@@ -561,6 +609,28 @@ export class FakeHost {
       options.sessions ?? [],
       options.agentTabs ?? [],
     );
+    this.appState = `/fake/app-state/${parsed.manifest.id}`;
+    this.withoutBrowsers = options.browsers === false;
+    this.browserModel = new FakeBrowserModel(
+      {
+        appId: parsed.manifest.id,
+        command: parsed.manifest.browsers?.command ?? parsed.manifest.id,
+        filesRead: parsed.manifest.capabilities.includes("files.read"),
+        startId: this.startId,
+        workspace: this.workspace,
+        workspaceRoot: this.workspaceRoot,
+        appState: () => this.appState,
+        project: (id) => this.data.project(id),
+        emit: (changes) => this.emit(changes),
+        publish: (event, payload) => this.bus.publishTo(this.manifest.id, `browsers.${event}`, structuredClone(payload) as unknown as JsonValue),
+        backend: () => [...this.frames].some((f) => f.welcomed && f.target.surface === "backend"),
+        inFront: (projectId) => !this.screenShown && this.active.id === projectId,
+        activate: (projectId) => this.data.activate(projectId),
+        popupShows: (key) => [...this.popupModels].some(([frame, model]) => this.frames.has(frame) && frame.visible && showsBrowser(model, key)),
+        dropPopups: (key) => this.dropBrowserPopups(key),
+      },
+      options.browsers || {},
+    );
     for (const [key, value] of Object.entries(options.state ?? {})) {
       const bad = checkStateKey(key) ?? checkStateValue(value);
       if (bad) throw new Error(`fake host: invalid state ${JSON.stringify(key)}: ${bad}`);
@@ -594,6 +664,7 @@ export class FakeHost {
       onOverlayOpen: open.onOverlayOpen,
       onOverlayResize: open.onOverlayResize,
       hidden: open.hidden === true,
+      visible: false,
       welcomed: false,
       serving: false,
       tab,
@@ -603,6 +674,7 @@ export class FakeHost {
     };
     this.frames.add(frame);
     tab?.frames.add(frame);
+    frame.visible = this.canSee(frame);
     const connection: FrameConnection = {
       receive: (data) => {
         if (this.frames.has(frame)) this.handle(frame, data);
@@ -611,13 +683,16 @@ export class FakeHost {
         this.frames.delete(frame);
         frame.tab?.frames.delete(frame);
         this.dropRequests(frame);
+        this.dropWork(frame);
+        this.browserModel.connectionEnded(frame);
+        this.browserModel.look();
         frame.watches.clear();
         frame.gitWatches.clear();
         frame.bus?.close();
         frame.bus = null;
       },
       setHidden: (hidden) => {
-        frame.hidden = hidden;
+        this.setFrameHidden(frame, hidden);
       },
       navigate: (route) => {
         if (frame.tab) this.navigateTab(frame.tab, route);
@@ -719,12 +794,15 @@ export class FakeHost {
     this.refreshGitWatches();
   }
 
-  /** Switch the active project (`null` = Workspace); emits `project.changed` when it changes. */
+  /** Switch the active project (`null` = Workspace); emits `project.changed` when it changes. A screen in front is left. */
   setActiveProject(id: string | null): void {
     const next = this.findScope(id);
-    if (next.id === this.active.id) return;
-    this.active = next;
-    this.bus.publish("project.changed", { ...next });
+    this.leaveScreen();
+    if (next.id !== this.active.id) {
+      this.active = next;
+      this.bus.publish("project.changed", { ...next });
+    }
+    this.look();
   }
 
   /** Change Pomade's theme; emits `theme.changed` when it changes. */
@@ -801,6 +879,7 @@ export class FakeHost {
     if (this.active.id !== id) return;
     this.active = { ...WORKSPACE_SCOPE };
     this.bus.publish("project.changed", { ...WORKSPACE_SCOPE });
+    this.look();
   }
 
   /** `project.create` as Pomade serves it: the params (`checkProjectCreateParams`), then the folder on
@@ -910,10 +989,19 @@ export class FakeHost {
     if (!notice) throw new Error(`fake host: no notice #${index}`);
     const action = notice.action;
     if (!action) return;
+    if (action.kind === "openPage") return this.openOwnPage(action.page, this.noticeProjects[index]);
     const { kind, ...params } = action;
     const methods = { openFile: "tabs.openFile", openTerminal: "tabs.openTerminal", openAttached: "tabs.openAttached", openApp: "tabs.openApp" } as const;
     const method = methods[kind];
     dispatchTabs(this.data, method, { projectId: this.noticeProjects[index], ...params } as Record<string, unknown>);
+  }
+
+  /** Open a page of the app itself, a tab in `projectId` unless the page names its project. */
+  private openOwnPage(page: AppPage, projectId: string | undefined): void {
+    const checked = checkAppPageOf(page, this.manifest);
+    if (!checked.ok) throw asCallError(checked.error);
+    if ("screen" in checked.value) this.showScreen(checked.value.screen);
+    else dispatchTabs(this.data, "tabs.openApp", { projectId, ...checked.value.tab });
   }
 
   private dropNotice(index: number): void {
@@ -952,6 +1040,20 @@ export class FakeHost {
     tab.title = title;
     tab.renamed = true;
     this.tabChanged("title", tab);
+  }
+
+  /** The user picks one of the app's tabs: it comes in front with its project, and is read. */
+  focusAppTab(tabId: string): void {
+    const tab = this.appTab(tabId);
+    this.bringTab(tab, "front");
+    this.tabChanged("focus", tab);
+  }
+
+  /** The app's tab in front: the active tab of the active project, with no screen over it; `null` when there is none.
+   *  The fake host knows the app's own tabs only: a file or a terminal opened beside one leaves it in front. */
+  get appTabInFront(): FakeAppTab | null {
+    const tab = this.appTabList.find((t) => this.inFront(t));
+    return tab ? publicTab(tab) : null;
   }
 
   /** The user closes one of the app's tabs: it leaves `appTabs` and the frames showing it are closed (`onClose`). */
@@ -1053,6 +1155,21 @@ export class FakeHost {
     return [...names].sort();
   }
 
+  /** The agents the backend says are in the middle of work now (`work.report`); `[]` when it is gone. */
+  get workingAgents(): WorkingAgent[] {
+    return structuredClone(this.work?.agents ?? []);
+  }
+
+  /** The reason the app holds the Mac awake for (`power.hold`); `null` when it holds nothing. */
+  get powerHold(): string | null {
+    return this.hold?.reason ?? null;
+  }
+
+  /** The system refuses to hold the Mac awake (`true`) until set back: `power.hold` is `io-error`. A hold that is there stays. */
+  refusePowerHold(refuse: boolean): void {
+    this.powerHoldRefused = refuse;
+  }
+
   get activeProject(): ProjectRef {
     return { ...this.active };
   }
@@ -1070,6 +1187,11 @@ export class FakeHost {
   /** The app's state as stored, key → value (a snapshot; unset keys are absent). */
   get state(): Record<string, JsonValue> {
     return Object.fromEntries([...this.stateMap].map(([key, text]) => [key, JSON.parse(text) as JsonValue]));
+  }
+
+  /** The app's browser pages (`browsers.*`): the user around them, the places, the kept sign-ins. */
+  get browsers(): FakeBrowsers {
+    return this.browserModel;
   }
 
   // ── Protocol ─────────────────────────────────────────────────────────────
@@ -1109,7 +1231,15 @@ export class FakeHost {
     }
   }
 
+  /** A connection's session ended: what it reported and held ends with it. */
+  private dropWork(frame: Frame): void {
+    if (this.work?.frame === frame) this.work = null;
+    if (this.hold?.frame === frame) this.hold = null;
+  }
+
   private handshake(frame: Frame, appHostApi: number): void {
+    this.dropWork(frame);
+    this.browserModel.connectionEnded(frame);
     frame.watches.clear();
     frame.gitWatches.clear();
     frame.bus?.close();
@@ -1121,6 +1251,7 @@ export class FakeHost {
       return;
     }
     frame.welcomed = true;
+    if (frame.target.surface === "backend") this.browserModel.backendCame();
     // Every frame hears `project.changed` and `theme.changed` (its welcome carries the project and
     // the theme), subscribed or not; a socket client hears only what it subscribes to.
     frame.bus = this.bus.open(
@@ -1166,10 +1297,12 @@ export class FakeHost {
    *  reaches its server (`api.serve`): the backend when it serves, else the frame that called it last. Rejects with the broker's errors: `app-absent`
    *  when no frame serves, `app-not-responding` on timeout, or the frame's own error. */
   callApi(method: string, params: JsonValue = {}, options: CallApiOptions = {}): Promise<JsonValue> {
-    return this.route(options.from ?? PLATFORM_CLIENT_ID, method, params, options.timeoutMs ?? APP_CALL_TIMEOUT_MS);
+    const { from = PLATFORM_CLIENT_ID } = options;
+    const client = options.client === undefined ? (from === PLATFORM_CLIENT_ID ? "pomade" : "backend") : options.client;
+    return this.route({ from, client }, method, params, options.timeoutMs ?? APP_CALL_TIMEOUT_MS);
   }
 
-  private route(from: string, method: string, params: JsonValue, timeoutMs: number): Promise<JsonValue> {
+  private route({ from, client }: { from: string; client: ClientKind | null }, method: string, params: JsonValue, timeoutMs: number): Promise<JsonValue> {
     const id = this.manifest.id;
     if (!(this.manifest.api ?? []).includes(method)) return Promise.reject(asCallError(brokerErrors.unknownMethod(id, method)));
     // The backend when it serves, else the frame that called `api.serve` last (HOST-API §4 `apps`).
@@ -1190,7 +1323,7 @@ export class FakeHost {
           else reject(asCallError(outcome.error));
         },
       });
-      server.post({ channel: CHANNEL, type: "request", id: requestId, from, method, params: structuredClone(params) });
+      server.post({ channel: CHANNEL, type: "request", id: requestId, from, ...(client !== null ? { client } : {}), method, params: structuredClone(params) });
     });
   }
 
@@ -1204,12 +1337,13 @@ export class FakeHost {
   }
 
   /** `apps.call` from the app: its own API (served by a frame), or a scripted other app. */
-  private async callApp(params: Record<string, unknown>): Promise<JsonValue> {
+  private async callApp(frame: Frame, params: Record<string, unknown>): Promise<JsonValue> {
     const parsed = parseAppCall(params);
     if (!parsed.ok) throw asCallError(parsed.error);
     const { app, method, params: callParams, timeoutMs } = parsed.call;
     const own = this.manifest.id;
-    if (app === own) return this.route(own, method, callParams, timeoutMs);
+    const client = clientKindOf(frame.target.surface);
+    if (app === own) return this.route({ from: own, client }, method, callParams, timeoutMs);
     if (!(this.manifest.calls ?? []).includes(app)) throw asCallError(brokerErrors.notDeclared(own, app));
     const known = this.apps.get(app);
     if (!known || known.unavailable !== undefined) throw asCallError(brokerErrors.notInstalled(app));
@@ -1221,7 +1355,7 @@ export class FakeHost {
     const handler = Object.hasOwn(target, method) ? target[method] : undefined;
     if (!handler) throw asCallError(brokerErrors.unknownMethod(app, method));
     try {
-      const value = await handler(structuredClone(callParams), { from: own });
+      const value = await handler(structuredClone(callParams), { from: own, client });
       if (!isJsonValue(value)) throw asCallError(brokerErrors.notJson(app));
       return structuredClone(value);
     } catch (err) {
@@ -1244,7 +1378,7 @@ export class FakeHost {
     const { tabKinds, screens } = own ? this.manifest : (other ?? {});
     const checked = checkAppPageOf(parsed.page, { id: app, tabKinds, screens });
     if (!checked.ok) throw asCallError(checked.error);
-    if (frame.hidden) throw new CallError("invalid-params", "apps.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
+    if (!frame.visible) throw new CallError("invalid-params", "apps.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
     if ("tab" in checked.value) {
       const { projectId: named, ...rest } = checked.value.tab;
       const projectId = this.data.project(named ?? (inNoProject(frame.target.surface) ? WORKSPACE_PROJECT_ID : undefined)).id;
@@ -1257,32 +1391,48 @@ export class FakeHost {
     const { screen } = checked.value;
     this.openedPages.push({ app, page: { screen } });
     if (own) this.showScreen(screen);
-    else for (const f of this.frames) if (f.target.surface === "screen") f.hidden = true;
+    else this.bringScreen(() => false);
     return {};
   }
 
   /** One screen is in front: its frames are shown (at `route`), the app's other screen frames hidden. */
   private showScreen({ screen, key, route }: CheckedOpenScreenParams): void {
     this.screenOpens.push({ screen, ...(key !== undefined ? { key } : {}), ...(route !== undefined ? { route } : {}) });
-    for (const other of this.frames) {
-      if (other.target.surface !== "screen") continue;
-      const mine = other.target.screen === screen && other.target.key === key;
-      other.hidden = !mine;
-      if (mine && route !== undefined) this.navigateFrame(other, route);
-    }
+    const mine = ({ target }: Frame): boolean => target.screen === screen && target.key === key;
+    this.bringScreen(mine);
+    if (route === undefined) return;
+    for (const frame of this.frames) if (frame.target.surface === "screen" && mine(frame)) this.navigateFrame(frame, route);
+  }
+
+  /** A screen comes in front: of the app's screen frames only those of that screen show. */
+  private bringScreen(mine: (frame: Frame) => boolean): void {
+    this.screenShown = true;
+    for (const frame of this.frames) if (frame.target.surface === "screen") frame.hidden = !mine(frame);
+    this.look();
+  }
+
+  /** The project comes back in front of the screen shown, if any. `look` tells the frames. */
+  private leaveScreen(): void {
+    if (!this.screenShown) return;
+    this.screenShown = false;
+    for (const frame of this.frames) if (frame.target.surface === "screen") frame.hidden = true;
   }
 
   private dispatch(frame: Frame, call: IncomingCall): unknown {
     if (!frame.welcomed) throw new CallError("not-ready", "call before welcome");
     const { method } = call;
-    if (!isMethod(method)) throw new CallError("unknown-method", `no method ${JSON.stringify(method)} in Host API v${this.hostApi}`);
+    if (!isMethod(method) || (this.withoutBrowsers && needsBrowsers(method))) throw new CallError("unknown-method", `no method ${JSON.stringify(method)} in Host API v${this.hostApi}`);
     if (isSocketSurface(frame.target.surface) && FRAME_ONLY_METHODS.includes(method)) {
       throw new CallError("capability-denied", `${method} needs an app frame; a backend or a command cannot call it`);
+    }
+    if (frame.target.surface !== "backend" && BACKEND_ONLY_METHODS.includes(method)) {
+      throw new CallError("capability-denied", `${method} is for the app's backend; a frame or a command cannot call it`);
     }
     const capability = METHOD_CAPABILITY[method];
     if (capability && !(this.manifest.capabilities as readonly string[]).includes(capability)) {
       throw new CallError("capability-denied", `${method} needs the "${capability}" capability`);
     }
+    if (needsBrowsers(method) && !this.manifest.browsers) throw new CallError("capability-denied", NO_BROWSERS);
     // A socket client and a screen frame are in no project: where a call's project is optional, it is the Workspace scope.
     const scoped =
       inNoProject(frame.target.surface) && WORKSPACE_DEFAULT_METHODS.includes(method) ? withWorkspaceDefault(call.params) : call.params;
@@ -1296,6 +1446,7 @@ export class FakeHost {
           startId: this.startId,
           ...frame.target,
           skills: (this.manifest.skills ?? []).map((k) => ({ name: k.name, path: `${this.appFolder}/${k.path}` })),
+          ...(isSocketSurface(frame.target.surface) ? {} : { visible: frame.visible }),
         };
       case "project.getActive":
         return { ...this.active };
@@ -1344,6 +1495,22 @@ export class FakeHost {
         else this.groupRowCountMap.set(groupId, count);
         return {};
       }
+      case "work.report": {
+        const checked = checkWorkReport(params);
+        if (!checked.ok) throw new CallError("invalid-params", checked.message);
+        this.work = { frame, agents: checked.value.agents };
+        return {};
+      }
+      case "power.hold": {
+        const checked = checkPowerHold(params);
+        if (!checked.ok) throw new CallError("invalid-params", checked.message);
+        if (this.hold === null && this.powerHoldRefused) throw new CallError("io-error", "the system refused to keep the Mac awake");
+        this.hold = { frame, reason: checked.value.reason };
+        return {};
+      }
+      case "power.release":
+        this.hold = null;
+        return {};
       case "files.readFile":
       case "files.create":
       case "files.write":
@@ -1361,7 +1528,21 @@ export class FakeHost {
       case "tabs.openAttached":
       case "tabs.openLink":
       case "tabs.openApp":
-        return dispatchTabs(this.data, method, params);
+        return dispatchTabs(this.data, method, params, frame.tab?.projectId);
+      case "browsers.take":
+      case "browsers.useSignIn":
+        if (!frame.visible) throw new CallError("invalid-params", `${method} needs a visible frame: an active tab, the shown panel, the overlay or the shown screen`);
+        return this.browserModel.dispatch(frame, method, params, (key) => this.showBrowser(frame, key));
+      case "browsers.run":
+      case "browsers.request":
+      case "browsers.turn":
+      case "browsers.stop":
+      case "browsers.close":
+      case "browsers.heard":
+      case "browsers.list":
+      case "browsers.get":
+      case "tabs.openBrowser":
+        return this.browserModel.dispatch(frame, method, params, () => undefined);
       case "project.list":
       case "project.getSettings":
       case "project.setSettings":
@@ -1403,7 +1584,7 @@ export class FakeHost {
       }
       case "overlay.open": {
         if (frame.target.surface === "overlay") throw new CallError("invalid-params", "overlay.open is for a tab or a panel frame; an overlay is already open");
-        if (frame.hidden) throw new CallError("invalid-params", "overlay.open needs a visible frame: an active tab or the shown panel");
+        if (!frame.visible) throw new CallError("invalid-params", "overlay.open needs a visible frame: an active tab or the shown panel");
         const route = params.route === undefined ? "" : stringParam(params, "route");
         const heightProblem = params.height === undefined ? null : checkOverlayHeight(params.height);
         if (heightProblem) throw new CallError("invalid-params", heightProblem);
@@ -1428,18 +1609,21 @@ export class FakeHost {
         if (!shown) throw new CallError("not-found", panelShowNotFound(icon));
         if (route !== undefined) this.panelRoutes.set(shown.id, route);
         this.panelShows.push({ icon: shown.id, ...(route !== undefined ? { route } : {}) });
-        // The side panel shows one panel: this icon's frames are shown (at `route`), the app's other panel frames hidden.
+        // The side panel shows one panel, with no screen over it: this icon's frames are shown (at `route`), the app's
+        // other panel frames hidden.
+        this.leaveScreen();
         for (const other of this.frames) {
           if (other.target.surface !== "panel" || other.tab) continue;
           const mine = other.target.icon === shown.id;
-          other.hidden = !mine;
+          this.setFrameHidden(other, !mine);
           if (mine && route !== undefined) this.navigateFrame(other, route);
         }
+        this.look();
         return {};
       }
       case "pictures.show": {
         if (frame.target.surface === "overlay") throw new CallError("invalid-params", "pictures.show is for a tab or a panel frame");
-        if (frame.hidden) throw new CallError("invalid-params", "pictures.show needs a visible frame: an active tab or the shown panel");
+        if (!frame.visible) throw new CallError("invalid-params", "pictures.show needs a visible frame: an active tab or the shown panel");
         const checked = checkShowPictures(params);
         if (!checked.ok) throw new CallError(checked.error.code, checked.error.message);
         for (const path of checked.value.paths) {
@@ -1477,6 +1661,12 @@ export class FakeHost {
             this.tabChanged("title", tab);
           }
         }
+        return {};
+      }
+      case "tabs.update": {
+        const checked = checkUpdateAppTab(params);
+        if (!checked.ok) throw new CallError("invalid-params", checked.message);
+        this.updateTab(this.data.project(checked.value.projectId ?? frame.tab?.projectId).id, checked.value);
         return {};
       }
       case "tabs.close": {
@@ -1569,7 +1759,7 @@ export class FakeHost {
         return { subscribed: this.bus.count(`${this.manifest.id}:${p.name}`) > 0 };
       }
       case "apps.call":
-        return this.callApp(params);
+        return this.callApp(frame, params);
       case "apps.open":
         return this.openPage(frame, params);
       case "agents.liveIn":
@@ -1585,7 +1775,7 @@ export class FakeHost {
       case "agentTabs.interrupt":
         return this.agentTabModel.dispatch(method, scoped);
       case "screen.open": {
-        if (frame.hidden) throw new CallError("invalid-params", "screen.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
+        if (!frame.visible) throw new CallError("invalid-params", "screen.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
         const checked = checkOpenScreenParams(params, this.manifest.screens);
         if (!checked.ok) throw new CallError(checked.code, checked.message);
         this.showScreen(checked.value);
@@ -1599,8 +1789,13 @@ export class FakeHost {
         return this.servePopups(frame, method, params);
       case "screen.close":
         if (frame.target.surface !== "screen") throw new CallError("invalid-params", "screen.close is only for a screen frame");
-        // After the result is posted, like Pomade: the frame hears its answer, then goes away.
-        if (frame.onClose) setTimeout(frame.onClose, 0);
+        // After the result is posted, like Pomade: the frame hears its answer, then goes away; the project comes back
+        // when it was in front.
+        setTimeout(() => {
+          if (frame.visible) this.leaveScreen();
+          this.look();
+          frame.onClose?.();
+        }, 0);
         return {};
       case "api.serve": {
         const methods = this.manifest.api ?? [];
@@ -1620,8 +1815,8 @@ export class FakeHost {
 
   /** Open or focus the app's tab for `icon` in `projectId`, as Pomade's tab strip does: an open tab
    *  is navigated to `route` when given (`tabs.openApp`; a strip icon click gives none — a plain
-   *  focus); the project becomes active. */
-  private openOwnTab(projectId: string, icon: string | undefined, route: string | undefined): AppTabRecord {
+   *  focus); the tab and its project come in front as far as `bring` says. */
+  private openOwnTab(projectId: string, icon: string | undefined, route: string | undefined, bring: BringTab = "front"): AppTabRecord {
     let tab = this.appTabList.find((t) => t.projectId === projectId && t.key === undefined && t.icon === icon);
     const changes: FakeAppTabChange["change"][] = [];
     if (tab) {
@@ -1629,7 +1824,7 @@ export class FakeHost {
         tab.route = route;
         changes.push("route");
       }
-      changes.push("focus");
+      if (bring !== "background") changes.push("focus");
     } else {
       const iconRoute = icon === undefined ? undefined : this.strip.find((s) => s.id === icon)?.route;
       tab = {
@@ -1642,7 +1837,7 @@ export class FakeHost {
       this.appTabList.push(tab);
       changes.push("open");
     }
-    this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    this.bringTab(tab, bring);
     for (const change of changes) {
       if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
       this.tabChanged(change, tab);
@@ -1652,8 +1847,8 @@ export class FakeHost {
 
   /** Open or focus the app's keyed tab for `key` in `projectId`, as Pomade does: a new one at `route`, titled
    *  `title`, else its kind's title, else the app's name; an open one navigated to `route` and retitled to
-   *  `title` (unless the user renamed it). The project becomes active. */
-  private openKeyedTab(projectId: string, key: string, params: CheckedOpenAppParams): AppTabRecord {
+   *  `title` (unless the user renamed it). The tab and its project come in front as far as `bring` says. */
+  private openKeyedTab(projectId: string, key: string, params: CheckedOpenAppParams, bring: BringTab): AppTabRecord {
     let tab = this.appTabList.find((t) => t.projectId === projectId && t.key === key);
     const changes: FakeAppTabChange["change"][] = [];
     if (tab) {
@@ -1666,7 +1861,7 @@ export class FakeHost {
         tab.appTitled = true;
         changes.push("title");
       }
-      changes.push("focus");
+      if (bring !== "background") changes.push("focus");
     } else {
       const kind = params.kind === undefined ? undefined : this.manifest.tabKinds?.[params.kind];
       tab = {
@@ -1682,12 +1877,50 @@ export class FakeHost {
       this.appTabList.push(tab);
       changes.push("open");
     }
-    this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    this.bringTab(tab, bring);
     for (const change of changes) {
       if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
       this.tabChanged(change, tab);
     }
     return tab;
+  }
+
+  /** The tab comes in front as far as `bring` says. In a project that is not in front and has no active tab, one in the
+   *  background becomes the active one there. */
+  private bringTab(tab: AppTabRecord, bring: BringTab): void {
+    const { projectId, tabId } = tab;
+    if (bring !== "background" || (projectId !== this.active.id && !this.activeTabs.has(projectId))) {
+      this.activeTabs.set(projectId, tabId);
+      this.browserModel.tabLeftFront(projectId);
+    }
+    // The change that brings it in front says that it is read.
+    if (bring === "front" || this.inFront(tab)) delete tab.unread;
+    if (bring === "front") this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    else this.look();
+  }
+
+  private inFront(tab: AppTabRecord): boolean {
+    return !this.screenShown && tab.projectId === this.active.id && this.activeTabs.get(tab.projectId) === tab.tabId;
+  }
+
+  /** `tabs.update`: the keyed tab's title, state, unread mark and `quiet`, each only when given. The tab in front is
+   *  never unread, whether a frame shows it or not. */
+  private updateTab(projectId: string, { key, title, state, unread, quiet }: UpdateAppTabParams): void {
+    const tab = this.appTabList.find((t) => t.projectId === projectId && t.key === key);
+    if (!tab) throw new CallError("not-found", `No open tab with key ${JSON.stringify(key)} in project ${JSON.stringify(projectId)}`);
+    const before = JSON.stringify([tab.state, tab.unread, tab.quiet]);
+    if (state === null) delete tab.state;
+    else if (state !== undefined) tab.state = state;
+    if (unread === false) delete tab.unread;
+    else if (unread === true && !this.inFront(tab)) tab.unread = true;
+    if (quiet === false) delete tab.quiet;
+    else if (quiet === true) tab.quiet = true;
+    if (title !== undefined && !tab.renamed && tab.title !== title) {
+      tab.title = title;
+      tab.appTitled = true;
+      this.tabChanged("title", tab);
+    }
+    if (JSON.stringify([tab.state, tab.unread, tab.quiet]) !== before) this.tabChanged("update", tab);
   }
 
   private appTab(tabId: string): AppTabRecord {
@@ -1698,7 +1931,13 @@ export class FakeHost {
 
   private closeTab(tab: AppTabRecord): void {
     this.appTabList.splice(this.appTabList.indexOf(tab), 1);
+    if (this.activeTabs.get(tab.projectId) === tab.tabId) {
+      const next = this.appTabList.filter((t) => t.projectId === tab.projectId).at(-1);
+      if (next) this.activeTabs.set(next.projectId, next.tabId);
+      else this.activeTabs.delete(tab.projectId);
+    }
     this.tabChanged("close", tab);
+    this.look();
     for (const frame of [...tab.frames]) frame.onClose?.();
   }
 
@@ -1734,6 +1973,17 @@ export class FakeHost {
     this.setPopups(frame, closePopups(this.popupModels.get(frame) ?? emptyPopups(), item ? { item } : {}));
   }
 
+  /** The user clicks "Open in project" in the header of the view `viewKey`, over the screen frame with `key`: its
+   *  `page` opens, a tab without a project in the Workspace scope. Throws when that view does not show or has no page. */
+  openPopupPage(viewKey: string, key?: string): void {
+    const state = this.popupsOf(this.screenFrame(key));
+    const shows = state.views.some((v) => v.key === viewKey);
+    const view = [state.main, ...state.beside].find((i): i is PopupView => i?.kind === "view" && i.key === viewKey);
+    if (!shows || !view) throw new Error(`fake host: no view ${JSON.stringify(viewKey)} shows`);
+    if (!view.page) throw new Error(`fake host: the view ${JSON.stringify(viewKey)} has no page to open`);
+    this.openOwnPage(view.page, WORKSPACE_PROJECT_ID);
+  }
+
   private screenFrame(key: string | undefined): Frame {
     const frame = [...this.frames].find((f) => f.target.surface === "screen" && f.target.key === key);
     if (!frame) throw new Error(`No screen frame${key === undefined ? "" : ` with key ${JSON.stringify(key)}`} is attached`);
@@ -1751,8 +2001,28 @@ export class FakeHost {
     const state = this.popupsOf(frame);
     if (model !== before) {
       setTimeout(() => frame.post({ channel: CHANNEL, type: "event", name: "popups.changed", payload: state }), 0);
+      this.browserModel.look();
     }
     return state;
+  }
+
+  /** The page of a browser in front of the user: over a screen beside the main popup, or as the main one; from any
+   *  other frame as a tab. */
+  private showBrowser(frame: Frame, key: string): void {
+    if (frame.target.surface !== "screen") return this.browserModel.showTab(key, true);
+    const model = this.popupModels.get(frame) ?? emptyPopups();
+    const item = { kind: "browser", key } as const;
+    const isMain = model.main === null || (model.main.kind === "browser" && model.main.key === key);
+    const next = openPopups(model, isMain ? { main: item } : { beside: item });
+    if (next.ok) this.setPopups(frame, next.model);
+  }
+
+  private dropBrowserPopups(key: string): void {
+    for (const [frame, model] of [...this.popupModels]) {
+      const holds = (i: PopupMain | null): boolean => i?.kind === "browser" && i.key === key;
+      const kept = [...model.kept].some(([main, { beside }]) => main === `browser:${key}` || beside.some(holds));
+      if (kept || holds(model.main) || model.beside.some(holds)) this.setPopups(frame, dropPopupItem(model, { kind: "browser", key }));
+    }
   }
 
   private servePopups(frame: Frame, method: "popups.get" | "popups.open" | "popups.close" | "popups.arrange" | "popups.forget", params: unknown): PopupsState {
@@ -1772,6 +2042,10 @@ export class FakeHost {
             throw new CallError("not-found", `No terminal tab ${JSON.stringify(item.tabId)}`);
           }
           if (item?.kind === "file") existingFile(this.data, item.path);
+          if (item?.kind === "browser") {
+            if (this.withoutBrowsers) throw new CallError("invalid-params", 'A popup\'s "kind" must be "card", "terminal", "file" or "view"');
+            if (!this.manifest.browsers) throw new CallError("capability-denied", NO_BROWSERS);
+          }
         }
         const next = openPopups(model, p.value);
         if (!next.ok) return refuse(next);
@@ -1803,6 +2077,35 @@ export class FakeHost {
     const ids = Object.keys(this.manifest.screens ?? {});
     const id = screen !== undefined && ids.includes(screen) ? screen : ids[0];
     return { surface: "screen", route: "", ...(id !== undefined ? { screen: id } : {}), ...(key !== undefined ? { key } : {}) };
+  }
+
+  private setFrameHidden(frame: Frame, hidden: boolean): void {
+    frame.hidden = hidden;
+    this.look();
+  }
+
+  /** Whether the person can see the frame: it shows, no screen is over a tab or a panel, and its app tab is in front. */
+  private canSee(frame: Frame): boolean {
+    if (frame.hidden) return false;
+    if (frame.tab) return this.inFront(frame.tab);
+    const { surface } = frame.target;
+    return !(this.screenShown && (surface === "tab" || surface === "panel"));
+  }
+
+  /** What is in front may have changed: each frame whose `visible` did hears `visibility.changed` (after its welcome),
+   *  and the tab in front is read. */
+  private look(): void {
+    for (const frame of this.frames) {
+      const visible = this.canSee(frame);
+      if (frame.visible === visible) continue;
+      frame.visible = visible;
+      if (frame.welcomed) frame.post({ channel: CHANNEL, type: "event", name: "visibility.changed", payload: { visible } });
+    }
+    this.browserModel.look();
+    const tab = this.appTabList.find((t) => t.unread && this.inFront(t));
+    if (!tab) return;
+    delete tab.unread;
+    this.tabChanged("update", tab);
   }
 
   private navigateFrame(frame: Frame, route: string): void {
@@ -1881,6 +2184,15 @@ export function createFakeHost(options?: FakeHostOptions): FakeHost {
   return new FakeHost(options);
 }
 
+const NO_BROWSERS = 'The manifest declares no "browsers"';
+
+/** Whether the browser page of `key` is what the user sees of these popups. */
+function showsBrowser(model: PopupsModel, key: string): boolean {
+  const { main, expanded } = model;
+  const beside = model.beside[model.open];
+  return (main?.kind === "browser" && main.key === key && expanded !== "beside") || (beside?.kind === "browser" && beside.key === key && expanded !== "main");
+}
+
 /** A socket client and a screen frame belong to no project: a call that names none acts in the Workspace scope. */
 function inNoProject(surface: Surface): boolean {
   return isSocketSurface(surface) || surface === "screen";
@@ -1905,6 +2217,9 @@ function publicTab(tab: AppTabRecord): FakeAppTab {
     ...(tab.kind !== undefined ? { kind: tab.kind } : {}),
     ...(tab.title !== undefined ? { title: tab.title } : {}),
     ...(tab.renamed ? { renamed: true } : {}),
+    ...(tab.state !== undefined ? { state: tab.state } : {}),
+    ...(tab.unread ? { unread: true } : {}),
+    ...(tab.quiet ? { quiet: true } : {}),
   };
 }
 

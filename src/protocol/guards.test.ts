@@ -265,6 +265,12 @@ describe("parseHostMessage", () => {
     expect(parseHostMessage({ channel: "pomade", type: "event", name: "state.changed", payload: { key: "k", value: new Date(0) } })).toBeNull();
   });
 
+  it("visibility.changed says whether the frame is in front", () => {
+    const event = { channel: "pomade", type: "event", name: "visibility.changed", payload: { visible: false } };
+    expect(parseHostMessage({ ...event, payload: { visible: false, x: 1 } })).toStrictEqual(event);
+    for (const payload of [null, {}, { visible: "no" }]) expect(parseHostMessage({ ...event, payload })).toBeNull();
+  });
+
   it("request carries the caller, the method and JSON params", () => {
     const req = { channel: "pomade", type: "request", id: "q1", from: "pomade-runner", method: "sessions.last", params: { cwd: "/x" } };
     expect(parseHostMessage({ ...req, extra: 1 })).toEqual(req);
@@ -302,6 +308,7 @@ describe("METHOD_CAPABILITY", () => {
       "tabs.openFile": "tabs.open",
       "tabs.openTerminal": "tabs.open",
       "tabs.openAttached": "tabs.open",
+      "tabs.openBrowser": "tabs.open",
       "tabs.openLink": "tabs.open",
       "project.list": "project.read",
       "project.getSettings": "project.read",
@@ -323,6 +330,7 @@ describe("METHOD_CAPABILITY", () => {
       "tabs.openApp": null,
       "tabs.setRoute": null,
       "tabs.setTitle": null,
+      "tabs.update": null,
       "tabs.close": null,
       "overlay.open": null,
       "overlay.resize": null,
@@ -341,6 +349,16 @@ describe("METHOD_CAPABILITY", () => {
       "notices.withdraw": null,
       "apps.call": null,
       "apps.open": "tabs.open",
+      "browsers.run": null,
+      "browsers.request": null,
+      "browsers.turn": null,
+      "browsers.stop": null,
+      "browsers.close": null,
+      "browsers.heard": null,
+      "browsers.list": null,
+      "browsers.get": null,
+      "browsers.take": null,
+      "browsers.useSignIn": null,
       "api.serve": null,
       "agents.liveIn": "platform",
       "agentTabs.list": "agentTabs.read",
@@ -354,6 +372,9 @@ describe("METHOD_CAPABILITY", () => {
       "screen.open": null,
       "screen.close": null,
       "groupRow.setCount": null,
+      "work.report": null,
+      "power.hold": null,
+      "power.release": null,
       "popups.get": null,
       "popups.open": "tabs.open",
       "popups.close": null,

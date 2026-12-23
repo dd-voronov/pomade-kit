@@ -5,7 +5,9 @@ import {
   checkReportAgentParams,
   checkReportSessionsParams,
   checkReportSessionsResult,
+  checkSubscribe,
   mergeUsageQuarters,
+  PROVIDER_READY_EVENT,
   PROVIDER_REPORT_AGENT_METHOD,
   PROVIDER_REPORT_SESSIONS_METHOD,
   REPORT_LABEL_MAX,
@@ -21,6 +23,7 @@ import {
 } from "./index.js";
 
 const ID_RULE = "must be an id: 1 to 128 characters, no slashes, line breaks or surrounding blanks";
+const FOLDER_RULE = '"folder" must be the name of a folder under "Agents/": 1 to 128 characters, no slashes';
 const COUNT_RULE = "must be a whole number, 0 or more";
 const TIME_RULE = 'must be an ISO 8601 time with its time zone, like "2026-03-02T09:30:00Z"';
 const COST_RULE = "must be a number, 0 or more, or null when it is not known";
@@ -58,6 +61,7 @@ const full: ProviderSession = {
   place: { project: "__workspace__" },
   startedBy: "s1",
   page: { screen: { screen: "bridge", key: "g-tools", route: "card/3" } },
+  live: { state: "needs-you", cwd: "/ws/Projects/alpha", pids: [412, 977] },
   own: fullOwn,
 };
 
@@ -76,6 +80,8 @@ describe("names and limits", () => {
   it("the methods are broker method names", () => {
     expect([PROVIDER_REPORT_AGENT_METHOD, PROVIDER_REPORT_SESSIONS_METHOD]).toEqual(["provider.reportAgent", "provider.reportSessions"]);
     for (const m of [PROVIDER_REPORT_AGENT_METHOD, PROVIDER_REPORT_SESSIONS_METHOD]) expect(m).toMatch(API_METHOD_RE);
+    expect(PROVIDER_READY_EVENT).toBe("pomade-agents:provider.ready");
+    expect(checkSubscribe({ publish: [], subscribe: [PROVIDER_READY_EVENT] }, { name: PROVIDER_READY_EVENT })).toMatchObject({ ok: true });
   });
   it("the limits", () => {
     expect([REPORT_SESSIONS_MAX, AGENT_ICON_MAX_BYTES, REPORT_LABEL_MAX, REPORT_MESSAGE_MAX, USAGE_QUARTER_MS]).toEqual([200, 16384, 200, 16384, 900000]);
@@ -83,11 +89,12 @@ describe("names and limits", () => {
 });
 
 describe("checkReportAgentParams", () => {
-  it("takes an agent without and with a settings page", () => {
+  it("takes an agent without and with a settings page and a folder of its own", () => {
     expect(checkReportAgentParams(agent)).toEqual({ ok: true, value: agent });
     const settings = { tab: { route: "settings" } };
     expect(checkReportAgentParams({ ...agent, settings })).toEqual({ ok: true, value: { ...agent, settings } });
-    const r = checkReportAgentParams({ ...agent, settings: undefined });
+    expect(checkReportAgentParams({ ...agent, folder: "Harbor-agent" })).toEqual({ ok: true, value: { ...agent, folder: "Harbor-agent" } });
+    const r = checkReportAgentParams({ ...agent, settings: undefined, folder: undefined });
     expect(r.ok && Object.keys(r.value)).toEqual(["id", "name", "role", "icon"]);
   });
 
@@ -125,6 +132,9 @@ describe("checkReportAgentParams", () => {
     ["an icon with an XML header", { ...agent, icon: `<?xml version="1.0"?>${SVG}` }, '"icon" must be SVG text that starts with "<svg"'],
     ["another element", { ...agent, icon: "<svgx/>" }, '"icon" must be SVG text that starts with "<svg"'],
     ["a settings string", { ...agent, settings: "settings" }, '"settings": a page must be an object'],
+    ["a folder with its parent", { ...agent, folder: "Agents/Harbor-agent" }, FOLDER_RULE],
+    ["a folder that is its parent", { ...agent, folder: ".." }, FOLDER_RULE],
+    ["an empty folder", { ...agent, folder: "" }, FOLDER_RULE],
     ["settings null", { ...agent, settings: null }, '"settings": a page must be an object'],
   ])("refuses %s", (_what, params, message) => {
     expect(checkReportAgentParams(params)).toEqual({ ok: false, message });
@@ -189,7 +199,7 @@ describe("checkReportSessionsParams: a session", () => {
 
   it("optional fields that are undefined stay absent", () => {
     const blank = Object.fromEntries(["state", "model", "effort", "account", "agent", "context", "firstMessage", "lastMessage"].map((k) => [k, undefined]));
-    expect(check({ ...minimal, task: undefined, startedBy: undefined, page: undefined, own: undefined })).toStrictEqual(minimal);
+    expect(check({ ...minimal, task: undefined, startedBy: undefined, page: undefined, live: undefined, own: undefined })).toStrictEqual(minimal);
     expect(checkOwn(blank)).toStrictEqual({ ...minimal, own });
     expect(check({ ...minimal, place: { project: undefined, group: "g-tools" } })).toStrictEqual(minimal);
   });
@@ -204,6 +214,7 @@ describe("checkReportSessionsParams: a session", () => {
         task: { ...full.task, ...x },
         place: { ...full.place, ...x },
         page: { screen: { screen: "bridge", key: "g-tools", route: "card/3", ...x }, ...x },
+        live: { ...full.live, ...x },
         own: {
           ...fullOwn,
           ...x,
@@ -250,6 +261,40 @@ describe("checkReportSessionsParams: a session", () => {
     ["own a flag", { own: true }, '"own" must be an object'],
   ])("refuses %s", (_what, change, message) => {
     expect(check({ ...minimal, ...change })).toBe(message);
+  });
+});
+
+describe("checkReportSessionsParams: a session that runs now", () => {
+  const checkLive = (live: unknown) => check({ ...minimal, live });
+
+  it("is live with a transcript and without one; its folder and processes are optional", () => {
+    for (const state of ["working", "needs-you", "idle"] as const) {
+      expect(checkLive({ state })).toStrictEqual({ ...minimal, live: { state } });
+      expect(check({ ...minimal, live: { state }, own })).toStrictEqual({ ...minimal, live: { state }, own });
+    }
+    expect(checkLive({ state: "idle", cwd: undefined, pids: undefined })).toStrictEqual({ ...minimal, live: { state: "idle" } });
+    expect(checkLive({ state: "working", cwd: "/ws/a", pids: [2] })).toStrictEqual({ ...minimal, live: { state: "working", cwd: "/ws/a", pids: [2] } });
+  });
+
+  it("reads a state it does not know as working", () => {
+    expect(checkLive({ state: "compacting", cwd: "/ws/a" })).toStrictEqual({ ...minimal, live: { state: "working", cwd: "/ws/a" } });
+  });
+
+  const STATE = '"live.state" must be one of working, needs-you, idle; a session that does not run has no "live"';
+  const PIDS = '"live.pids" must be a list of process ids, whole numbers above 1';
+  it.each<[string, unknown, string]>([
+    ["null", null, '"live" must be an object'],
+    ["a flag", true, '"live" must be an object'],
+    ["no state", {}, STATE],
+    ["a closed session", { state: "closed" }, STATE],
+    ["a state that is no word", { state: 1 }, STATE],
+    ["a relative folder", { state: "idle", cwd: "Projects/alpha" }, '"live.cwd" must be an absolute path'],
+    ["a folder null", { state: "idle", cwd: null }, '"live.cwd" must be an absolute path'],
+    ["one process", { state: "idle", pids: 412 }, PIDS],
+    ["process 1, everyone's ancestor", { state: "idle", pids: [412, 1] }, PIDS],
+    ["half a process", { state: "idle", pids: [2.5] }, PIDS],
+  ])("refuses %s", (_what, live, message) => {
+    expect(checkLive(live)).toBe(message);
   });
 });
 

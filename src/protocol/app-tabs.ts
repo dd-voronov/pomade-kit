@@ -1,7 +1,8 @@
-// An app's own tabs (Host API §4 "Own tab"): the rules for `tabs.openApp`'s params, keyed tabs and
-// `tabs.setTitle`, `tabs.setRoute`. Pure; Pomade and the fake host both check calls with these.
+// An app's own tabs (Host API §4 "Own tab"): the rules for `tabs.openApp`'s params, keyed tabs,
+// `tabs.setTitle`, `tabs.setRoute` and `tabs.update`. Pure; Pomade and the fake host both check calls with these.
 
-import type { AppTabKind, OpenAppParams } from "./types.js";
+import { LIVE_AGENT_STATES } from "./agent-sessions.js";
+import type { AppTabKind, OpenAppParams, UpdateAppTabParams } from "./types.js";
 
 /** A keyed tab's key: one per (app, key, project). */
 export const APP_TAB_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -49,6 +50,7 @@ export function checkOpenAppShape(params: unknown): OpenAppCheck {
     if (typeof o.kind !== "string") return { ok: false, message: '"kind" must be a tab kind id' };
     if (o.key === undefined) return { ok: false, message: '"kind" needs "key": only a keyed tab has a kind' };
   }
+  if (o.background !== undefined && typeof o.background !== "boolean") return { ok: false, message: '"background" must be true or false' };
   return {
     ok: true,
     value: {
@@ -57,6 +59,33 @@ export function checkOpenAppShape(params: unknown): OpenAppCheck {
       ...(o.key !== undefined ? { key: o.key as string } : {}),
       ...(o.title !== undefined ? { title: (o.title as string).trim() } : {}),
       ...(o.kind !== undefined ? { kind: o.kind as string } : {}),
+      ...(o.background === true ? { background: true } : {}),
+    },
+  };
+}
+
+/** Check `tabs.update` params: the title trimmed, unknown keys dropped, absent fields left out, or why they are
+ *  `invalid-params`. Whether the tab is open is the host's to check (`not-found`). */
+export function checkUpdateAppTab(params: unknown): { ok: true; value: UpdateAppTabParams } | { ok: false; message: string } {
+  if (typeof params !== "object" || params === null || Array.isArray(params)) return { ok: false, message: "params must be an object" };
+  const { key, projectId, title, state, unread, quiet } = params as Record<string, unknown>;
+  if (typeof key !== "string" || !APP_TAB_KEY_RE.test(key)) return { ok: false, message: `"key" must match ${APP_TAB_KEY_RE.source}` };
+  if (projectId !== undefined && typeof projectId !== "string") return { ok: false, message: '"projectId" must be a project id' };
+  const badTitle = title === undefined ? null : checkTabTitle(title);
+  if (badTitle) return { ok: false, message: badTitle };
+  const known = state === null ? null : LIVE_AGENT_STATES.find((s) => s === state);
+  if (state !== undefined && known === undefined) return { ok: false, message: `"state" must be one of ${LIVE_AGENT_STATES.join(", ")}, or null` };
+  if (unread !== undefined && typeof unread !== "boolean") return { ok: false, message: '"unread" must be true or false' };
+  if (quiet !== undefined && typeof quiet !== "boolean") return { ok: false, message: '"quiet" must be true or false' };
+  return {
+    ok: true,
+    value: {
+      key,
+      ...(projectId !== undefined ? { projectId } : {}),
+      ...(title !== undefined ? { title: (title as string).trim() } : {}),
+      ...(known !== undefined ? { state: known } : {}),
+      ...(unread !== undefined ? { unread } : {}),
+      ...(quiet !== undefined ? { quiet } : {}),
     },
   };
 }

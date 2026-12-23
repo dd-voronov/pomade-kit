@@ -3,6 +3,7 @@
 import {
   CHANNEL,
   parseHostMessage,
+  type ClientKind,
   type ErrorCode,
   type FileChange,
   type HostInfo,
@@ -31,11 +32,14 @@ import {
   type ShowPanelParams,
   type OpenScreenParams,
   type SetGroupRowCountParams,
+  type WorkReportParams,
+  type PowerHoldParams,
   type OpenPopupsParams,
   type ClosePopupsParams,
   type ArrangePopupsParams,
   type ForgetPopupsParams,
   type PopupsState,
+  type UpdateAppTabParams,
   type ReadFileParams,
   type ReadFileResult,
   type RemoveFieldParams,
@@ -76,6 +80,17 @@ import {
   type ApiServeResult,
   type RequestMessage,
   type AgentsLiveInResult,
+  type BrowserAnswer,
+  type BrowserFact,
+  type BrowserHandle,
+  type BrowsersListResult,
+  type BrowsersRequestParams,
+  type BrowsersRequestResult,
+  type BrowsersRunParams,
+  type BrowsersTakeResult,
+  type BrowsersUseSignInParams,
+  type BrowsersUseSignInResult,
+  type OpenBrowserTabParams,
   type AgentTabInfo,
   type AgentTabsCloseOptions,
   type AgentTabsCloseParams,
@@ -134,9 +149,17 @@ export interface Welcome extends FrameTarget {
 }
 
 /** Serves one API method: `params` as the caller sent them; `from` is the calling app's id
- *  (`"pomade"` for the platform). Return plain JSON; throw `HostError` for a protocol error code
- *  (anything else answers `app-error`). */
-export type ApiHandler = (params: JsonValue, context: { from: string }) => JsonValue | Promise<JsonValue>;
+ *  (`"pomade"` for the platform), `client` the kind of client that called. Return plain JSON; throw
+ *  `HostError` for a protocol error code (anything else answers `app-error`). */
+export type ApiHandler = (params: JsonValue, context: ApiCaller) => JsonValue | Promise<JsonValue>;
+
+/** Who called an API method, as Pomade says it: nothing here comes from the caller. */
+export interface ApiCaller {
+  /** The calling app's id; `"pomade"` for the platform. */
+  from: string;
+  /** Absent = a Pomade that does not say: never take that for a frame. */
+  client?: ClientKind;
+}
 
 export interface AppCallOptions {
   /** How long to wait for the answer: 100–60000 ms, default 5000; then `app-not-responding`. */
@@ -247,6 +270,21 @@ export interface HostClient {
      *  group is `not-found`, a sub-group `invalid-params`. */
     setCount(params: SetGroupRowCountParams): Promise<void>;
   };
+  /** Only from the backend, as is `power`: a frame's or a command's call is `capability-denied`. */
+  readonly work: {
+    /** Say which of this app's agents are in the middle of work now, one entry each: Pomade asks before a quit cuts
+     *  them off. Each call replaces the one before; the end of the connection clears it, so report again on every
+     *  connect. */
+    report(params: WorkReportParams): Promise<void>;
+  };
+  readonly power: {
+    /** Keep the Mac awake while work goes on (the screen may go dark, a closed lid still sleeps). One hold per app:
+     *  calling again gives the reason anew. The end of the connection releases it, so hold again on every connect.
+     *  Rejects with `io-error` when the system refuses the hold: nothing is held, and the call may be made again. */
+    hold(params: PowerHoldParams): Promise<void>;
+    /** Let the Mac sleep again; nothing held is no error. */
+    release(): Promise<void>;
+  };
   readonly tabs: {
     /** Open (or focus) a file in an editor tab, right of the active tab. */
     openFile(params: OpenFileParams): Promise<void>;
@@ -258,16 +296,23 @@ export interface HostClient {
      *  opens: a browser tab right of the active tab of `projectId` (default the active project), or the default
      *  browser — the person's "Web links open in" setting decides (`tabs.open`). */
     openLink(params: OpenLinkParams): Promise<void>;
-    /** Open or focus this app's own tab at `route` (default ""), in `projectId` (default the active project).
+    /** Open or focus this app's own tab at `route` (default ""), in `projectId` (default a tab frame's own project,
+     *  which does not come in front for it; a panel's or an overlay's: the active project).
      *  With `key`: the keyed tab for that key — opened right of the active tab, or focused and navigated to `route`;
      *  `title` and `kind` give it its title and app tab kind (manifest `tabKinds`). */
     openApp(params?: OpenAppParams): Promise<void>;
+    /** Open or focus the tab of one of this app's browser pages (`browsers.run`), in its project. A key with no
+     *  browser is `not-found`. */
+    openBrowser(params: OpenBrowserTabParams): Promise<void>;
     /** Tell Pomade the route this frame's own tab is at after navigating by itself: Pomade records it (no
      *  `route.changed` back), so a later `openApp`, notice or shortcut to another route navigates the tab, and
      *  `host.info`, a reload and a restart use it. Only for `welcome.surface === "tab"`. */
     setRoute(route: string): Promise<void>;
     /** Retitle this frame's own tab (any of the app's tabs) — unless the user renamed it. Only for `welcome.surface === "tab"`. */
     setTitle(title: string): Promise<void>;
+    /** Change what one of this app's own keyed tabs shows in the tab strip — its title, state, unread mark — without
+     *  bringing it in front; also from the backend. A field left out stays. `not-found` when the tab is not open. */
+    update(params: UpdateAppTabParams): Promise<void>;
     /** Close this frame's own tab, as the user's close does. Only for `welcome.surface === "tab"`. */
     close(): Promise<void>;
   };
@@ -379,6 +424,36 @@ export interface HostClient {
      *  a turn that has not ended yet. */
     interrupt(tabId: string): Promise<AgentTabsInterruptResult>;
   };
+  /** Browser pages for this app's agents (manifest `browsers`), one browser per key. `run`, `request`, `turn`, `stop`,
+   *  `close` and `heard` only from the backend, `take` and `useSignIn` only from a visible frame. The events are
+   *  `browsers.changed`, `browsers.returned`, `browsers.slotFree` and `browsers.unanswered` (`events.subscribe`). An
+   *  older Pomade answers `list()` with `unknown-method`. */
+  readonly browsers: {
+    /** One operation of an agent: at most 30 s, after at most 25 s behind other steps of the same browser. A refusal
+     *  is an answer; it rejects only for a call the app made wrongly. There is no cancel: after a lost connection
+     *  read the fact, never send the call again. */
+    run(params: BrowsersRunParams): Promise<BrowserAnswer>;
+    /** Pause the browser and ask the user for help; answers once the running step has ended, so that a card goes up on
+     *  a page that stands still. Withdrawn by `run` with `op: "close"`, `input: { withdraw: true }`. */
+    request(params: BrowsersRequestParams): Promise<BrowsersRequestResult>;
+    /** The agent's turn began or ended: words in Pomade's view. Say it again on every connect. */
+    turn(key: string, running: boolean): Promise<void>;
+    /** Stop the browser, also while the user has it; its address stays, so that the user can open it again. */
+    stop(key: string): Promise<void>;
+    /** The task is over: the browser, its fact, wakes, tabs and popups go, and the key is free. */
+    close(key: string): Promise<void>;
+    /** These wakes are in the app's own lasting inbox: Pomade drops them. */
+    heard(ids: string[]): Promise<void>;
+    /** This app's browsers, stopped ones included, and the wakes it has not heard: call it on every connect. */
+    list(): Promise<BrowsersListResult>;
+    get(key: string): Promise<BrowserFact | null>;
+    /** The user takes control of exactly this browser, from a button of the app's: its page shows and has the
+     *  keyboard. Needs no waiting request. Call it from nothing but the user's press. */
+    take(key: string, handle: BrowserHandle): Promise<BrowsersTakeResult>;
+    /** The user lets the waiting browser use the kept sign-in of its `offer`; the agent then has it back
+     *  (`browsers.returned` with `saved`). Call it from nothing but the user's press. */
+    useSignIn(params: BrowsersUseSignInParams): Promise<BrowsersUseSignInResult>;
+  };
   readonly api: {
     /** Serve this app's API (the manifest's `api` methods) from this client; resolves with the
      *  declared methods. A method without a handler answers `unknown-method`. */
@@ -394,6 +469,9 @@ export interface HostClient {
    *  A `route.changed` that arrived while no listener was subscribed is kept (the latest one) and handed to
    *  the next listener at once, during `onRouteChange` — unless the app called `tabs.setRoute` since. */
   onRouteChange(callback: (route: string) => void): () => void;
+  /** Called when the person can see this frame (`true`) or no longer (`false`); `info()` answers `visible` now. Subscribe,
+   *  then ask, and no change is missed. Returns an unsubscribe function. */
+  onVisibilityChange(callback: (visible: boolean) => void): () => void;
   readonly git: {
     /** Every repo's state, or one project's repos (`projectId`). */
     getState(params?: GitStateParams): Promise<GitStateResult>;
@@ -434,6 +512,11 @@ interface Pending {
   reject(error: Error): void;
 }
 
+/** The popups as a call answered them; a Pomade without views names none. */
+function withViews(state: Omit<PopupsState, "views"> & Partial<PopupsState>): PopupsState {
+  return { ...state, views: state.views ?? [] };
+}
+
 /** `onClose` runs once when the client is closed. */
 export function createClient(transport: Transport, welcome: Welcome, onClose?: () => void): HostClient {
   let nextId = 1;
@@ -443,6 +526,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
   const projectListeners = new Set<(project: ProjectRef) => void>();
   const stateListeners = new Set<(key: string, value: JsonValue | null) => void>();
   const routeListeners = new Set<(route: string) => void>();
+  const visibilityListeners = new Set<(visible: boolean) => void>();
   const popupListeners = new Set<(state: PopupsState) => void>();
   // A `route.changed` that arrived while nobody listened (the app still mounting): the first
   // `onRouteChange` listener gets it, so the tab never stays on a route it was moved away from.
@@ -473,7 +557,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       return;
     }
     try {
-      respond(msg.id, { ok: true, value: await handler(msg.params, { from: msg.from }) });
+      respond(msg.id, { ok: true, value: await handler(msg.params, { from: msg.from, ...(msg.client !== undefined ? { client: msg.client } : {}) }) });
     } catch (err) {
       if (err instanceof HostError) respond(msg.id, { ok: false, code: err.code, message: err.message });
       else respond(msg.id, { ok: false, code: "app-error", message: err instanceof Error ? err.message : String(err) });
@@ -505,6 +589,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
           if (routeListeners.size === 0) unheardRoute = msg.payload.route;
           for (const cb of [...routeListeners]) cb(msg.payload.route);
           break;
+        case "visibility.changed":
+          for (const cb of [...visibilityListeners]) cb(msg.payload.visible);
+          break;
         case "popups.changed":
           for (const cb of [...popupListeners]) cb(msg.payload);
           break;
@@ -529,6 +616,13 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
         case "agentTab.changed":
         case "agentTab.promptDropped":
         case "attachedTab.action":
+        case "power.sleep":
+        case "power.wake":
+        case "app.backend":
+        case "browsers.changed":
+        case "browsers.returned":
+        case "browsers.slotFree":
+        case "browsers.unanswered":
           break;
         default:
           break;
@@ -572,6 +666,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
     subscriberListeners.clear();
     stateListeners.clear();
     routeListeners.clear();
+    visibilityListeners.clear();
     popupListeners.clear();
     themeListeners.clear();
     const error = new Error("pomade-kit: client is closed");
@@ -669,6 +764,19 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
         await call("groupRow.setCount", params);
       },
     },
+    work: {
+      async report(params) {
+        await call("work.report", params);
+      },
+    },
+    power: {
+      async hold(params) {
+        await call("power.hold", params);
+      },
+      async release() {
+        await call("power.release", {});
+      },
+    },
     tabs: {
       async openFile(params) {
         await call("tabs.openFile", params);
@@ -685,6 +793,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       async openApp(params = {}) {
         await call("tabs.openApp", params);
       },
+      async openBrowser(params) {
+        await call("tabs.openBrowser", params);
+      },
       async setRoute(route) {
         // The app navigated by itself after Pomade's unheard move: its own route stands.
         unheardRoute = null;
@@ -692,6 +803,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       },
       async setTitle(title) {
         await call("tabs.setTitle", { title });
+      },
+      async update(params) {
+        await call("tabs.update", params);
       },
       async close() {
         await call("tabs.close", {});
@@ -737,11 +851,11 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       },
     },
     popups: {
-      get: () => call("popups.get", {}),
-      open: (params) => call("popups.open", params),
-      close: (params = {}) => call("popups.close", params),
-      arrange: (params) => call("popups.arrange", params),
-      forget: (params) => call("popups.forget", params),
+      get: async () => withViews(await call("popups.get", {})),
+      open: async (params) => withViews(await call("popups.open", params)),
+      close: async (params = {}) => withViews(await call("popups.close", params)),
+      arrange: async (params) => withViews(await call("popups.arrange", params)),
+      forget: async (params) => withViews(await call("popups.forget", params)),
       onChange(callback) {
         popupListeners.add(callback);
         return () => {
@@ -789,6 +903,28 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       close: (tabId, options = {}) => call("agentTabs.close", { ...options, tabId } satisfies AgentTabsCloseParams),
       interrupt: (tabId) => call("agentTabs.interrupt", { tabId } satisfies AgentTabsInterruptParams),
     },
+    browsers: {
+      run: (params) => call("browsers.run", params),
+      request: (params) => call("browsers.request", params),
+      async turn(key, running) {
+        await call("browsers.turn", { key, running });
+      },
+      async stop(key) {
+        await call("browsers.stop", { key });
+      },
+      async close(key) {
+        await call("browsers.close", { key });
+      },
+      async heard(ids) {
+        await call("browsers.heard", { ids });
+      },
+      list: () => call("browsers.list", {}),
+      async get(key) {
+        return (await call("browsers.get", { key })).browser;
+      },
+      take: (key, handle) => call("browsers.take", { key, handle }),
+      useSignIn: (params) => call("browsers.useSignIn", params),
+    },
     api: {
       serve(handlers) {
         apiHandlers = { ...handlers };
@@ -808,6 +944,10 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       unheardRoute = null;
       if (unheard !== null && !closed) callback(unheard);
       return () => routeListeners.delete(callback);
+    },
+    onVisibilityChange(callback) {
+      visibilityListeners.add(callback);
+      return () => visibilityListeners.delete(callback);
     },
     git: {
       getState: (params = {}) => call("git.getState", params),

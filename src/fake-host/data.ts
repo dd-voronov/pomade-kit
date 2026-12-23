@@ -48,7 +48,7 @@ export type FakeOpenedTab =
   | { kind: "file"; projectId: string; path: string }
   | { kind: "terminal"; projectId: string; cwd: string; command?: string; title?: string }
   | { kind: "attached"; projectId: string; session: SessionRef; title?: string }
-  | { kind: "app"; projectId: string; route: string; key?: string; title?: string; tabKind?: string };
+  | { kind: "app"; projectId: string; route: string; key?: string; title?: string; tabKind?: string; background?: true };
 
 /** Where Pomade opens web links — the person's "Web links open in" setting: a browser tab in Pomade, or the default browser. */
 export type FakeWebLinksOpenIn = "pomade" | "default-browser";
@@ -86,8 +86,8 @@ export interface DataContext {
   project(id: string | undefined): ProjectRef;
   /** Make `id` the active project (emits `project.changed` when it changes). */
   activate(id: string): void;
-  /** Open or focus the app's own tab in project `id` (checked params of `tabs.openApp`) and make that project active. */
-  openApp(id: string, params: CheckedOpenAppParams): void;
+  /** Open or focus the app's own tab in project `id` (checked params of `tabs.openApp`) and bring it in front as far as `bring` says. */
+  openApp(id: string, params: CheckedOpenAppParams, bring: BringTab): void;
   /** The manifest's `tabKinds`. */
   readonly tabKinds: Readonly<Record<string, AppTabKind>> | undefined;
   readonly openedTabs: FakeOpenedTab[];
@@ -354,13 +354,18 @@ export function dispatchFindByName(ctx: DataContext, p: Obj): unknown {
   return { results };
 }
 
+/** How far an app's tab comes in front: with its project (`front`), only in its own project's tab strip while the
+ *  project in front stays (`strip`), or not at all (`background`). */
+export type BringTab = "front" | "strip" | "background";
+
 /** The tab methods of pomade:E-030. */
 export type TabDataMethod = Extract<
   MethodName,
   "tabs.openFile" | "tabs.openTerminal" | "tabs.openAttached" | "tabs.openLink" | "tabs.openApp"
 >;
 
-export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj): unknown {
+/** `ownProject`: the project of the calling frame's own tab, where a `tabs.openApp` that names no project acts. */
+export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj, ownProject?: string): unknown {
   const ws = ctx.workspace;
   switch (method) {
     case "tabs.openFile": {
@@ -421,8 +426,8 @@ export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj): u
     case "tabs.openApp": {
       const checked = checkOpenAppParams(p, ctx.tabKinds);
       if (!checked.ok) throw new CallError("invalid-params", checked.message);
-      const { route, projectId, key, title, kind } = checked.value;
-      const project = ctx.project(projectId);
+      const { route, projectId, key, title, kind, background } = checked.value;
+      const project = ctx.project(projectId ?? ownProject);
       ctx.openedTabs.push({
         kind: "app",
         projectId: project.id,
@@ -430,8 +435,10 @@ export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj): u
         ...(key !== undefined ? { key } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(kind !== undefined ? { tabKind: kind } : {}),
+        ...(background === true ? { background } : {}),
       });
-      ctx.openApp(project.id, checked.value);
+      const inOwn = projectId === undefined && ownProject !== undefined;
+      ctx.openApp(project.id, checked.value, background === true ? "background" : inOwn ? "strip" : "front");
       return {};
     }
   }

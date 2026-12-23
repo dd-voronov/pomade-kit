@@ -3,6 +3,7 @@
 
 import { CHORD_FORMAT, formatChord, parseChord } from "./shortcuts.js";
 import { parseManifestEvents, type ManifestEvents } from "./events.js";
+import { BROWSER_COMMAND_RE, type AppBrowsers } from "./browsers.js";
 import { PLATFORM_CLIENT_ID } from "./socket.js";
 import { API_METHOD_MAX_LENGTH, API_METHOD_RE } from "./broker.js";
 import { TAB_KIND_ID_RE } from "./app-tabs.js";
@@ -71,6 +72,8 @@ export interface Manifest {
   /** The app's row first in every top-level group of the Projects panel (`groupRow.setCount`), its `screen`
    *  resolved; absent when the manifest declares none. */
   groupRow?: AppGroupRow;
+  /** The app opens web pages for its agents (`browsers.*`); absent when the manifest does not say so. */
+  browsers?: AppBrowsers;
 }
 
 /** One command an app ships (manifest `commands[]`, HOST-API §1). */
@@ -100,7 +103,24 @@ export interface AppBackend {
   mode: BackendMode;
   /** `always-on` only: an app update restarts the running backend (default: it keeps running). */
   restartOnUpdate: boolean;
+  /** `with-pomade` only, as the manifest gives it: when a new version takes over; absent = `now`. */
+  update?: BackendUpdate;
+  /** `with-pomade` only, as the manifest gives it: the time in ms the backend has from SIGTERM to
+   *  SIGKILL; absent = `BACKEND_STOP_GRACE_MS`. Pomade answers its calls until it has exited. */
+  stopGraceMs?: number;
 }
+
+/** When a new version of an app takes over: `now`, its backend restarted at the install, or
+ *  `next-start`, all of the app on the version Pomade started with until Pomade starts again. */
+export type BackendUpdate = "now" | "next-start";
+
+export const BACKEND_UPDATES: readonly BackendUpdate[] = ["now", "next-start"];
+
+/** The time a `with-pomade` backend has to stop when its manifest gives none, and the bounds of
+ *  `stopGraceMs`. */
+export const BACKEND_STOP_GRACE_MS = 3000;
+export const BACKEND_STOP_GRACE_MIN_MS = 1000;
+export const BACKEND_STOP_GRACE_MAX_MS = 10_000;
 
 /** One agent skill an app ships (manifest `skills[]`, HOST-API §1). */
 export interface AppSkill {
@@ -144,6 +164,7 @@ const KNOWN_KEYS = new Set([
   "outsideWorkspace",
   "screens",
   "groupRow",
+  "browsers",
 ]);
 
 /** One invalid field. */
@@ -244,6 +265,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   const outsideWorkspace = m.outsideWorkspace === undefined ? undefined : parseOutsideWorkspace(m.outsideWorkspace, errors);
   const screens = m.screens === undefined ? undefined : parseScreens(m.screens, errors);
   const groupRow = m.groupRow === undefined ? undefined : parseGroupRow(m.groupRow, screens, errors);
+  const browsers = m.browsers === undefined ? undefined : parseBrowsers(m.browsers, errors);
 
   if (errors.length > 0) return { ok: false, errors, ...errors[0]! };
 
@@ -270,6 +292,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   if (outsideWorkspace !== undefined) manifest.outsideWorkspace = outsideWorkspace;
   if (screens !== undefined) manifest.screens = screens;
   if (groupRow !== undefined) manifest.groupRow = groupRow;
+  if (browsers !== undefined) manifest.browsers = browsers;
   const unsupportedKeys = Object.keys(m).filter((k) => !KNOWN_KEYS.has(k));
   return { ok: true, manifest, unsupportedKeys };
 }
@@ -416,6 +439,19 @@ function parseGroupRow(raw: unknown, screens: Record<string, AppScreen> | undefi
   const row: AppGroupRow = { title: (raw.title as string).trim(), screen: (raw.screen as string | undefined) ?? ids[0]! };
   if (raw.icon !== undefined) row.icon = raw.icon as string;
   return row;
+}
+
+/** `browsers` (HOST-API §1): `{ command }`, the word an agent types. Keys beyond the known ones are ignored. */
+function parseBrowsers(raw: unknown, errors: ManifestError[]): AppBrowsers | undefined {
+  if (!isObject(raw)) {
+    errors.push({ field: "browsers", message: `"browsers" must be an object ${received(raw)}` });
+    return undefined;
+  }
+  if (typeof raw.command !== "string" || !BROWSER_COMMAND_RE.test(raw.command)) {
+    errors.push({ field: "browsers.command", message: `"browsers.command" must match ${BROWSER_COMMAND_RE.source} ${received(raw.command)}` });
+    return undefined;
+  }
+  return { command: raw.command };
 }
 
 /** `symlinks` (HOST-API §1): workspace-relative folder patterns; a `*` segment matches any one
@@ -674,7 +710,7 @@ function parseCommands(raw: unknown, ownId: unknown, errors: ManifestError[]): A
   return out;
 }
 
-/** `backend` (HOST-API §1): `{ entry, mode, restartOnUpdate? }`. */
+/** `backend` (HOST-API §1): `{ entry, mode, restartOnUpdate?, update?, stopGraceMs? }`. */
 function parseBackend(raw: unknown, errors: ManifestError[]): AppBackend | undefined {
   if (!isObject(raw)) {
     errors.push({ field: "backend", message: `"backend" must be an object ${received(raw)}` });
@@ -696,8 +732,30 @@ function parseBackend(raw: unknown, errors: ManifestError[]): AppBackend | undef
       errors.push({ field: "backend.restartOnUpdate", message: '"backend.restartOnUpdate" is only for mode "always-on"' });
     }
   }
+  const { update, stopGraceMs } = raw;
+  const isUpdate = (BACKEND_UPDATES as readonly unknown[]).includes(update);
+  const isGrace =
+    typeof stopGraceMs === "number" &&
+    Number.isInteger(stopGraceMs) &&
+    stopGraceMs >= BACKEND_STOP_GRACE_MIN_MS &&
+    stopGraceMs <= BACKEND_STOP_GRACE_MAX_MS;
+  if (update !== undefined && !isUpdate) fail("update", `must be one of ${BACKEND_UPDATES.join(", ")}`, update);
+  if (stopGraceMs !== undefined && !isGrace) {
+    fail("stopGraceMs", `must be a whole number of ms from ${BACKEND_STOP_GRACE_MIN_MS} to ${BACKEND_STOP_GRACE_MAX_MS}`, stopGraceMs);
+  }
+  if (raw.mode === "always-on") {
+    for (const key of ["update", "stopGraceMs"]) {
+      if (raw[key] !== undefined) errors.push({ field: `backend.${key}`, message: `"backend.${key}" is only for mode "with-pomade"` });
+    }
+  }
   if (errors.length > before) return undefined;
-  return { entry: raw.entry as string, mode: raw.mode as BackendMode, restartOnUpdate: raw.restartOnUpdate === true };
+  return {
+    entry: raw.entry as string,
+    mode: raw.mode as BackendMode,
+    restartOnUpdate: raw.restartOnUpdate === true,
+    ...(update !== undefined ? { update: update as BackendUpdate } : {}),
+    ...(stopGraceMs !== undefined ? { stopGraceMs: stopGraceMs as number } : {}),
+  };
 }
 
 function isPanelIcon(icon: { action: unknown }): boolean {

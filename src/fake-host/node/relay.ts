@@ -17,7 +17,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { FakeHost, FrameConnection } from "../fake-host.js";
+import type { FakeAppTabChange, FakeHost, FrameConnection } from "../fake-host.js";
 import type { RelayFrameId, RelayToShell, ShellToRelay } from "../relay-wire.js";
 
 /** The built kit: `dist/` of the package, whether this module runs from `dist/` or from `src/`. */
@@ -144,7 +144,8 @@ export async function serveFrameRelay(fake: FakeHost, options: FrameRelayOptions
 
   const openStream = (req: IncomingMessage, res: ServerResponse): void => {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-    const unfollow = fake.onAppTab((change) => session.write({ type: "appTab", change }));
+    const writeTab = (change: FakeAppTabChange): void => session.write({ type: "appTab", change, front: fake.appTabInFront?.tabId ?? null });
+    const unfollow = fake.onAppTab(writeTab);
     const session: Session = {
       id: randomUUID(),
       frames: new Map(),
@@ -164,7 +165,7 @@ export async function serveFrameRelay(fake: FakeHost, options: FrameRelayOptions
     const { id, name, icon, strip } = fake.manifest;
     session.write({ type: "ready", session: session.id, app: { id, name, icon: icon ?? null, strip: strip ?? [], url: appUrl } });
     // The tabs open before the page connected, as Pomade restores them at launch.
-    for (const tab of fake.appTabs) session.write({ type: "appTab", change: { change: "open", tab } });
+    for (const tab of fake.appTabs) writeTab({ change: "open", tab });
   };
 
   const handle = (session: Session, message: ShellToRelay): void => {
@@ -205,6 +206,9 @@ export async function serveFrameRelay(fake: FakeHost, options: FrameRelayOptions
         return;
       case "openAppTab":
         fake.openAppTab(message.icon === undefined ? {} : { icon: message.icon });
+        return;
+      case "focusAppTab":
+        if (fake.appTabs.some((t) => t.tabId === message.tabId)) fake.focusAppTab(message.tabId);
         return;
       case "closeAppTab":
         if (fake.appTabs.some((t) => t.tabId === message.tabId)) fake.closeAppTab(message.tabId);

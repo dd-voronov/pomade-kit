@@ -79,7 +79,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: strin
 }
 
 /** The window for `app`; returns what follows the app's tabs. */
-function build(app: RelayApp): (change: FakeAppTabChange) => void {
+function build(app: RelayApp): (change: FakeAppTabChange, front: string | null) => void {
   document.title = `Fake Pomade — ${app.name}`;
   const iconUrl = (path: string | undefined): string | null => {
     const icon = path ?? app.icon;
@@ -148,12 +148,13 @@ function build(app: RelayApp): (change: FakeAppTabChange) => void {
   if (firstPanel) showPanel(firstPanel.id);
   else panel.hidden = true;
 
-  // The tab area: one tab per app tab the fake host has open, each with its frame.
+  // The tab area: one tab per app tab the fake host has open, each with its frame; the one in front there is shown. The
+  // fake host knows which frames that hides, so only the elements are hidden here.
   const tabs = new Map<string, { button: HTMLButtonElement; label: HTMLSpanElement; mounted: MountedApp }>();
   const showTab = (tabId: string): void => {
     for (const [id, t] of tabs) {
       t.button.setAttribute("aria-selected", String(id === tabId));
-      t.mounted.setHidden(id !== tabId);
+      t.mounted.iframe.hidden = id !== tabId;
     }
   };
   const tabTitle = (tab: FakeAppTab): string => tab.title ?? app.strip.find((s) => s.id === tab.icon)?.title ?? app.name;
@@ -163,12 +164,10 @@ function build(app: RelayApp): (change: FakeAppTabChange) => void {
     t.button.remove();
     t.mounted.close();
     tabs.delete(tabId);
-    const last = [...tabs.keys()].at(-1);
-    if (last !== undefined && ![...tabs.values()].some((x) => x.button.getAttribute("aria-selected") === "true")) showTab(last);
     empty.hidden = tabs.size > 0;
   };
 
-  return ({ change, tab }) => {
+  return ({ change, tab }, front) => {
     const t = tabs.get(tab.tabId);
     if (change === "open" && !t) {
       const button = document.createElement("button");
@@ -189,20 +188,22 @@ function build(app: RelayApp): (change: FakeAppTabChange) => void {
         event.stopPropagation();
         send({ type: "closeAppTab", tabId: tab.tabId });
       });
-      button.addEventListener("click", () => showTab(tab.tabId));
-      const mounted = mountApp(remoteHost, { src: app.url, parent: panes, tabId: tab.tabId, hidden: true, onClose: () => removeTab(tab.tabId) });
+      button.addEventListener("click", () => send({ type: "focusAppTab", tabId: tab.tabId }));
+      button.setAttribute("aria-selected", "false");
+      const mounted = mountApp(remoteHost, { src: app.url, parent: panes, tabId: tab.tabId, onClose: () => removeTab(tab.tabId) });
+      mounted.iframe.hidden = true;
       mounted.iframe.dataset.testid = `tab-frame-${tab.tabId}`;
       mounted.iframe.dataset.tabId = tab.tabId;
       mounted.iframe.dataset.projectId = tab.projectId;
       mounted.iframe.title = tabTitle(tab);
       tabs.set(tab.tabId, { button, label, mounted });
       empty.hidden = true;
-      showTab(tab.tabId);
-    } else if ((change === "open" || change === "focus") && t) showTab(tab.tabId);
-    else if (change === "title" && t) {
+    } else if (change === "title" && t) {
       t.label.textContent = tabTitle(tab);
       t.mounted.iframe.title = tabTitle(tab);
     } else if (change === "close") removeTab(tab.tabId);
+    // With none in front (a screen is, or a project without one) the page keeps the tab it shows.
+    if (front !== null) showTab(front);
   };
 }
 
@@ -230,7 +231,7 @@ events.addEventListener("message", (event: MessageEvent<string>) => {
       callbacks.get(message.frame)?.onOverlayResize?.(message.height);
       return;
     case "appTab":
-      onAppTab?.(message.change);
+      onAppTab?.(message.change, message.front);
       return;
   }
 });

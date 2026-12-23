@@ -446,6 +446,42 @@ describe("focus after what Pomade opened over the frame", () => {
   });
 });
 
+describe("popups from a Pomade without views", () => {
+  it("every call's answer names none", async () => {
+    const t = setup();
+    const older = { main: { kind: "card", key: "c" }, beside: [], open: -1, swapped: false, expanded: null, card: null };
+    const { popups } = t.host;
+    const card = { kind: "card", key: "c" } as const;
+    for (const ask of [() => popups.get(), () => popups.open({ main: card }), () => popups.close(), () => popups.arrange({}), () => popups.forget({ main: card })]) {
+      const answer = ask();
+      t.ok(t.lastCall().id, older);
+      expect(await answer).toStrictEqual({ ...older, views: [] });
+    }
+  });
+});
+
+describe("tabs.update and visibility", () => {
+  it("update sends its params as given and resolves void", async () => {
+    const t = setup();
+    const p = t.host.tabs.update({ key: "s1", state: null, unread: true });
+    expect(t.lastCall()).toMatchObject({ method: "tabs.update", params: { key: "s1", state: null, unread: true } });
+    t.ok(t.lastCall().id, {});
+    expect(await p).toBeUndefined();
+  });
+
+  it("onVisibilityChange hears each change until unsubscribed or closed", () => {
+    const t = setup();
+    const event = (visible: boolean) => t.mock.deliver({ channel: "pomade", type: "event", name: "visibility.changed", payload: { visible } });
+    const heard: boolean[] = [];
+    const off = t.host.onVisibilityChange((v) => heard.push(v));
+    event(false);
+    event(true);
+    off();
+    event(false);
+    expect(heard).toEqual([false, true]);
+  });
+});
+
 describe("panel.show", () => {
   it("sends { icon?, route? } (default {}) and resolves void; a refusal rejects", async () => {
     const t = setup();
@@ -693,5 +729,38 @@ describe("apps.call and api.serve", () => {
     expect(t.mock.sent.filter((m) => m.type === "response")).toEqual([
       { channel: "pomade", type: "response", id: "q1", ok: false, error: { code: "unknown-method", message: 'No handler for "today"' } },
     ]);
+  });
+});
+
+describe("browsers", () => {
+  it("sends each call with its params and hands out the facts", async () => {
+    const t = setup();
+    const handle = { session: "s", generation: 1 };
+    const sent = (call: Promise<unknown>, value: unknown = {}) => {
+      const { id, method, params } = t.lastCall();
+      t.ok(id, value);
+      return call.then((result) => ({ method, params, result }));
+    };
+    const run = { key: "t", title: "T", saveTo: "/w/a", op: "pages", input: {} } as const;
+    expect(await sent(t.host.browsers.run(run), { text: "x" })).toEqual({ method: "browsers.run", params: run, result: { text: "x" } });
+    const ask = { key: "t", site: "example.com", reason: "a", after: "b" };
+    expect(await sent(t.host.browsers.request(ask), { paused: true, handle })).toEqual({ method: "browsers.request", params: ask, result: { paused: true, handle } });
+    expect(await sent(t.host.browsers.turn("t", true))).toEqual({ method: "browsers.turn", params: { key: "t", running: true }, result: undefined });
+    expect(await sent(t.host.browsers.stop("t"))).toEqual({ method: "browsers.stop", params: { key: "t" }, result: undefined });
+    expect(await sent(t.host.browsers.close("t"))).toEqual({ method: "browsers.close", params: { key: "t" }, result: undefined });
+    expect(await sent(t.host.browsers.heard(["a"]))).toEqual({ method: "browsers.heard", params: { ids: ["a"] }, result: undefined });
+    expect(await sent(t.host.browsers.list(), { browsers: [], wakes: [] })).toEqual({ method: "browsers.list", params: {}, result: { browsers: [], wakes: [] } });
+    expect(await sent(t.host.browsers.get("t"), { browser: null })).toEqual({ method: "browsers.get", params: { key: "t" }, result: null });
+    expect(await sent(t.host.browsers.take("t", handle), { taken: true })).toEqual({ method: "browsers.take", params: { key: "t", handle }, result: { taken: true } });
+    const use = { key: "t", handle, site: "example.com" };
+    expect(await sent(t.host.browsers.useSignIn(use), { used: true })).toEqual({ method: "browsers.useSignIn", params: use, result: { used: true } });
+    expect(await sent(t.host.tabs.openBrowser({ key: "t" }))).toEqual({ method: "tabs.openBrowser", params: { key: "t" }, result: undefined });
+  });
+
+  it("an older Pomade's `unknown-method` reaches the caller", async () => {
+    const t = setup();
+    const list = t.host.browsers.list();
+    t.fail(t.lastCall().id, "unknown-method");
+    await expect(list).rejects.toMatchObject({ code: "unknown-method" });
   });
 });

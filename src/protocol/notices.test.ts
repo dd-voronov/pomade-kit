@@ -64,7 +64,27 @@ describe("checkNotice", () => {
     expect(noticeActionCapability({ kind: "openTerminal", cwd: "" })).toBe("tabs.open");
     expect(noticeActionCapability({ kind: "openAttached", session: { app: "runner", session: "s" } })).toBe("tabs.open");
     expect(noticeActionCapability({ kind: "openApp", route: "" })).toBeNull();
+    expect(noticeActionCapability({ kind: "openPage", page: { screen: {} } })).toBeNull();
     expect(noticeActionCapability(undefined)).toBeNull();
+  });
+});
+
+describe("a notice that opens a page", () => {
+  const action = (page: unknown) => {
+    const r = checkNotice({ title: "x", action: { kind: "openPage", page, projectId: "p9" } });
+    return r.ok ? r.value.action : r.error;
+  };
+  it("carries a keyed tab or a screen, normalized; it opens in front, so background goes", () => {
+    expect(action({ tab: { key: "s1", title: " Session ", projectId: "p1", background: true } })).toStrictEqual({
+      kind: "openPage",
+      page: { tab: { route: "", key: "s1", title: "Session", projectId: "p1" } },
+    });
+    expect(action({ screen: { screen: "bridge", key: "g1" } })).toStrictEqual({ kind: "openPage", page: { screen: { screen: "bridge", key: "g1" } } });
+  });
+  it("refuses a page that is none", () => {
+    expect(action(undefined)).toEqual({ code: "invalid-params", message: '"action.page": a page must be an object' });
+    expect(action({ tab: {}, screen: {} })).toEqual({ code: "invalid-params", message: '"action.page": a page must have exactly one of "tab" and "screen"' });
+    expect(action({ tab: { key: "/" } })).toMatchObject({ code: "invalid-params" });
   });
 });
 

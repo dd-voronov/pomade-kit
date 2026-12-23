@@ -3,6 +3,7 @@
 // layout that places them inside the screen frame. Pure; Pomade and the fake host both serve the
 // calls with these, so an app sees the same popups in both.
 
+import { checkAppPage } from "./app-page.js";
 import { APP_TAB_KEY_RE } from "./app-tabs.js";
 import { isPomadeFolderPath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
 import type {
@@ -16,16 +17,27 @@ import type {
   PopupItem,
   PopupMain,
   PopupRect,
+  PopupView,
+  PopupViewRect,
   PopupsState,
 } from "./types.js";
 
-/** A card's key: the same rule as a keyed tab's key. */
+/** A card's and a view's key: the same rule as a keyed tab's key. */
 export const POPUP_CARD_KEY_RE = APP_TAB_KEY_RE;
+
+/** The longest label of a view, in characters: a word, as "Terminal" is. */
+export const POPUP_LABEL_MAX = 24;
 
 /** The width of a card alone: the app's card when nothing is beside it. */
 export const POPUP_CARD_WIDTH = 560;
-/** The width of a popup Pomade draws alone: a terminal or a file. */
+/** The width of an item alone: a terminal, a file, a view or a browser page. */
 export const POPUP_WIDE_WIDTH = 820;
+/** A popup's frame around an item: the line at its edge and the header above the inside. */
+export const POPUP_BORDER_WIDTH = 1;
+export const POPUP_HEADER_HEIGHT = 40;
+/** In the stack: the height of an item rolled up to a line, its edge included, and the space between two items. */
+export const POPUP_ROLLED_HEIGHT = 34;
+export const POPUP_STACK_GAP = 6;
 /** The divider between the two sides. */
 export const POPUP_DIVIDER_WIDTH = 14;
 /** The narrowest a side gets while the area has room for two at this width. */
@@ -49,7 +61,9 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** A popup's item: a terminal by its tab id, a file by its workspace-relative path (normalized). */
+/** A popup's item: a terminal by its tab id, a file by its workspace-relative path (normalized), a view by its key,
+ *  with its title and label (trimmed) and its page (`checkAppPage`: its shape alone — what the app does not declare
+ *  fails when the page opens), an agent's browser page by its key. */
 export function checkPopupItem(v: unknown, name: string): Checked<PopupItem> {
   if (!isObject(v)) return no("invalid-params", `"${name}" must be an object`);
   if (v.kind === "terminal") {
@@ -64,7 +78,33 @@ export function checkPopupItem(v: unknown, name: string): Checked<PopupItem> {
     if (isPomadeFolderPath(n.path)) return no("capability-denied", pomadeFolderMessage(n.path));
     return { ok: true, value: { kind: "file", path: n.path } };
   }
-  return no("invalid-params", `"${name}.kind" must be "terminal" or "file"`);
+  if (v.kind === "view") {
+    if (typeof v.key !== "string" || !POPUP_CARD_KEY_RE.test(v.key)) {
+      return no("invalid-params", `"${name}.key" must match ${POPUP_CARD_KEY_RE.source}`);
+    }
+    if (typeof v.title !== "string" || v.title.trim() === "") return no("invalid-params", `"${name}.title" must be a non-empty string`);
+    const value: PopupView = { kind: "view", key: v.key, title: v.title.trim() };
+    if (v.label !== undefined) {
+      const label = typeof v.label === "string" ? v.label.trim() : "";
+      if (label === "" || label.length > POPUP_LABEL_MAX) {
+        return no("invalid-params", `"${name}.label" must be a non-empty string of at most ${POPUP_LABEL_MAX} characters`);
+      }
+      value.label = label;
+    }
+    if (v.page !== undefined) {
+      const page = checkAppPage(v.page);
+      if (!page.ok) return no("invalid-params", `"${name}.page": ${page.message}`);
+      value.page = page.value;
+    }
+    return { ok: true, value };
+  }
+  if (v.kind === "browser") {
+    if (typeof v.key !== "string" || !POPUP_CARD_KEY_RE.test(v.key)) {
+      return no("invalid-params", `"${name}.key" must match ${POPUP_CARD_KEY_RE.source}`);
+    }
+    return { ok: true, value: { kind: "browser", key: v.key } };
+  }
+  return no("invalid-params", `"${name}.kind" must be "terminal", "file", "view" or "browser"`);
 }
 
 /** The main popup: the app's card by its key, or an item. */
@@ -75,8 +115,8 @@ export function checkPopupMain(v: unknown, name: string): Checked<PopupMain> {
     }
     return { ok: true, value: { kind: "card", key: v.key } };
   }
-  if (isObject(v) && v.kind !== "terminal" && v.kind !== "file") {
-    return no("invalid-params", `"${name}.kind" must be "card", "terminal" or "file"`);
+  if (isObject(v) && v.kind !== "terminal" && v.kind !== "file" && v.kind !== "view" && v.kind !== "browser") {
+    return no("invalid-params", `"${name}.kind" must be "card", "terminal", "file", "view" or "browser"`);
   }
   return checkPopupItem(v, name);
 }
@@ -170,16 +210,18 @@ export function checkForgetPopups(params: unknown): Checked<ForgetPopupsParams> 
 
 // ── The model ────────────────────────────────────────────────────────────────
 
-/** True when `a` and `b` are the same popup: the same card, tab or file. */
+/** True when `a` and `b` are the same popup: the same card, tab, file, view (whatever its texts and page) or browser page. */
 export function samePopup(a: PopupMain, b: PopupMain): boolean {
   if (a.kind === "card") return b.kind === "card" && a.key === b.key;
+  if (a.kind === "view") return b.kind === "view" && a.key === b.key;
+  if (a.kind === "browser") return b.kind === "browser" && a.key === b.key;
   if (a.kind === "terminal") return b.kind === "terminal" && a.tabId === b.tabId;
   return b.kind === "file" && a.path === b.path;
 }
 
 /** A main popup's identity: what Pomade keeps its stack, divider and side under. */
 export function popupKey(m: PopupMain): string {
-  return m.kind === "card" ? `card:${m.key}` : m.kind === "terminal" ? `terminal:${m.tabId}` : `file:${m.path}`;
+  return m.kind === "card" || m.kind === "view" || m.kind === "browser" ? `${m.kind}:${m.key}` : m.kind === "terminal" ? `terminal:${m.tabId}` : `file:${m.path}`;
 }
 
 /** What is kept for a main popup while another is open or none is. */
@@ -247,7 +289,7 @@ function becomeMain(m: PopupsModel, main: PopupMain): void {
 }
 
 /** Put `item` in the stack beside the main popup and make it the open one: the stack holds one terminal, first (a
- *  new one replaces it), then the files in the order they came. */
+ *  new one replaces it), then the views, files and browser pages in the order they came. A view already there takes the new texts and page; one that already shows, expanded, stays expanded. */
 function addBeside(m: PopupsModel, item: PopupItem): void {
   let at = m.beside.findIndex((b) => samePopup(b, item));
   if (at < 0) {
@@ -259,8 +301,20 @@ function addBeside(m: PopupsModel, item: PopupItem): void {
       at = m.beside.length - 1;
     }
   }
+  m.beside[at] = item;
+  const shows = item.kind === "view" && at === m.open && m.expanded === "beside";
   m.open = at;
-  m.expanded = null;
+  if (!shows) m.expanded = null;
+}
+
+/** A view is one wherever it stands: its new texts and page go to every stack kept with it, too. */
+function renewKept(m: PopupsModel, item: PopupMain | undefined): void {
+  if (item?.kind !== "view") return;
+  for (const [key, kept] of m.kept) {
+    if (kept.beside.some((b) => samePopup(b, item))) {
+      m.kept.set(key, { ...kept, beside: kept.beside.map((b) => (samePopup(b, item) ? item : b)) });
+    }
+  }
 }
 
 /** `popups.open`. Refused: something beside with no main popup open or named. */
@@ -273,7 +327,10 @@ export function openPopups(model: PopupsModel, params: OpenPopupsParams): Popups
   const m = copy(model);
   if (params.area) m.area = { ...params.area };
   if (params.main && (m.main === null || !samePopup(m.main, params.main))) becomeMain(m, params.main);
+  else if (params.main) m.main = params.main;
   if (params.beside) addBeside(m, params.beside);
+  renewKept(m, params.main);
+  renewKept(m, params.beside);
   return { ok: true, model: m };
 }
 
@@ -305,7 +362,7 @@ export function closePopups(model: PopupsModel, params: ClosePopupsParams): Popu
   return m;
 }
 
-/** A popup's tab or file is gone (the tab closed): it leaves the open popups and everything kept. */
+/** A popup's tab, file or browser is gone (the tab closed): it leaves the open popups and everything kept. */
 export function dropPopupItem(model: PopupsModel, item: PopupItem): PopupsModel {
   let m = closePopups(model, { item });
   if (m === model) m = copy(model);
@@ -375,7 +432,7 @@ export interface PopupsLayout {
 
 /**
  * Place the popups in a screen frame of `width` × `height` px, inside the model's area. One popup alone is
- * centred, a card 560 px wide, a terminal or a file 820, narrower when the area is; two share the area's width,
+ * centred, a card 560 px wide, a terminal, a file, a view or a browser page 820, narrower when the area is; two share the area's width,
  * the main one `ratio` of it (each at least 320 px while there is room), with the divider between; an expanded one
  * fills the area and the other is not placed. Whole px.
  */
@@ -406,7 +463,32 @@ export function layoutPopups(model: PopupsModel, width: number, height: number):
   return model.swapped ? { main: rightBox, beside: leftBox, divider } : { main: leftBox, beside: rightBox, divider };
 }
 
-/** What an app hears: the open popups and where its card is. */
+/** Where the app draws its views that show: the main popup, and the open one of the stack, each inside its frame. */
+function viewRects(model: PopupsModel, layout: PopupsLayout): PopupViewRect[] {
+  const out: PopupViewRect[] = [];
+  if (model.main?.kind === "view" && layout.main) out.push({ key: model.main.key, rect: insideFrame(layout.main) });
+  const open = model.beside[model.open];
+  if (open?.kind === "view" && layout.beside) {
+    // The stack's other items are rolled up to a line each, in their places above and below the open one.
+    const line = POPUP_ROLLED_HEIGHT + POPUP_STACK_GAP;
+    const { left, top, width, height } = layout.beside;
+    const box = { left, top: top + model.open * line, width, height: height - (model.beside.length - 1) * line };
+    out.push({ key: open.key, rect: insideFrame(box) });
+  }
+  return out;
+}
+
+function insideFrame({ left, top, width, height }: PopupRect): PopupRect {
+  const above = POPUP_BORDER_WIDTH + POPUP_HEADER_HEIGHT;
+  return {
+    left: left + POPUP_BORDER_WIDTH,
+    top: top + above,
+    width: Math.max(0, width - 2 * POPUP_BORDER_WIDTH),
+    height: Math.max(0, height - above - POPUP_BORDER_WIDTH),
+  };
+}
+
+/** What an app hears: the open popups and where its card and its views are. */
 export function popupsState(model: PopupsModel, width: number, height: number): PopupsState {
   const layout = layoutPopups(model, width, height);
   return {
@@ -416,11 +498,28 @@ export function popupsState(model: PopupsModel, width: number, height: number): 
     swapped: model.swapped,
     expanded: model.expanded,
     card: model.main?.kind === "card" ? layout.main : null,
+    views: viewRects(model, layout),
   };
 }
 
 function isRect(v: unknown): v is PopupRect {
   return isObject(v) && ["left", "top", "width", "height"].every((k) => typeof v[k] === "number" && Number.isFinite(v[k]));
+}
+
+function copyRect({ left, top, width, height }: PopupRect): PopupRect {
+  return { left, top, width, height };
+}
+
+/** `PopupsState.views` as it came: `[]` when a Pomade without views leaves it out, `null` when malformed. */
+function parseViews(v: unknown): PopupViewRect[] | null {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) return null;
+  const out: PopupViewRect[] = [];
+  for (const entry of v) {
+    if (!isObject(entry) || typeof entry.key !== "string" || !isRect(entry.rect)) return null;
+    out.push({ key: entry.key, rect: copyRect(entry.rect) });
+  }
+  return out;
 }
 
 /** A `popups.changed` payload as it crossed postMessage, or `null` when it is not one. */
@@ -439,12 +538,15 @@ export function parsePopupsState(v: unknown): PopupsState | null {
   if (typeof v.swapped !== "boolean") return null;
   if (v.expanded !== null && v.expanded !== "main" && v.expanded !== "beside") return null;
   if (v.card !== null && !isRect(v.card)) return null;
+  const views = parseViews(v.views);
+  if (views === null) return null;
   return {
     main: main === null ? null : main.value,
     beside,
     open: v.open,
     swapped: v.swapped,
     expanded: v.expanded,
-    card: v.card === null ? null : { left: v.card.left, top: v.card.top, width: v.card.width, height: v.card.height },
+    card: v.card === null ? null : copyRect(v.card),
+    views,
   };
 }
