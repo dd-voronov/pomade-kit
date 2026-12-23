@@ -110,8 +110,10 @@ else if (result.status === "rejected") {
   panel sees what the overlay stored without re-reading. `checkStateKey` / `checkStateValue` /
   `isJsonValue` (`pomade-kit/protocol`) are the rules both hosts apply.
 - `host.tabs.openApp({ route?, projectId? })` opens or focuses the app's own tab at `route`
-  (default `""`) in `projectId` (a `ProjectRef.id`, the Workspace scope included; default the active
-  project; an unknown id is `not-found`), and brings the user there. A route equal to a strip
+  (default `""`) in `projectId` (a `ProjectRef.id`, the Workspace scope included; an unknown id is
+  `not-found`), and brings the user there. Without `projectId` a tab frame's call acts in its own tab's
+  project, also while another project is in front, and that one stays in front; a panel's or an overlay's
+  acts in the active project; a backend's, a command's and a screen frame's in the Workspace scope. A route equal to a strip
   icon's `route` (an icon with action `tab` or `both`) is that icon's tab; any other route is the
   app's one icon-less tab, navigated to the route. A frame already showing that tab gets
   `route.changed` (`host.onRouteChange`); `host.welcome.route` stays the route the frame opened
@@ -142,7 +144,7 @@ else if (result.status === "rejected") {
   `state` shows as on an agent's terminal tab. `unread` marks what the person has not seen: a tab in front is
   never unread, and coming in front clears it. `quiet: true` keeps the tab out of its project's unread number,
   as a crewmate's terminal is. `title` follows `setTitle`'s rule: the user's own name stays. `projectId`
-  defaults to the active project, for a backend, a command or a screen frame to the Workspace scope. A tab that
+  defaults as for `openApp`: a tab frame's own project, whichever project is in front. A tab that
   is not open is `not-found`, malformed params `invalid-params` (`checkUpdateAppTab`), an older Pomade
   `unknown-method`.
 - **Whether this frame is in front** — `host.info()` answers `visible`, and `host.onVisibilityChange(cb)` hears

@@ -125,6 +125,32 @@ describe("tabs.update", () => {
     await expect(app.tabs.update({ key: "a/b" })).rejects.toMatchObject({ code: "invalid-params" });
   });
 
+  it("a tab frame acts in its own tab's project, also while another project is in front", async () => {
+    const fake = createFakeHost(OPTIONS);
+    const app = await client(fake);
+    for (const projectId of ["alpha", "beta"]) await app.tabs.openApp({ key: "s1", projectId });
+    const inAlpha = await client(fake, { tabId: fake.appTabs[0]!.tabId, hidden: true });
+    const panel = await client(fake, { surface: "panel" });
+    const states = () => fake.appTabs.map((t) => t.state);
+    expect(fake.activeProject.id).toBe("beta");
+    await inAlpha.tabs.update({ key: "s1", state: "working" });
+    expect(states()).toEqual(["working", undefined]);
+    await panel.tabs.update({ key: "s1", state: "idle" });
+    expect(states()).toEqual(["working", "idle"]);
+
+    // openApp too: in its own project, which does not come in front for it — unless the call names it.
+    await inAlpha.tabs.update({ key: "s1", unread: true });
+    await inAlpha.tabs.openApp({ key: "s2" });
+    await inAlpha.tabs.openApp({ key: "s1" });
+    await inAlpha.tabs.openApp({ route: "today" });
+    expect(fake.appTabs.map((t) => t.projectId)).toEqual(["alpha", "beta", "alpha", "alpha"]);
+    expect(fake.appTabs[0]?.unread).toBe(true);
+    expect(fake.activeProject.id).toBe("beta");
+    await inAlpha.tabs.openApp({ key: "s1", projectId: "alpha" });
+    expect(fake.activeProject.id).toBe("alpha");
+    expect(fake.appTabs[0]).not.toHaveProperty("unread");
+  });
+
   it("a title the user gave stays; a tab in front is never unread, and coming in front clears it", async () => {
     const fake = createFakeHost(OPTIONS);
     const app = await client(fake);

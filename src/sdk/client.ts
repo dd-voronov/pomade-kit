@@ -285,7 +285,8 @@ export interface HostClient {
      *  opens: a browser tab right of the active tab of `projectId` (default the active project), or the default
      *  browser — the person's "Web links open in" setting decides (`tabs.open`). */
     openLink(params: OpenLinkParams): Promise<void>;
-    /** Open or focus this app's own tab at `route` (default ""), in `projectId` (default the active project).
+    /** Open or focus this app's own tab at `route` (default ""), in `projectId` (default a tab frame's own project,
+     *  which does not come in front for it; a panel's or an overlay's: the active project).
      *  With `key`: the keyed tab for that key — opened right of the active tab, or focused and navigated to `route`;
      *  `title` and `kind` give it its title and app tab kind (manifest `tabKinds`). */
     openApp(params?: OpenAppParams): Promise<void>;

@@ -116,6 +116,7 @@ import {
   dispatchProjects,
   dispatchReveal,
   dispatchSymlinks,
+  type BringTab,
   dispatchTabs,
   existingFile,
   listProjects,
@@ -545,9 +546,9 @@ export class FakeHost {
         return { ...project };
       },
       activate: (id) => this.setActiveProject(id === WORKSPACE_PROJECT_ID ? null : id),
-      openApp: (projectId, params) => {
-        if (params.key !== undefined) this.openKeyedTab(projectId, params.key, params);
-        else this.openOwnTab(projectId, this.iconForRoute(params.route), params.route, params.background === true);
+      openApp: (projectId, params, bring) => {
+        if (params.key !== undefined) this.openKeyedTab(projectId, params.key, params, bring);
+        else this.openOwnTab(projectId, this.iconForRoute(params.route), params.route, bring);
       },
       tabKinds: parsed.manifest.tabKinds,
       openedTabs: this.openedTabs,
@@ -1438,7 +1439,7 @@ export class FakeHost {
       case "tabs.openAttached":
       case "tabs.openLink":
       case "tabs.openApp":
-        return dispatchTabs(this.data, method, params);
+        return dispatchTabs(this.data, method, params, frame.tab?.projectId);
       case "project.list":
       case "project.getSettings":
       case "project.setSettings":
@@ -1559,7 +1560,7 @@ export class FakeHost {
       case "tabs.update": {
         const checked = checkUpdateAppTab(params);
         if (!checked.ok) throw new CallError("invalid-params", checked.message);
-        this.updateTab(this.data.project(checked.value.projectId).id, checked.value);
+        this.updateTab(this.data.project(checked.value.projectId ?? frame.tab?.projectId).id, checked.value);
         return {};
       }
       case "tabs.close": {
@@ -1703,8 +1704,8 @@ export class FakeHost {
 
   /** Open or focus the app's tab for `icon` in `projectId`, as Pomade's tab strip does: an open tab
    *  is navigated to `route` when given (`tabs.openApp`; a strip icon click gives none — a plain
-   *  focus); the project becomes active. In the background neither the tab nor the project comes in front. */
-  private openOwnTab(projectId: string, icon: string | undefined, route: string | undefined, background = false): AppTabRecord {
+   *  focus); the tab and its project come in front as far as `bring` says. */
+  private openOwnTab(projectId: string, icon: string | undefined, route: string | undefined, bring: BringTab = "front"): AppTabRecord {
     let tab = this.appTabList.find((t) => t.projectId === projectId && t.key === undefined && t.icon === icon);
     const changes: FakeAppTabChange["change"][] = [];
     if (tab) {
@@ -1712,7 +1713,7 @@ export class FakeHost {
         tab.route = route;
         changes.push("route");
       }
-      if (!background) changes.push("focus");
+      if (bring !== "background") changes.push("focus");
     } else {
       const iconRoute = icon === undefined ? undefined : this.strip.find((s) => s.id === icon)?.route;
       tab = {
@@ -1725,7 +1726,7 @@ export class FakeHost {
       this.appTabList.push(tab);
       changes.push("open");
     }
-    if (!background) this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    if (bring === "front") this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
     for (const change of changes) {
       if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
       this.tabChanged(change, tab);
@@ -1735,8 +1736,8 @@ export class FakeHost {
 
   /** Open or focus the app's keyed tab for `key` in `projectId`, as Pomade does: a new one at `route`, titled
    *  `title`, else its kind's title, else the app's name; an open one navigated to `route` and retitled to
-   *  `title` (unless the user renamed it). The project becomes active. In the background neither comes in front. */
-  private openKeyedTab(projectId: string, key: string, params: CheckedOpenAppParams): AppTabRecord {
+   *  `title` (unless the user renamed it). The tab and its project come in front as far as `bring` says. */
+  private openKeyedTab(projectId: string, key: string, params: CheckedOpenAppParams, bring: BringTab): AppTabRecord {
     let tab = this.appTabList.find((t) => t.projectId === projectId && t.key === key);
     const changes: FakeAppTabChange["change"][] = [];
     if (tab) {
@@ -1749,8 +1750,9 @@ export class FakeHost {
         tab.appTitled = true;
         changes.push("title");
       }
-      if (params.background !== true) {
-        delete tab.unread;
+      if (bring !== "background") {
+        // In a project that is not in front the person does not see it yet.
+        if (bring === "front" || this.active.id === projectId) delete tab.unread;
         changes.push("focus");
       }
     } else {
@@ -1768,7 +1770,7 @@ export class FakeHost {
       this.appTabList.push(tab);
       changes.push("open");
     }
-    if (params.background !== true) this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    if (bring === "front") this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
     for (const change of changes) {
       if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
       this.tabChanged(change, tab);

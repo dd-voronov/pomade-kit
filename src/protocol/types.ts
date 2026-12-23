@@ -649,7 +649,9 @@ export interface StateSetParams {
 export interface OpenAppParams {
   /** What the tab renders; default "" (the app's default view). */
   route?: string;
-  /** The project whose tab strip gets the tab (a `ProjectRef.id`, the Workspace scope included); default the active project. Pomade switches to it. */
+  /** The project whose tab strip gets the tab (a `ProjectRef.id`, the Workspace scope included). Pomade switches to it.
+   *  Default: a tab frame's own tab's project, also while another is in front — which then stays in front; a panel's or an
+   *  overlay's is the active project; a backend's, a command's and a screen frame's the Workspace scope. */
   projectId?: string;
   /** A keyed tab: one per (app, key, project), opened right of the active tab or focused (`APP_TAB_KEY_RE`).
    *  Without it the call opens the icon-less tab or an icon's tab. */
@@ -667,7 +669,8 @@ export interface OpenAppParams {
 export interface UpdateAppTabParams {
   /** The keyed tab's key (`APP_TAB_KEY_RE`). */
   key: string;
-  /** The tab's project; default the active project, and the Workspace scope for a backend and a screen frame. */
+  /** The tab's project. Default as `OpenAppParams.projectId`: a tab frame's own tab's project, also while another is in
+   *  front; a panel's or an overlay's the active project; a backend's, a command's and a screen frame's the Workspace scope. */
   projectId?: string;
   /** Trimmed, non-empty. A tab the user renamed keeps their title. */
   title?: string;
