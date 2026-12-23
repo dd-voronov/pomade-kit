@@ -62,6 +62,8 @@ import {
   type PopupsModel,
   type PopupsState,
   type PopupMain,
+  type PopupView,
+  type AppPage,
   type UpdateAppTabParams,
   checkUpdateAppTab,
   type LiveAgentState,
@@ -936,17 +938,19 @@ export class FakeHost {
     if (!notice) throw new Error(`fake host: no notice #${index}`);
     const action = notice.action;
     if (!action) return;
-    if (action.kind === "openPage") {
-      const checked = checkAppPageOf(action.page, this.manifest);
-      if (!checked.ok) throw asCallError(checked.error);
-      if ("screen" in checked.value) this.showScreen(checked.value.screen);
-      else dispatchTabs(this.data, "tabs.openApp", { projectId: this.noticeProjects[index], ...checked.value.tab });
-      return;
-    }
+    if (action.kind === "openPage") return this.openOwnPage(action.page, this.noticeProjects[index]);
     const { kind, ...params } = action;
     const methods = { openFile: "tabs.openFile", openTerminal: "tabs.openTerminal", openAttached: "tabs.openAttached", openApp: "tabs.openApp" } as const;
     const method = methods[kind];
     dispatchTabs(this.data, method, { projectId: this.noticeProjects[index], ...params } as Record<string, unknown>);
+  }
+
+  /** Open a page of the app itself, a tab in `projectId` unless the page names its project. */
+  private openOwnPage(page: AppPage, projectId: string | undefined): void {
+    const checked = checkAppPageOf(page, this.manifest);
+    if (!checked.ok) throw asCallError(checked.error);
+    if ("screen" in checked.value) this.showScreen(checked.value.screen);
+    else dispatchTabs(this.data, "tabs.openApp", { projectId, ...checked.value.tab });
   }
 
   private dropNotice(index: number): void {
@@ -1840,6 +1844,17 @@ export class FakeHost {
   closePopup(item?: PopupMain, key?: string): void {
     const frame = this.screenFrame(key);
     this.setPopups(frame, closePopups(this.popupModels.get(frame) ?? emptyPopups(), item ? { item } : {}));
+  }
+
+  /** The user clicks "Open in project" in the header of the view `viewKey`, over the screen frame with `key`: its
+   *  `page` opens, a tab without a project in the Workspace scope. Throws when that view does not show or has no page. */
+  openPopupPage(viewKey: string, key?: string): void {
+    const state = this.popupsOf(this.screenFrame(key));
+    const shows = state.views.some((v) => v.key === viewKey);
+    const view = [state.main, ...state.beside].find((i): i is PopupView => i?.kind === "view" && i.key === viewKey);
+    if (!shows || !view) throw new Error(`fake host: no view ${JSON.stringify(viewKey)} shows`);
+    if (!view.page) throw new Error(`fake host: the view ${JSON.stringify(viewKey)} has no page to open`);
+    this.openOwnPage(view.page, WORKSPACE_PROJECT_ID);
   }
 
   private screenFrame(key: string | undefined): Frame {

@@ -988,7 +988,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.overlayResizes` | — (every height an overlay frame asked for with `overlay.resize`, in order, as given) |
 | `fake.pictureShows` | — (every `pictures.show`, in order: `{ paths, start }` — the paths normalized, `start` 0 when none was given) |
 | `fake.panelShows` | — (every `panel.show`, in order: `{ icon, route? }` — the icon shown, the call's or the app's first panel icon; `route` as given, absent when none) |
-| `fake.screenPopups(key?)` · `fake.closePopup(item?, key?)` · `fake.popupFrameSize` | — (a screen frame's popups as `PopupsState`; the user's × on one, or on all; the frame size the popups are laid out in, default `{ width: 1280, height: 800 }`) |
+| `fake.screenPopups(key?)` · `fake.closePopup(item?, key?)` · `fake.openPopupPage(viewKey, key?)` · `fake.popupFrameSize` | — (a screen frame's popups as `PopupsState`; the user's × on one, or on all; a click on "Open in project" of a view that shows; the frame size the popups are laid out in, default `{ width: 1280, height: 800 }`) |
 | `fake.screenOpens` | — (every `screen.open`, in order: `{ screen, key?, route? }` — the screen shown, the call's or the app's first; `key` and `route` as given, absent when none) |
 | `fake.openedPages` | — (every `apps.open`, in order: `{ app, page }` — the page as Pomade serves it: `{ tab }` with `projectId` the project it opened in, `{ screen }` with `screen` resolved; a page of the app itself is in `fake.openedTabs` or `fake.screenOpens` too) |
 | `fake.groupRowCounts` | — (the numbers the app set with `groupRow.setCount`, by top-level group id; a cleared group is absent) |
@@ -1340,7 +1340,8 @@ which Pomade does not draw: it says where (`card`), and the app draws it there.
 await host.popups.open({ main: { kind: "card", key: cardId }, area: { top: 64, right: 24, bottom: 120, left: 24 } });
 await host.popups.open({ beside: { kind: "terminal", tabId } });        // the stack: the terminal first, then the rest
 await host.popups.open({ beside: { kind: "file", path: "Projects/x/docs/limits.md" } });
-await host.popups.open({ beside: { kind: "view", key: "s1", title: "Nora's session" } });
+await host.popups.open({ beside: { kind: "view", key: "s1", title: "QuizLab · Theme toggle", label: "Session",
+  page: { tab: { key: "s1", kind: "session", projectId } } } });   // label and page are optional
 host.popups.onChange((p) => {
   drawCard(p.card);                                    // PopupRect | null, px in the screen frame
   drawViews(p.views);                                  // { key, rect }[]: the inside of each view that shows
@@ -1355,10 +1356,16 @@ await host.popups.forget({ main: { kind: "card", key: cardId } });  // a card th
 Every call answers the screen's `PopupsState` — `{ main, beside, open, swapped, expanded, card, views }`; the
 same reaches `host.popups.onChange` on every change, the user's included (a ×, a rolled line, the divider,
 a header dragged to swap the sides, ⤢). `beside` is a stack in a fixed order — the terminal first (one; another replaces it), then the views and files in the order opened —
-with one open (`open`, its index) and the others rolled up to a line each. A **view** `{ kind: "view", key, title }` has Pomade's frame and header, with `title` in it; the app draws
+with one open (`open`, its index) and the others rolled up to a line each. A **view** `{ kind: "view", key, title, label?, page? }` has Pomade's frame and header: `label`, a word of at
+most 24 characters (`POPUP_LABEL_MAX`), stands before `title` as "Terminal" does before a terminal's, and
+"Open in project" opens `page`, an `AppPage` of the same app, as its own `tabs.openApp` or `screen.open` from
+this screen would (a tab without `projectId` in the Workspace scope; one the app does not declare fails at the
+click). Without `label` there is no label, without `page` no button. The app draws
 the inside, on its own screen, exactly in the `rect` that `views` gives for its `key`. A view rolled up,
 hidden behind an expanded popup or closed is not in `views`: draw nothing for it. The key follows a card's
-rule and alone names the view; opening it again with another title retitles it. Alone, a view is 820 px wide.
+rule and alone names the view: opening it again replaces its title, label and page as a whole, wherever it stands
+— also beside a card kept closed. A view that shows keeps its place and stays expanded, so that is how a title
+changes while it is open; one rolled up is opened by it. Alone, a view is 820 px wide.
 An older Pomade refuses a view (`invalid-params`), and its `views` is always `[]`. The stack, the open item, the
 divider position and the side are kept per main popup (a card by `key`) for the run. `area` is the box the
 popups lie in, px in from the frame's edges (default 0). Only a screen frame may call; `popups.open` needs
@@ -1370,7 +1377,8 @@ are exported from `pomade-kit/protocol`, Pomade's own.
 
 The fake host serves popups for a screen frame, laid out in `fake.popupFrameSize` (default 1280 × 800):
 `fake.screenPopups(key?)` is the screen frame's `PopupsState` (of the frame with that key, else the first
-screen frame), `fake.closePopup(item?, key?)` is the user's × (`popups.changed` follows). A terminal must be
+screen frame), `fake.closePopup(item?, key?)` is the user's × (`popups.changed` follows), `fake.openPopupPage(viewKey, key?)` a
+click on a view's "Open in project". A terminal must be
 one of the fake's agent tabs (`agentTabs.list`), a file one of the fake workspace's.
 
 `skills` lists the agent skills the app ships — folders inside the build, each holding a

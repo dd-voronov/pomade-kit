@@ -763,12 +763,19 @@ export interface AppsOpenParams {
  *  inside the frame, where `PopupsState.views` says. */
 export type PopupItem = { kind: "terminal"; tabId: string } | { kind: "file"; path: string } | PopupView;
 
-/** A view of the app's own in a popup. `key` (`POPUP_CARD_KEY_RE`) names it: the same key is the same view, and
- *  opening it again with another title retitles it. `title` (trimmed, non-empty) stands in Pomade's header. */
+/** A view of the app's own in a popup. `key` (`POPUP_CARD_KEY_RE`) alone names it: the same key is the same view,
+ *  and opening it again replaces its `title`, `label` and `page` as a whole (one left out is gone). */
 export interface PopupView {
   kind: "view";
   key: string;
+  /** Stands in Pomade's header and on the rolled-up line (trimmed, non-empty). */
   title: string;
+  /** The word on the label before the title, as "Terminal" is on a terminal's: trimmed, 1 to `POPUP_LABEL_MAX`
+   *  characters. Without it there is no label. */
+  label?: string;
+  /** The page of the same app that "Open in project" in the header opens, as the app's own `tabs.openApp` or
+   *  `screen.open` from this screen would. Without it there is no button. An older Pomade shows neither. */
+  page?: AppPage;
 }
 
 /** Where the app draws one of its views: the inside of the popup's frame, under its header (frame viewport px). */

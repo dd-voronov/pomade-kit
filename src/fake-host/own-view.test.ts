@@ -78,6 +78,30 @@ describe("a view in a popup", () => {
   });
 });
 
+describe("a view's label and page", () => {
+  it("are heard with the view; Open in project opens the page", async () => {
+    const fake = createFakeHost(OPTIONS);
+    const app = await client(fake, { surface: "screen" });
+    const view = { kind: "view", key: "s1", title: "Nora", label: "Session", page: { tab: { route: "s/1", key: "s1", kind: "session", projectId: "beta" } } } as const;
+    expect((await app.popups.open({ main: view })).main).toEqual(view);
+    fake.openPopupPage("s1");
+    expect(fake.appTabs).toMatchObject([{ projectId: "beta", key: "s1", kind: "session", route: "s/1" }]);
+    expect(fake.activeProject.id).toBe("beta");
+
+    await app.popups.open({ main: { ...view, title: "Nora 2", page: { tab: { key: "s2" } } } });
+    expect(fake.screenPopups().main).toMatchObject({ title: "Nora 2", label: "Session" });
+    fake.openPopupPage("s1");
+    expect(fake.appTabs[1]).toMatchObject({ projectId: "__workspace__", key: "s2" });
+
+    await app.popups.open({ main: { ...view, page: { screen: { screen: "attic" } } } });
+    expect(() => fake.openPopupPage("s1")).toThrow("attic");
+    await app.popups.open({ main: { kind: "view", key: "s1", title: "Nora" } });
+    expect(() => fake.openPopupPage("s1")).toThrow("no page");
+    expect(() => fake.openPopupPage("s9")).toThrow("s9");
+    await expect(app.popups.open({ main: { ...view, label: "x".repeat(25) } })).rejects.toMatchObject({ code: "invalid-params" });
+  });
+});
+
 describe("an app's tab in the background", () => {
   it("opens and is updated without coming in front; the project in front stays", async () => {
     const fake = createFakeHost(OPTIONS);

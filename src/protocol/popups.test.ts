@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseHostMessage } from "./guards.js";
 import {
+  POPUP_LABEL_MAX,
   POPUP_MEMORY_MAX,
   arrangePopups,
   checkArrangePopups,
@@ -267,6 +268,47 @@ describe("views", () => {
     expect(closePopups(m, { item: view("s1", "Older") as PopupMain }).beside).toEqual([]);
   });
 
+  it("a label and a page are optional, checked and normalized", () => {
+    const check = (extra: object) => checkOpenPopups({ beside: { kind: "view", key: "s1", title: "Session", ...extra } });
+    expect(check({ label: " Session ", page: { tab: { key: "s1", title: " A ", background: true, x: 1 } } })).toStrictEqual({
+      ok: true,
+      value: { beside: { kind: "view", key: "s1", title: "Session", label: "Session", page: { tab: { route: "", key: "s1", title: "A" } } } },
+    });
+    expect(check({ label: undefined, page: undefined })).toStrictEqual({ ok: true, value: { beside: view("s1") } });
+    expect(check({ label: "x".repeat(POPUP_LABEL_MAX) }).ok).toBe(true);
+    expect(check({ page: { screen: { screen: "wall" } } }).ok).toBe(true);
+    for (const label of ["", "  ", 7, null, "x".repeat(POPUP_LABEL_MAX + 1)]) {
+      expect(check({ label })).toMatchObject({ ok: false, error: { code: "invalid-params", message: expect.stringContaining('"beside.label"') } });
+    }
+    for (const page of [null, "x", {}, { tab: {}, screen: {} }, { tab: { key: "/" } }]) {
+      expect(check({ page })).toMatchObject({ ok: false, error: { code: "invalid-params", message: expect.stringContaining('"beside.page"') } });
+    }
+  });
+
+  it("opened again it is the same view: its texts and page are replaced as a whole, its place and size stay", () => {
+    const named: PopupItem = { kind: "view", key: "s1", title: "A", label: "Session", page: { tab: { route: "", key: "s1" } } };
+    let m = open(emptyPopups(), { main: card("c"), beside: file("a.md") });
+    m = open(m, { beside: named });
+    const wide = arrangePopups(m, { expanded: "beside" });
+    if (!wide.ok) throw new Error(wide.error.message);
+    m = open(wide.model, { beside: view("s1", "B") });
+    expect(m).toMatchObject({ beside: [file("a.md"), view("s1", "B")], open: 1, expanded: "beside" });
+    expect(m.beside[1]).not.toHaveProperty("label");
+    // Another one of the stack, or the view while the main popup hides it, comes back beside.
+    expect(open(m, { beside: file("a.md") }).expanded).toBeNull();
+    expect(open({ ...m, expanded: "main" }, { beside: named }).expanded).toBeNull();
+    // Rolled up, it is opened.
+    expect(open(open(m, { beside: file("a.md") }), { beside: named }).open).toBe(1);
+  });
+
+  it("new texts reach the view beside a main popup that is closed", () => {
+    let m = open(emptyPopups(), { main: card("c"), beside: view("s1", "A") });
+    m = open(m, { main: view("s1", "B") });
+    expect(open(m, { main: card("c") }).beside).toEqual([view("s1", "B")]);
+    m = open(open(m, { main: card("d") }), { beside: view("s1", "C") });
+    expect(open(m, { main: card("c") }).beside).toEqual([view("s1", "C")]);
+  });
+
   it("the stack: the terminal, then views and files in the order opened", () => {
     let m = open(emptyPopups(), { main: card("c"), beside: file("a.md") });
     for (const beside of [view("s1"), file("b.md"), term("t1"), view("s2")]) m = open(m, { beside });
@@ -307,7 +349,8 @@ describe("views", () => {
   });
 
   it("cross the wire; a Pomade without views names none; malformed ones are no state", () => {
-    const state = popupsState(open(emptyPopups(), { main: view("s1") }), 1014, 700);
+    const named: PopupItem = { kind: "view", key: "s1", title: "A", label: "Session", page: { tab: { route: "", key: "s1" } } };
+    const state = popupsState(open(emptyPopups(), { main: named }), 1014, 700);
     expect(parsePopupsState(JSON.parse(JSON.stringify(state)))).toEqual(state);
     const { views: _views, ...older } = state;
     expect(parsePopupsState(older)).toEqual({ ...state, views: [] });

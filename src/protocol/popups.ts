@@ -3,6 +3,7 @@
 // layout that places them inside the screen frame. Pure; Pomade and the fake host both serve the
 // calls with these, so an app sees the same popups in both.
 
+import { checkAppPage } from "./app-page.js";
 import { APP_TAB_KEY_RE } from "./app-tabs.js";
 import { isPomadeFolderPath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
 import type {
@@ -16,12 +17,16 @@ import type {
   PopupItem,
   PopupMain,
   PopupRect,
+  PopupView,
   PopupViewRect,
   PopupsState,
 } from "./types.js";
 
 /** A card's and a view's key: the same rule as a keyed tab's key. */
 export const POPUP_CARD_KEY_RE = APP_TAB_KEY_RE;
+
+/** The longest label of a view, in characters: a word, as "Terminal" is. */
+export const POPUP_LABEL_MAX = 24;
 
 /** The width of a card alone: the app's card when nothing is beside it. */
 export const POPUP_CARD_WIDTH = 560;
@@ -57,7 +62,8 @@ function isObject(v: unknown): v is Record<string, unknown> {
 }
 
 /** A popup's item: a terminal by its tab id, a file by its workspace-relative path (normalized), a view by its key,
- *  with its title (trimmed). */
+ *  with its title and label (trimmed) and its page (`checkAppPage`: its shape alone — what the app does not declare
+ *  fails when the page opens). */
 export function checkPopupItem(v: unknown, name: string): Checked<PopupItem> {
   if (!isObject(v)) return no("invalid-params", `"${name}" must be an object`);
   if (v.kind === "terminal") {
@@ -77,7 +83,20 @@ export function checkPopupItem(v: unknown, name: string): Checked<PopupItem> {
       return no("invalid-params", `"${name}.key" must match ${POPUP_CARD_KEY_RE.source}`);
     }
     if (typeof v.title !== "string" || v.title.trim() === "") return no("invalid-params", `"${name}.title" must be a non-empty string`);
-    return { ok: true, value: { kind: "view", key: v.key, title: v.title.trim() } };
+    const value: PopupView = { kind: "view", key: v.key, title: v.title.trim() };
+    if (v.label !== undefined) {
+      const label = typeof v.label === "string" ? v.label.trim() : "";
+      if (label === "" || label.length > POPUP_LABEL_MAX) {
+        return no("invalid-params", `"${name}.label" must be a non-empty string of at most ${POPUP_LABEL_MAX} characters`);
+      }
+      value.label = label;
+    }
+    if (v.page !== undefined) {
+      const page = checkAppPage(v.page);
+      if (!page.ok) return no("invalid-params", `"${name}.page": ${page.message}`);
+      value.page = page.value;
+    }
+    return { ok: true, value };
   }
   return no("invalid-params", `"${name}.kind" must be "terminal", "file" or "view"`);
 }
@@ -185,7 +204,7 @@ export function checkForgetPopups(params: unknown): Checked<ForgetPopupsParams> 
 
 // ── The model ────────────────────────────────────────────────────────────────
 
-/** True when `a` and `b` are the same popup: the same card, tab, file or view (whatever its title). */
+/** True when `a` and `b` are the same popup: the same card, tab, file or view (whatever its texts and page). */
 export function samePopup(a: PopupMain, b: PopupMain): boolean {
   if (a.kind === "card") return b.kind === "card" && a.key === b.key;
   if (a.kind === "view") return b.kind === "view" && a.key === b.key;
@@ -263,7 +282,7 @@ function becomeMain(m: PopupsModel, main: PopupMain): void {
 }
 
 /** Put `item` in the stack beside the main popup and make it the open one: the stack holds one terminal, first (a
- *  new one replaces it), then the views and files in the order they came. A view already there takes the new title. */
+ *  new one replaces it), then the views and files in the order they came. A view already there takes the new texts and page; one that already shows, expanded, stays expanded. */
 function addBeside(m: PopupsModel, item: PopupItem): void {
   let at = m.beside.findIndex((b) => samePopup(b, item));
   if (at < 0) {
@@ -276,8 +295,19 @@ function addBeside(m: PopupsModel, item: PopupItem): void {
     }
   }
   m.beside[at] = item;
+  const shows = item.kind === "view" && at === m.open && m.expanded === "beside";
   m.open = at;
-  m.expanded = null;
+  if (!shows) m.expanded = null;
+}
+
+/** A view is one wherever it stands: its new texts and page go to every stack kept with it, too. */
+function renewKept(m: PopupsModel, item: PopupMain | undefined): void {
+  if (item?.kind !== "view") return;
+  for (const [key, kept] of m.kept) {
+    if (kept.beside.some((b) => samePopup(b, item))) {
+      m.kept.set(key, { ...kept, beside: kept.beside.map((b) => (samePopup(b, item) ? item : b)) });
+    }
+  }
 }
 
 /** `popups.open`. Refused: something beside with no main popup open or named. */
@@ -292,6 +322,8 @@ export function openPopups(model: PopupsModel, params: OpenPopupsParams): Popups
   if (params.main && (m.main === null || !samePopup(m.main, params.main))) becomeMain(m, params.main);
   else if (params.main) m.main = params.main;
   if (params.beside) addBeside(m, params.beside);
+  renewKept(m, params.main);
+  renewKept(m, params.beside);
   return { ok: true, model: m };
 }
 
