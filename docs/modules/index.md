@@ -13,7 +13,7 @@ and repo items use `meta`. A new area gets its row here first. How to use each m
 
 | Module | Covers | Where in code |
 |---|---|---|
-| `protocol` | the wire types and checks Pomade, the SDK and app backends share: Host API messages, events, manifests, git runs, agent sessions and tabs, notices, the broker, a page of an app (`AppPage`), what an app that runs agents reports of its agent and its sessions, and of the work it has going | `src/protocol/` (the attach protocol, `attach.ts`, belongs to `keeper`) |
+| `protocol` | the wire types and checks Pomade, the SDK and app backends share: Host API messages, events, manifests, git runs, agent sessions and tabs, notices, the broker, a page of an app (`AppPage`), what an app that runs agents reports of its agent and its sessions, and of the work it has going, browser pages for its agents | `src/protocol/` (the attach protocol, `attach.ts`, belongs to `keeper`) |
 | `sdk` | the Host API client for app frames and backends, design tokens and theme, the fake host (browser and Node) with a test agent provider, launching Pomade from a test | `src/sdk/`, `src/tokens/`, `src/fake-host/`, `src/node/`; `examples/hello/`, `e2e/` |
 | `frontmatter` | field-only frontmatter writes | `src/frontmatter/` |
 | `schedule` | the recurrence format and the next-occurrence engine | `src/schedule/` |

@@ -492,6 +492,10 @@ names the tab (default: the command). A missing path or folder is `not-found`, a
 file (or the reverse) `io-error`, an unknown project `not-found`.
 
 ```ts
+await host.tabs.openBrowser({ key: task.id });                                   // an agent's browser page, in its project
+```
+
+```ts
 await host.tabs.openAttached({ session: { app: "pomade-runner", session: "svc:coda-web" } });   // any app's session
 await host.tabs.openAttached({ session: { app: "hello", session: "ticker" }, title: "Ticker", projectId: "p1" });
 ```
@@ -845,6 +849,7 @@ host.events.onSubscribersChange((name, subscribed) => { /* first subscriber came
 | `attachedTab.action` | `{ session: { app, session }, action, projectId }` | a person clicked a header action the app contributed on an attached tab; delivered **only to the app that owns the session** (`EventBus.publishTo`) |
 | `power.sleep` · `power.wake` | `{}` | the Mac is about to sleep · is awake again |
 | `app.backend` | `{ app, state: "started" \| "stopped" }` | an app's backend began, or ended for whatever reason (an update, a crash, a removal). Not sticky |
+| `browsers.changed` · `browsers.returned` · `browsers.slotFree` · `browsers.unanswered` | "Browser pages for an app's agents" below | one of the app's browser pages changed, or its agent is to be woken; delivered **only to the app whose browser it is** |
 
 **App events** travel as `<appId>:<event>` (`pomade-runner:run.finished`); an event name is
 dot-separated lowerCamel words (`EVENT_NAME_RE`, at most 64 characters). A published event reaches
@@ -1004,6 +1009,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.screenOpens` | — (every `screen.open`, in order: `{ screen, key?, route? }` — the screen shown, the call's or the app's first; `key` and `route` as given, absent when none) |
 | `fake.openedPages` | — (every `apps.open`, in order: `{ app, page }` — the page as Pomade serves it: `{ tab }` with `projectId` the project it opened in, `{ screen }` with `screen` resolved; a page of the app itself is in `fake.openedTabs` or `fake.screenOpens` too) |
 | `fake.groupRowCounts` | — (the numbers the app set with `groupRow.setCount`, by top-level group id; a cleared group is absent) |
+| `fake.browsers` | `browsers.*` (the user and the pages behind the app's browsers: "Browser pages for an app's agents" below) |
 
 **The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab`)
 opens or focuses the app's tab as Pomade does: a route that a strip icon's tab renders (an icon with
@@ -1346,7 +1352,8 @@ the fake host serves the call against its `groups` (`createFakeHost({ groups })`
 
 **Popups over the screen — a live terminal, a file, the app's card.** From a screen frame the app opens
 popups over its screen: a terminal or agent tab (the very tab, kept running), a file in Pomade's own
-viewer, or a view of its own inside Pomade's frame, as the **main popup** in the middle, or **beside** it. The main popup may be the app's own card,
+viewer, a view of its own inside Pomade's frame, or an agent's browser page
+(`{ kind: "browser", key }`, "Browser pages for an app's agents" below), as the **main popup** in the middle, or **beside** it. The main popup may be the app's own card,
 which Pomade does not draw: it says where (`card`), and the app draws it there.
 
 ```ts
@@ -1368,7 +1375,7 @@ await host.popups.forget({ main: { kind: "card", key: cardId } });  // a card th
 
 Every call answers the screen's `PopupsState` — `{ main, beside, open, swapped, expanded, card, views }`; the
 same reaches `host.popups.onChange` on every change, the user's included (a ×, a rolled line, the divider,
-a header dragged to swap the sides, ⤢). `beside` is a stack in a fixed order — the terminal first (one; another replaces it), then the views and files in the order opened —
+a header dragged to swap the sides, ⤢). `beside` is a stack in a fixed order — the terminal first (one; another replaces it), then the views, files and browser pages in the order opened —
 with one open (`open`, its index) and the others rolled up to a line each. A **view** `{ kind: "view", key, title, label?, page? }` has Pomade's frame and header: `label`, a word of at
 most 24 characters (`POPUP_LABEL_MAX`), stands before `title` as "Terminal" does before a terminal's, and
 "Open in project" opens `page`, an `AppPage` of the same app, as its own `tabs.openApp` or `screen.open` from
@@ -2300,6 +2307,164 @@ await host.apps.open("pomade-crew", { tab: { route: "board", projectId } });    
 const fake = createFakeHost({ manifest, apps: { "pomade-crew": { screens: { "first-mate": { title: "First mate" } } } } });
 // …the click in the app
 expect(fake.openedPages).toEqual([{ app: "pomade-crew", page: { screen: { screen: "first-mate", key: "g1" } } }]);
+
+## Browser pages for an app's agents
+
+An app that runs agents opens web pages for them: one **browser** per key — the app's own name for it, such
+as a task's id — with at most two pages. Pomade keeps the pages, the addresses that may be opened, the
+kept sign-ins and who holds a page; the app keeps its agent's command, its cards and the words it wakes an
+agent with. The manifest says so once:
+
+```jsonc
+"browsers": { "command": "quiz-browser" }
+```
+
+`command` is the word Pomade's answers use ("Run `quiz-browser snapshot`"). It need not be one of the
+manifest's `commands`. The key is the permission: without it every `browsers.*` call, `tabs.openBrowser` and a
+popup's `browser` item are `capability-denied`. It is no value of `capabilities`, since an older Pomade refuses an app over
+a capability it does not know, while it only lists an unknown top-level key.
+
+```ts
+// the backend, on every connect
+for (const name of ["browsers.changed", "browsers.returned", "browsers.slotFree", "browsers.unanswered"] as const) {
+  await host.events.subscribe(name, …);
+}
+const { browsers, wakes } = await host.browsers.list();   // unknown-method: an older Pomade, go on without pages
+
+const answer = await host.browsers.run({
+  key: task.id,
+  title: task.title,                                       // the user reads "<project> · <title>" above the page
+  projectId: task.projectId,                               // default the Workspace scope
+  saveTo: join(taskFolder, "evidence"),                    // absolute: pictures; downloads go into downloads/ below it
+  uploadFrom: workingCopy,                                 // absolute; without it the agent uploads nothing
+  op: "navigate",
+  input: { url: "http://localhost:5173/" },
+});
+answer.text;                                               // the whole answer, in words for the agent
+```
+
+**Who may call.** `run`, `request`, `turn`, `stop`, `close` and `heard` are the backend's
+(`BACKEND_ONLY_METHODS`), `take` and `useSignIn` a visible frame's (`FRAME_ONLY_METHODS`; a hidden frame's call
+is `invalid-params`), `list`, `get` and `tabs.openBrowser` anyone's in the app. An app reaches only its own browsers.
+
+| `op` | `input` |
+|---|---|
+| `navigate` | exactly one of `url` (opens the browser when the key has none), `go` (`back`, `forward`, `reload`), `page` (1 or 2) |
+| `inspect` | nothing, or `waitFor`, `ref`, `find`, `from` (a line), `full` (with `from` only); `show` (`console`, `network`) alone |
+| `act` | `action`: `click`, `hover`, `drag` (`ref`, `to`), `set` (`ref`, `text`), `fill` (1 to 50 `fields`), `press` (`key`), `scroll` (`ref` or `direction`), `upload` (`files`) |
+| `capture` | `ref` or `fullPage`, `name`, `reason` — needed once the page may show the user's account |
+| `close` | nothing: stop the browser; `page: 2`: close that page; `withdraw: true`: take a waiting request back |
+| `pages` | nothing |
+
+The words assume a command with these subcommands: `open`, `back`, `forward`, `reload`, `snapshot`, `wait`,
+`click`, `hover`, `drag`, `fill`, `fillform`, `upload`, `press`, `scroll`, `screenshot`, `pages`, `selectpage`,
+`closepage`, `console`, `network`, `withdraw`, `stop`. The answer (`BrowserAnswer`) also carries its facts typed: `page`, `body`,
+`next`, `picture` (a path, never the bytes), `diagnostics`, `pages`.
+
+**Refusals.** A call the app made wrongly rejects with a `HostError`: `invalid-params`, `not-found` (project, folder),
+`capability-denied` and `outside-workspace` (folders). What the agent must hear is an answer: `refused: "invalid"` when it asked wrongly, else
+`refused: "refused"` with a `reason`:
+
+| `reason` | |
+|---|---|
+| `full` | no place for another browser; the key hears `browsers.slotFree` |
+| `held` | `held: "waiting"`: the agent asked for help (`close` with nothing or `withdraw` still works); `held: "user"`: the user has the page |
+| `no-browser` | none is open; the words say why it stopped |
+| `stale-ref` | a ref from before the page moved, the user had it, or of an earlier browser |
+| `address` | an address this browser does not open |
+| `busy` | another step did not end in time; nothing was done |
+| `timeout` | the step did not end in time and may still take effect |
+| `other` | the words say |
+
+A page that did not load is an ordinary answer.
+
+**Time.** One step at a time per browser, in the order the calls came. A step takes at most 30 s, opening the
+browser included (`BROWSER_STEP_MS`), and a call waits at most 25 s for its turn (`BROWSER_QUEUE_MS`): `run` answers
+within 55 s, since an app's command has to end within a minute. There is no cancel. A step that began runs to its end; one
+still waiting when the connection ends is dropped. Never send a lost call again: the fact's `did` says what was done last. `browsers.stop` and `close` drop the waiting steps
+as `busy`.
+
+**Sizes.** A read shows at most 400 lines or 20,000 characters, `find` 6,000, with `next` to read on; `text` and `body` end at
+1,000,000 characters (`BROWSER_TEXT_MAX`).
+
+**Folders.** `saveTo` lies in the app's own folder: `Apps/<app id>/` of the workspace or its state folder
+(`POMADE_APP_STATE`); it is made when missing and needs no `files.write`. `uploadFrom` lies there too, or, with `files.read`,
+anywhere in the workspace. Of the folders named `.pomade` only the workspace's own top one is closed, but for
+its worktrees; one below the app's own folder or in a project is open, such as
+`Apps/quiz-lab/engine/g1/.pomade/worktrees/tasks/shop`. Paths are checked with links followed; a file
+goes up only from below `uploadFrom` and from no `.git`. `checkBrowserFolder` and `isBrowserUpload` are the rules.
+
+**The fact.** `browsers.changed`, `list` and `get` carry the same one, whole (`BrowserFact`): `state`, `handle`
+(`{ session, generation }`, which browser of the key), `site`, `url`, `title`, `pages`, `did`, `watched`, `control`,
+`request` and `offer`, or for a stopped one `stopped`, `at` and `quit`. `control` is `waiting` (the agent asked for help),
+`taking` (the user pressed Take control, a step still ends) or `user`. While the user has the page the
+fact stands still, and nothing of what they type, open or answer crosses the socket. A browser that was open when Pomade quit is
+`stopped: "gone"`, `quit: true`, and keeps its handle.
+
+**Help on a card.**
+
+```ts
+const asked = await host.browsers.request({ key, site: "shop.example.com",
+  reason: "Sign in to see the order", after: "Read the order's number", signIn: true });   // backend
+if (asked.paused) putUpCard({ handle: asked.handle });
+else tellAgent(asked.text);                                // no-browser, held, or another site
+
+// the card's buttons, in the app's frame: from nothing but the user's press
+const taken = await host.browsers.take(key, handle);       // { taken: false, reason: "stopped" | "quit" }: take the card down
+await host.browsers.useSignIn({ key, handle, site: fact.offer.site });
+```
+
+- `request` pauses the browser and answers once the running step has ended. `reason` and `after` take 1 to 200 characters
+  each (`browserRequestTextProblem` checks one, `invalid-params` otherwise). It is withdrawn by `run` with
+  `op: "close"`, `input: { withdraw: true }`.
+- `take` hands over exactly the browser of `handle`, never a newer one of the key, whether or not a request waits, and shows its page: beside the main popup
+  of a screen (as the main one when none is open), from any other frame as a tab.
+- `offer` in the fact is a sign-in the user keeps that fits the page: `useSignIn` lets the waiting browser use it and gives it back to
+  the agent. Show it on the card and never tell the agent. `signInFailed: true` in a later `request` says that it did not
+  work: the browser that may use it already is offered nothing, so `offer.failed` shows at a later browser.
+- Frame-only keeps out an agent's shell, the app's commands and its backend. It proves no press: any script in the
+  app's visible frame can call, so keep what an agent wrote away from the client.
+
+**Events, and three that wake an agent.** All go only to the app whose browser it is.
+
+| Event | Payload | When |
+|---|---|---|
+| `browsers.changed` | `{ key, browser }`, `null` once closed | the fact changed: at most four a second per browser, the last state always |
+| `browsers.returned` | `{ id, key, handle, site, after?, saved?, kept?, cancelled? }` | the user gave the page back or let a kept sign-in be used (`saved`); `cancelled`: it stopped or crashed, or the app stayed away, while the agent waited or the user had it |
+| `browsers.slotFree` | `{ id, key }` | a browser stopped after this key was refused as `full` |
+| `browsers.unanswered` | `{ id, key, handle, site, url }` | nothing answers any more at a local address the agent opened, noticed when the user looks; once per outage |
+
+A `changed` still waiting is sent before the answer of `run`, `request`, `take`, `useSignIn`, `stop` and `close`, and before every wake of
+its key, whatever the rate: a copy of the facts is right when the answer or the wake arrives.
+
+The last three are **wakes**, kept by Pomade until `browsers.heard` names their ids. So that none is lost or acted on twice:
+on every connect subscribe, then `list`; put each wake, from an event or from `list`, in the app's own lasting inbox under its
+`id`, dropping an id that is there; then `heard`. An unheard wake never comes again as an event. One that no longer holds is dropped, and
+an unheard `returned` outlives Pomade's quit.
+
+**Life.** When the backend's connection ends, its browsers stay for 60 s (`BROWSER_GRACE_MS`) and are found again by key; then
+they stop, one the user has only when they give it back. They stop at once when the app is removed, the workspace switched or Pomade
+quits — the quit wakes nobody — and after 30 minutes unused, unwatched and not waited for. `browsers.stop` keeps the address, so the user can open the page
+again; `browsers.close` forgets the key, for a task that is over. The 200 browsers stopped last are kept.
+
+**In the user's sight.** `host.popups.open({ beside: { kind: "browser", key } })` shows the page over a screen, `host.tabs.openBrowser({ key })`
+as a tab of its project (`tabs.open` for both). Pomade draws all of it. A file of the project needs none of this: `tabs.openFile` and a popup's
+`file` show an HTML file as its page.
+
+The fake host shows scripted pages instead of a browser, and `fake.browsers` plays the user:
+
+```ts
+const fake = createFakeHost({ manifest, browsers: {
+  pages: { "http://localhost:5173/": { title: "Shop", controls: [{ role: "link", name: "Cart", opens: "http://localhost:5173/cart" }] } },
+  places: 2, signIns: ["example.com"], times: { step: 200, grace: 200 },
+} });
+await fake.browsers.takeControl("t1");
+fake.browsers.returnControl("t1");                         // browsers.returned
+```
+
+`facts`, `wakes`, `tabs`, `turns`, `headerOf`, `saved` and `uploads` read; `takeControl`, `userGoes`, `returnControl`, `stopPage`, `openAgain`, `watch`,
+`closeTab` and `keepSignIn` are the user; `holdSteps`, `silence`, `crash`, `idle`, `download` and `restartPomade` what happens to the pages. An
+address with no scripted page shows a small one of the fake's. `browsers: false` plays a Pomade without browser pages.
 
 ## Agent providers — what an app reports about its agent and its sessions
 
