@@ -700,6 +700,10 @@ export interface OpenScreenParams {
   route?: string;
 }
 
+/** One place of an app: a tab of its own (`tabs.openApp`'s params) or one of its screens (`screen.open`'s
+ *  params) — exactly one of the two keys. Checked by `checkAppPage`. */
+export type AppPage = { tab: OpenAppParams } | { screen: OpenScreenParams };
+
 // ── Popups over a screen (HOST-API §4 `popups`) ──────────────────────────────
 
 /** What a popup Pomade draws holds: a terminal or agent tab — the very tab, kept running — or a file in
