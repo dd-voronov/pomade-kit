@@ -951,6 +951,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.panelShows` | — (every `panel.show`, in order: `{ icon, route? }` — the icon shown, the call's or the app's first panel icon; `route` as given, absent when none) |
 | `fake.screenPopups(key?)` · `fake.closePopup(item?, key?)` · `fake.popupFrameSize` | — (a screen frame's popups as `PopupsState`; the user's × on one, or on all; the frame size the popups are laid out in, default `{ width: 1280, height: 800 }`) |
 | `fake.screenOpens` | — (every `screen.open`, in order: `{ screen, key?, route? }` — the screen shown, the call's or the app's first; `key` and `route` as given, absent when none) |
+| `fake.openedPages` | — (every `apps.open`, in order: `{ app, page }` — the page as Pomade serves it: `{ tab }` with `projectId` the project it opened in, `{ screen }` with `screen` resolved; a page of the app itself is in `fake.openedTabs` or `fake.screenOpens` too) |
 | `fake.groupRowCounts` | — (the numbers the app set with `groupRow.setCount`, by top-level group id; a cleared group is absent) |
 
 **The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab`)
@@ -2173,8 +2174,45 @@ try {
   the `HostError` code the handler threw. `params` default to `{}`.
 - A handler gets `from`: the caller's app id, `"pomade"` for Pomade itself (rule 7 reads).
 - Fake host: `createFakeHost({ apps: { "pomade-agents": { "sessions.last": () => ({…}) }, "slow": "not-responding" } })`
-  scripts other apps; `fake.callApi(method, params, { from })` calls the app's own served API — its
+  scripts other apps (a `FakeApp` value also says what an app declares, below); `fake.callApi(method, params, { from })` calls the app's own served API — its
   backend on the fake host's socket when it serves, else the frame that served last.
+
+## Opening another app's page
+
+`host.apps.open(app, page)` brings a page of another app in front: one of its tabs at a route, or one of
+its screens at a key and a route. A page, `AppPage`, has exactly one of two keys, which holds the params
+of the app's own call unchanged:
+
+```ts
+await host.apps.open("pomade-crew", { screen: { screen: "first-mate", key: groupId } });  // its screen.open
+await host.apps.open("pomade-crew", { tab: { route: "board", projectId } });              // its tabs.openApp
+```
+
+- What opens is exactly what that app's own `screen.open` or `tabs.openApp` would open — the same tab,
+  keyed tab or kept screen frame, navigated in the same way. A tab without `projectId` goes where the
+  caller's own `tabs.openApp` without one would go. The app's own id is allowed.
+- It needs the `tabs.open` capability. The manifest's `calls` is not needed: it declares whose data the app
+  reads, and opening a page reads nothing.
+- Only from a visible frame of the caller — an active tab, the shown panel, the overlay, the screen in
+  front — for tabs and screens alike: a hidden frame's call is `invalid-params`, a backend's or a
+  command's `capability-denied`.
+- Refused, with nothing opened and nothing moved: `app-absent` (the app is not installed, or not
+  available — the message says why), `not-found` (a screen the app does not declare, an unknown project),
+  `invalid-params` (a malformed page, a tab kind the app does not declare). A Pomade that does not know
+  the call answers `unknown-method`.
+- The rules: `checkAppPage(page)` checks a page's shape alone, for a page met where its app's manifest is
+  not at hand (a provider's session report); `checkAppPageOf(page, { id, tabKinds, screens })` checks it
+  against its app's manifest too (a parsed `Manifest` fits); `parseAppOpen(params)` reads the call's params.
+- Fake host: an `apps` value may be a `FakeApp` — `{ api?, tabKinds?, screens?, unavailable? }` — which
+  says what the other app declares; `unavailable` is the reason it cannot be hosted. An app given by its
+  handlers alone declares no screens and no tab kinds. `fake.openedPages` lists what was opened; the
+  project of a tab becomes active, and the app's own screen frames are hidden behind another app's screen.
+
+```ts
+const fake = createFakeHost({ manifest, apps: { "pomade-crew": { screens: { "first-mate": { title: "First mate" } } } } });
+// …the click in the app
+expect(fake.openedPages).toEqual([{ app: "pomade-crew", page: { screen: { screen: "first-mate", key: "g1" } } }]);
+```
 
 ## Backends and commands — the socket
 

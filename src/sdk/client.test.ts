@@ -637,6 +637,19 @@ describe("apps.call and api.serve", () => {
     await expect(bare).rejects.toMatchObject({ code: "app-absent" });
   });
 
+  it("apps.open sends the app and the page; resolves nothing; a refusal rejects with its code", async () => {
+    const t = setup();
+    const page = { screen: { screen: "first-mate", key: "g1" } };
+    const p = t.host.apps.open("crew-app", page);
+    expect(t.lastCall()).toMatchObject({ method: "apps.open", params: { app: "crew-app", page } });
+    t.ok(t.lastCall().id, {});
+    await expect(p).resolves.toBeUndefined();
+    const absent = t.host.apps.open("crew-app", { tab: { route: "board" } });
+    expect(t.lastCall().params).toEqual({ app: "crew-app", page: { tab: { route: "board" } } });
+    t.fail(t.lastCall().id, "app-absent", "not installed");
+    await expect(absent).rejects.toMatchObject({ code: "app-absent" });
+  });
+
   it("serves requests with the registered handlers and answers by id", async () => {
     const t = setup();
     const served = t.host.api.serve({

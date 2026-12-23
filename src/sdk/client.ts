@@ -19,6 +19,7 @@ import {
   type SetBadgeParams,
   type FrameTarget,
   type JsonValue,
+  type AppPage,
   type OpenAppParams,
   type WatchParams,
   type CreateFileParams,
@@ -333,6 +334,10 @@ export interface HostClient {
      *  `app-absent` (not installed or not running), `app-not-responding` (no answer in time) —
      *  both the caller's cue to fall back — or the serving app's own error. */
     call<T extends JsonValue = JsonValue>(app: string, method: string, params?: JsonValue, options?: AppCallOptions): Promise<T>;
+    /** Bring a page of another app in front (`tabs.open`): `{ tab }` opens what that app's own `tabs.openApp` would,
+     *  `{ screen }` what its `screen.open` would. Only from a visible frame of this app. `app-absent`: the app is not
+     *  installed or not available; `not-found`: a screen it does not declare, or no such project. A refused call changes nothing. */
+    open(app: string, page: AppPage): Promise<void>;
   };
   readonly agents: {
     /** Platform commands only (`pomade-git`): agents running in Pomade terminals inside `folder`. */
@@ -760,6 +765,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
           ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
         });
         return value as T;
+      },
+      async open(app, page) {
+        await call("apps.open", { app, page });
       },
     },
     agents: {
