@@ -700,6 +700,18 @@ export interface OpenScreenParams {
   route?: string;
 }
 
+/** One place of an app: a tab of its own (`tabs.openApp`'s params) or one of its screens (`screen.open`'s
+ *  params) — exactly one of the two keys. Checked by `checkAppPage`. */
+export type AppPage = { tab: OpenAppParams } | { screen: OpenScreenParams };
+
+/** `apps.open` — bring a page of an app in front, from a visible frame of the caller. */
+export interface AppsOpenParams {
+  /** The app whose page it is; the caller's own id is allowed. */
+  app: string;
+  /** What opens is what that app's own `tabs.openApp` or `screen.open` would open. */
+  page: AppPage;
+}
+
 // ── Popups over a screen (HOST-API §4 `popups`) ──────────────────────────────
 
 /** What a popup Pomade draws holds: a terminal or agent tab — the very tab, kept running — or a file in
@@ -893,6 +905,7 @@ export interface HostMethods {
   "notices.post": { params: NoticeParams; result: Record<string, never> };
   "notices.withdraw": { params: WithdrawNoticeParams; result: Record<string, never> };
   "apps.call": { params: AppsCallParams; result: JsonValue };
+  "apps.open": { params: AppsOpenParams; result: Record<string, never> };
   "api.serve": { params: Record<string, never>; result: ApiServeResult };
   "agents.liveIn": { params: AgentsLiveInParams; result: AgentsLiveInResult };
   "agentTabs.list": { params: AgentTabsListParams; result: AgentTabsListResult };
@@ -975,6 +988,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "notices.post": null,
   "notices.withdraw": null,
   "apps.call": null,
+  "apps.open": "tabs.open",
   "api.serve": null,
   "agents.liveIn": PLATFORM_CAPABILITY,
   "agentTabs.list": "agentTabs.read",

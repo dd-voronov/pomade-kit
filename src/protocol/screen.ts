@@ -17,43 +17,53 @@ export interface CheckedOpenScreenParams extends OpenScreenParams {
 }
 
 /**
- * Check `screen.open` params against the calling app's manifest `screens`: the normalized params
+ * Check the shape of `screen.open` params, with no manifest at hand: the params as given, or why they
+ * are `invalid-params`. Which screen an omitted `screen` names, and whether the app declares the named
+ * one, is left to `checkOpenScreenParams`. Omitted params are `{}`; unknown keys are dropped.
+ */
+export function checkOpenScreenShape(params: unknown): { ok: true; value: OpenScreenParams } | { ok: false; message: string } {
+  const p = params === undefined || params === null ? {} : params;
+  if (typeof p !== "object" || Array.isArray(p)) return { ok: false, message: "params must be an object" };
+  const o = p as Record<string, unknown>;
+  if (o.screen !== undefined && typeof o.screen !== "string") return { ok: false, message: '"screen" must be a screen id' };
+  if (o.key !== undefined && (typeof o.key !== "string" || !SCREEN_KEY_RE.test(o.key))) {
+    return { ok: false, message: `"key" must match ${SCREEN_KEY_RE.source}` };
+  }
+  if (o.route !== undefined && typeof o.route !== "string") return { ok: false, message: '"route" must be a string' };
+  return {
+    ok: true,
+    value: {
+      ...(o.screen !== undefined ? { screen: o.screen } : {}),
+      ...(o.key !== undefined ? { key: o.key } : {}),
+      ...(o.route !== undefined ? { route: o.route } : {}),
+    },
+  };
+}
+
+/**
+ * Check `screen.open` params against the opened app's manifest `screens`: the normalized params
  * (`screen` defaulted to the first declared screen), or why the call fails — `invalid-params` for a
- * param of the wrong shape, `not-found` for a screen the manifest does not declare (or none at all).
- * Omitted params are `{}`; unknown keys are dropped.
+ * param of the wrong shape (`checkOpenScreenShape`), `not-found` for a screen the manifest does not
+ * declare (or none at all).
  */
 export function checkOpenScreenParams(
   params: unknown,
   screens: Readonly<Record<string, AppScreen>> | undefined,
 ): { ok: true; value: CheckedOpenScreenParams } | { ok: false; code: "invalid-params" | "not-found"; message: string } {
-  const p = params === undefined || params === null ? {} : params;
-  if (typeof p !== "object" || Array.isArray(p)) return { ok: false, code: "invalid-params", message: "params must be an object" };
-  const o = p as Record<string, unknown>;
-  if (o.screen !== undefined && typeof o.screen !== "string") {
-    return { ok: false, code: "invalid-params", message: '"screen" must be a screen id' };
-  }
-  if (o.key !== undefined && (typeof o.key !== "string" || !SCREEN_KEY_RE.test(o.key))) {
-    return { ok: false, code: "invalid-params", message: `"key" must match ${SCREEN_KEY_RE.source}` };
-  }
-  if (o.route !== undefined && typeof o.route !== "string") return { ok: false, code: "invalid-params", message: '"route" must be a string' };
+  const shape = checkOpenScreenShape(params);
+  if (!shape.ok) return { ok: false, code: "invalid-params", message: shape.message };
+  const named = shape.value.screen;
   const ids = Object.keys(screens ?? {});
-  const screen = o.screen === undefined ? ids[0] : ids.find((id) => id === o.screen);
+  const screen = named === undefined ? ids[0] : ids.find((id) => id === named);
   if (screen === undefined) {
     return {
       ok: false,
       code: "not-found",
       message:
-        o.screen === undefined
+        named === undefined
           ? 'The app declares no screen (manifest "screens")'
-          : `No screen ${JSON.stringify(o.screen)} in the manifest's "screens"`,
+          : `No screen ${JSON.stringify(named)} in the manifest's "screens"`,
     };
   }
-  return {
-    ok: true,
-    value: {
-      screen,
-      ...(o.key !== undefined ? { key: o.key as string } : {}),
-      ...(o.route !== undefined ? { route: o.route as string } : {}),
-    },
-  };
+  return { ok: true, value: { ...shape.value, screen } };
 }

@@ -951,6 +951,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.panelShows` | — (every `panel.show`, in order: `{ icon, route? }` — the icon shown, the call's or the app's first panel icon; `route` as given, absent when none) |
 | `fake.screenPopups(key?)` · `fake.closePopup(item?, key?)` · `fake.popupFrameSize` | — (a screen frame's popups as `PopupsState`; the user's × on one, or on all; the frame size the popups are laid out in, default `{ width: 1280, height: 800 }`) |
 | `fake.screenOpens` | — (every `screen.open`, in order: `{ screen, key?, route? }` — the screen shown, the call's or the app's first; `key` and `route` as given, absent when none) |
+| `fake.openedPages` | — (every `apps.open`, in order: `{ app, page }` — the page as Pomade serves it: `{ tab }` with `projectId` the project it opened in, `{ screen }` with `screen` resolved; a page of the app itself is in `fake.openedTabs` or `fake.screenOpens` too) |
 | `fake.groupRowCounts` | — (the numbers the app set with `groupRow.setCount`, by top-level group id; a cleared group is absent) |
 
 **The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab`)
@@ -993,6 +994,9 @@ specs, and hosts the app's page in an iframe with `mountApp(fake, { src: appUrl 
 runs unchanged, as inside Pomade. The frame carries `allow="clipboard-write"`, as Pomade's app frames
 do: `navigator.clipboard.writeText` after a click works, reading the clipboard is denied. Working setup: `e2e/harness/` and `e2e/hello.spec.ts`, run by
 `playwright.config.ts` (the built app served on one origin, the harness on another).
+
+**An app that serves an agent provider's reports, or makes them:** `createTestProvider` and a stand-in
+agents app, "Agent providers" below.
 
 **An app with a backend** runs it against the fake host's socket, below; its frames then need the
 same fake host, in Node: the frame relay hosts them (below, "The frame relay").
@@ -2173,8 +2177,175 @@ try {
   the `HostError` code the handler threw. `params` default to `{}`.
 - A handler gets `from`: the caller's app id, `"pomade"` for Pomade itself (rule 7 reads).
 - Fake host: `createFakeHost({ apps: { "pomade-agents": { "sessions.last": () => ({…}) }, "slow": "not-responding" } })`
-  scripts other apps; `fake.callApi(method, params, { from })` calls the app's own served API — its
+  scripts other apps (a `FakeApp` value also says what an app declares, below); `fake.callApi(method, params, { from })` calls the app's own served API — its
   backend on the fake host's socket when it serves, else the frame that served last.
+
+## Opening another app's page
+
+`host.apps.open(app, page)` brings a page of another app in front: one of its tabs at a route, or one of
+its screens at a key and a route. A page, `AppPage`, has exactly one of two keys, which holds the params
+of the app's own call unchanged:
+
+```ts
+await host.apps.open("pomade-crew", { screen: { screen: "first-mate", key: groupId } });  // its screen.open
+await host.apps.open("pomade-crew", { tab: { route: "board", projectId } });              // its tabs.openApp
+```
+
+- What opens is exactly what that app's own `screen.open` or `tabs.openApp` would open — the same tab,
+  keyed tab or kept screen frame, navigated in the same way. A tab without `projectId` goes where the
+  caller's own `tabs.openApp` without one would go. The app's own id is allowed.
+- It needs the `tabs.open` capability. The manifest's `calls` is not needed: it declares whose data the app
+  reads, and opening a page reads nothing.
+- Only from a visible frame of the caller — an active tab, the shown panel, the overlay, the screen in
+  front — for tabs and screens alike: a hidden frame's call is `invalid-params`, a backend's or a
+  command's `capability-denied`.
+- Refused, with nothing opened and nothing moved: `app-absent` (the app is not installed, or not
+  available — the message says why), `not-found` (a screen the app does not declare, an unknown project),
+  `invalid-params` (a malformed page, a tab kind the app does not declare). A Pomade that does not know
+  the call answers `unknown-method`.
+- The rules: `checkAppPage(page)` checks a page's shape alone, for a page met where its app's manifest is
+  not at hand (a provider's session report); `checkAppPageOf(page, { id, tabKinds, screens })` checks it
+  against its app's manifest too (a parsed `Manifest` fits); `parseAppOpen(params)` reads the call's params.
+- Fake host: an `apps` value may be a `FakeApp` — `{ api?, tabKinds?, screens?, unavailable? }` — which
+  says what the other app declares; `unavailable` is the reason it cannot be hosted. An app given by its
+  handlers alone declares no screens and no tab kinds. `fake.openedPages` lists what was opened; the
+  project of a tab becomes active, and the app's own screen frames are hidden behind another app's screen.
+
+```ts
+const fake = createFakeHost({ manifest, apps: { "pomade-crew": { screens: { "first-mate": { title: "First mate" } } } } });
+// …the click in the app
+expect(fake.openedPages).toEqual([{ app: "pomade-crew", page: { screen: { screen: "first-mate", key: "g1" } } }]);
+
+## Agent providers — what an app reports about its agent and its sessions
+
+An app that runs agents (a provider) tells the agents app, `SESSIONS_APP_ID` (`"pomade-agents"`), who its
+agent is and which sessions are its own. The kit holds the names, shapes and checks; the agents app
+publishes and serves the two calls through the broker, so a provider names `"pomade-agents"` in its
+manifest's `calls`. Whose report it is comes from the broker's caller, never from a field.
+
+| Call | Takes | Answers |
+|---|---|---|
+| `PROVIDER_REPORT_AGENT_METHOD` (`provider.reportAgent`) | `ProviderAgent` | `{}` |
+| `PROVIDER_REPORT_SESSIONS_METHOD` (`provider.reportSessions`) | `{ sessions: ProviderSession[] }`, at most `REPORT_SESSIONS_MAX` (200) | `{ refused: [{ index, id?, message }] }` — every other session was taken |
+
+```ts
+import {
+  checkReportSessionsResult, PROVIDER_REPORT_AGENT_METHOD, PROVIDER_REPORT_SESSIONS_METHOD, SESSIONS_APP_ID,
+  usageQuarterAt, type JsonValue, type ProviderAgent, type ProviderSession,
+} from "pomade-kit/protocol";
+
+const agent: ProviderAgent = {
+  id: "harbor-crew",
+  name: "Harbor",
+  role: "Works on tasks in small crews",          // the role line
+  icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">…</svg>',
+  settings: { tab: { route: "settings" } },        // an AppPage of this app; absent until there is one
+};
+
+const session: ProviderSession = {
+  id: "lookout-7",
+  member: "lookout:quiz-3",                        // who is at work: stays when the session's id changes
+  role: { id: "lookout", label: "Lookout", labelMany: "Lookouts" },   // the provider's own, never a fixed list
+  task: { id: "quiz-3", label: "QUIZ-3", title: "Shuffle the answers", closed: false },
+  place: { project: "alpha" },                     // or { group: "tools" }: Pomade's ids, exactly one
+  startedBy: "crew-3",                             // the session that started it; absent = unknown, or the user
+  page: { screen: { screen: "bridge", key: "tools" } },               // where this app shows the session
+  own: {                                           // only for a session without a transcript the agents app can read
+    title: "Look for repeated questions",
+    startedAt: "2026-03-02T09:00:00Z",
+    lastActiveAt: "2026-03-02T09:50:00Z",
+    state: "working",                              // a SessionLiveState; with model, effort, account, agent, context,
+    model: "sonnet",                               // firstMessage and lastMessage: absent when not known
+    usage: [{
+      quarter: usageQuarterAt(Date.parse("2026-03-02T09:00:00Z")),
+      spent: [{ model: "sonnet", tokens: { input: 1000, output: 400, cacheRead: 9000, cacheWrite: 600 }, costUsd: 0.12 }],
+    }],
+  },
+};
+
+// An interface is no JsonValue to TypeScript, hence the casts.
+await host.apps.call(SESSIONS_APP_ID, PROVIDER_REPORT_AGENT_METHOD, agent as unknown as JsonValue);
+const answer = await host.apps.call(SESSIONS_APP_ID, PROVIDER_REPORT_SESSIONS_METHOD, { sessions: [session] } as unknown as JsonValue);
+const refused = checkReportSessionsResult(answer);   // null: a malformed answer, nothing is known of what was taken
+```
+
+**What a report means.** A report is the whole of a session's facts and replaces the one before: a field
+left out is cleared, and the same report again changes nothing. One exception: `own.usage` replaces the
+quarters it names and leaves the others, so `usage: []` leaves the known ones alone and a long history can go
+in several calls. A report without `own` clears it, its usage included. A task that opens again is reported
+with `closed: false`.
+
+**Usage by quarter of an hour.** `quarter` is `floor(ms / USAGE_QUARTER_MS)` from the UTC epoch
+(`usageQuarterAt(ms)`); whole quarters sum to the calendar days of any time zone. `spent: []` = active,
+nothing spent. Tokens and cost include the session's sub-agents; `costUsd` is the provider's own figure,
+`null` when not known. `mergeUsageQuarters(known, reported)` gives the usage after a report.
+
+**The icon** is SVG text that starts with `<svg`, at most `AGENT_ICON_MAX_BYTES` (16 KB). The kit does not
+sanitise it: show it only as an image (`<img src="data:image/svg+xml,…">`, the text through
+`encodeURIComponent`), never put it into a page as markup.
+
+**Serving** — the checks return only the known fields, texts trimmed; a refusal's message names the field
+(`"own.usage[2].quarter" must be …`):
+
+- `checkReportAgentParams(params)` → `{ ok: true, value: ProviderAgent }` or `{ ok: false, message }`.
+- `checkReportSessionsParams(params)` → `{ ok: true, value: { sessions, refused } }`: one bad session never
+  refuses the others. `{ ok: false, message }` only for a call that is not `{ sessions: [...] }` or has more
+  than `REPORT_SESSIONS_MAX`; answer it with `invalid-params`.
+- Refused: a session id twice in one call (the first good one is taken), a quarter twice in one session, a
+  model twice in one quarter, a `quarter` that is a time in seconds or milliseconds, a time without its
+  zone. Ids are at most 128 characters with no slashes; names, labels, titles, models and efforts are one
+  line of at most `REPORT_LABEL_MAX` (200) characters.
+- Not refused: an unknown field is dropped, at every level; an unknown `state` is read as none; a first or
+  last message is cut to `REPORT_MESSAGE_MAX` (16,384) characters, and a blank one is none.
+- Whether an agent id is free, and whether a project, group, account or agent exists, is the agents app's check.
+
+**Test the app that serves the calls** with the fake host's test provider, an invented app that calls it
+through the broker:
+
+```ts
+import { createFakeHost, createTestProvider } from "pomade-kit/fake-host";
+
+const fake = createFakeHost({ manifest });          // the agents app's; its backend or a frame serves the calls
+const provider = createTestProvider();              // { appId, projectId, groupId, startedAt, sessionIds }, all optional
+await provider.reportAgent(fake);                   // an icon, no settings page
+await provider.reportSessions(fake, provider.reports.started);            // resolves with the refused ones
+await provider.reportSessions(fake, provider.reports.firstMateRenewed);
+```
+
+| `provider.reports` | What it reports |
+|---|---|
+| `started` | a chain of three: a first mate started a crewmate, which started a lookout — a role no app knows, without a transcript, its usage in several quarters |
+| `firstMateRenewed` | the first mate under another session id, the same `member`; its crewmate still works |
+| `taskClosed` | the crewmate's task closed; the lookout over, its last quarter named again and a new one |
+| `taskReopened` | the task open again |
+
+The same options give the same reports: no clock, no random ids. Two providers with different `appId`s are
+two callers. `reportSessions` and `reportAgent` take any other value too, a bad one included.
+
+**Test a provider** against a stand-in agents app, a few lines with the kit's checks:
+
+```ts
+const reported: ProviderSession[] = [];
+const fake = createFakeHost({
+  manifest,                                         // the provider's, with "calls": ["pomade-agents"]
+  apps: {
+    [SESSIONS_APP_ID]: {
+      [PROVIDER_REPORT_AGENT_METHOD]: (params) => {
+        const checked = checkReportAgentParams(params);
+        if (!checked.ok) throw new HostError("invalid-params", checked.message);
+        return {};
+      },
+      [PROVIDER_REPORT_SESSIONS_METHOD]: (params) => {
+        const checked = checkReportSessionsParams(params);
+        if (!checked.ok) throw new HostError("invalid-params", checked.message);
+        reported.push(...checked.value.sessions);
+        return { refused: checked.value.refused.map((r) => ({ ...r })) };
+      },
+    },
+  },
+});
+
+```
 
 ## Backends and commands — the socket
 

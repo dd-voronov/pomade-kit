@@ -39,6 +39,10 @@ describe("brokerErrors", () => {
   it("absent and not responding are distinct codes a caller can fall back on", () => {
     expect(brokerErrors.notInstalled("x").code).toBe("app-absent");
     expect(brokerErrors.notRunning("x").code).toBe("app-absent");
+    expect(brokerErrors.unavailable("x", "its entry file is missing")).toEqual({
+      code: "app-absent",
+      message: 'The app "x" is not available: its entry file is missing',
+    });
     expect(brokerErrors.timeout("x", 100)).toEqual({ code: "app-not-responding", message: 'The app "x" did not answer within 100 ms' });
     expect(brokerErrors.gone("x").code).toBe("app-not-responding");
     expect(brokerErrors.notDeclared("a", "b")).toEqual({ code: "capability-denied", message: '"b" is not in the "calls" of a\'s manifest' });
