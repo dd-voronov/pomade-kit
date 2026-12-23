@@ -1361,7 +1361,9 @@ most 24 characters (`POPUP_LABEL_MAX`), stands before `title` as "Terminal" does
 "Open in project" opens `page`, an `AppPage` of the same app, as its own `tabs.openApp` or `screen.open` from
 this screen would (a tab without `projectId` in the Workspace scope; one the app does not declare fails at the
 click). Without `label` there is no label, without `page` no button. The app draws
-the inside, on its own screen, exactly in the `rect` that `views` gives for its `key`. A view rolled up,
+the inside, on its own screen, exactly in the `rect` that `views` gives for its `key` — above the scrim, on an opaque
+background, with `border-radius: 0 0 9px 9px`, the inside of the popup's round corners. Pointer, wheel and keys
+there are the app's; a view that comes to show gives the keyboard to the app's frame. A view rolled up,
 hidden behind an expanded popup or closed is not in `views`: draw nothing for it. The key follows a card's
 rule and alone names the view: opening it again replaces its title, label and page as a whole, wherever it stands
 — also beside a card kept closed. A view that shows keeps its place and stays expanded, so that is how a title
