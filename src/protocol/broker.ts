@@ -50,6 +50,10 @@ export const brokerErrors = {
     message: `"${target}" is not in the "calls" of ${caller}'s manifest`,
   }),
   notInstalled: (target: string): ErrorPayload => ({ code: "app-absent", message: `The app "${target}" is not installed` }),
+  unavailable: (target: string, reason: string): ErrorPayload => ({
+    code: "app-absent",
+    message: `The app "${target}" is not available: ${reason}`,
+  }),
   notRunning: (target: string): ErrorPayload => ({ code: "app-absent", message: `The app "${target}" is not running` }),
   unknownMethod: (target: string, method: string): ErrorPayload => ({
     code: "unknown-method",

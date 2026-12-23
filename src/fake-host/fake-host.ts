@@ -35,6 +35,12 @@ import {
   checkOverlayAnchor,
   checkShowPanelParams,
   checkOpenScreenParams,
+  checkAppPageOf,
+  parseAppOpen,
+  type AppScreen,
+  type AppTabKind,
+  type CheckedAppPage,
+  type CheckedOpenScreenParams,
   checkSetGroupRowCountParams,
   groupRowGroupProblem,
   checkOpenPopups,
@@ -173,9 +179,10 @@ export interface FakeHostOptions {
   git?: GitRepoState[];
   /** Where the app's build is, for `host.info` skill paths. Default `/fake/apps/<id>`. */
   appFolder?: string;
-  /** Other apps that are installed and running, by id: the API methods each serves (`apps.call`), or
-   *  `"not-responding"` for one that never answers. An app absent here is not installed. */
-  apps?: Record<string, FakeApi>;
+  /** Other apps that are installed, by id: the API methods each serves (`apps.call`), or `"not-responding"`
+   *  for one that never answers — or, as a `FakeApp`, also the tab kinds and screens it declares (`apps.open`)
+   *  and why it is unavailable. An app absent here is not installed. */
+  apps?: Record<string, FakeApi | FakeApp>;
   /** Pomade's agent tabs at start (`agentTabs.list`), in tab order. Default none. */
   agentTabs?: FakeAgentTabSeed[];
   /** The roster `agentTabs.launch` / `resume` accept and the default titles come from. Default Pomade's built-ins (claude, codex). */
@@ -190,6 +197,25 @@ export interface FakeHostOptions {
 
 /** Another app as `apps.call` reaches it in the fake host. */
 export type FakeApi = Record<string, ApiHandler> | "not-responding";
+
+/** Another installed app in the fake host: what it serves and what its manifest declares. */
+export interface FakeApp {
+  /** What `apps.call` reaches; absent = it serves nothing. */
+  api?: FakeApi;
+  /** Its manifest's `tabKinds`: the kinds an `apps.open` tab may name. */
+  tabKinds?: Record<string, AppTabKind>;
+  /** Its manifest's `screens`: what `apps.open` may show, the first the default. */
+  screens?: Record<string, AppScreen>;
+  /** Why Pomade cannot host it now (a broken install); every call that names it is then `app-absent`. */
+  unavailable?: string;
+}
+
+/** `FakeHostOptions.apps` holds a map of handlers (or `"not-responding"`) for an app that only serves an API. */
+function asFakeApp(app: FakeApi | FakeApp): FakeApp {
+  if (app === "not-responding") return { api: app };
+  const isApi = Object.values(app).some((v) => typeof v === "function");
+  return isApi ? { api: app as Record<string, ApiHandler> } : (app as FakeApp);
+}
 
 /** `fake.callApi` options. */
 export interface CallApiOptions {
@@ -244,6 +270,15 @@ export interface FakeOpenedScreen {
   key?: string;
   /** The route the call gave; absent when it gave none. */
   route?: string;
+}
+
+/** A page the app opened (`apps.open`), as the fake host records it. */
+export interface FakeOpenedPage {
+  /** The app whose page it is. */
+  app: string;
+  /** The page as Pomade serves it: a tab with its `projectId` filled in — the project it opened in — or a
+   *  screen with its `screen` resolved. */
+  page: CheckedAppPage;
 }
 
 /** A side panel the app brought forward (`panel.show`), as the fake host records it. */
@@ -381,6 +416,8 @@ export class FakeHost {
   readonly panelShows: FakeShownPanel[] = [];
   /** Every screen the app showed (`screen.open`), in order. */
   readonly screenOpens: FakeOpenedScreen[] = [];
+  /** Every page the app opened (`apps.open`), in order; one of the app's own is in `openedTabs` or `screenOpens` too. */
+  readonly openedPages: FakeOpenedPage[] = [];
   /** The size of a screen frame's viewport, which places the popups over it: where `PopupsState.card` says the
    *  app's card is. */
   popupFrameSize: { width: number; height: number } = { width: 1280, height: 800 };
@@ -431,7 +468,7 @@ export class FakeHost {
   private nextAppTab = 1;
   /** The absolute folder the fake workspace stands for (`FakeHostOptions.workspaceRoot`). */
   readonly workspaceRoot: string;
-  private readonly apps: Record<string, FakeApi>;
+  private readonly apps: ReadonlyMap<string, FakeApp>;
   private readonly appFolder: string;
   private nextRequestId = 1;
   private readonly agentTabModel: FakeAgentTabs;
@@ -471,7 +508,7 @@ export class FakeHost {
     }
     this.active = this.findScope(options.activeProject ?? null);
     this.gitRepos = scriptedRepos(options.git ?? []);
-    this.apps = { ...(options.apps ?? {}) };
+    this.apps = new Map(Object.entries(options.apps ?? {}).map(([id, app]) => [id, asFakeApp(app)]));
     this.appFolder = (options.appFolder ?? `/fake/apps/${parsed.manifest.id}`).replace(/\/+$/, "");
     this.workspaceRoot = (options.workspaceRoot ?? "/fake/workspace").replace(/\/+$/, "");
     this.data = {
@@ -1174,8 +1211,9 @@ export class FakeHost {
     const own = this.manifest.id;
     if (app === own) return this.route(own, method, callParams, timeoutMs);
     if (!(this.manifest.calls ?? []).includes(app)) throw asCallError(brokerErrors.notDeclared(own, app));
-    const target = this.apps[app];
-    if (target === undefined) throw asCallError(brokerErrors.notInstalled(app));
+    const known = this.apps.get(app);
+    if (!known || known.unavailable !== undefined) throw asCallError(brokerErrors.notInstalled(app));
+    const target = known.api ?? {};
     if (target === "not-responding") {
       await new Promise((resolve) => setTimeout(resolve, timeoutMs));
       throw asCallError(brokerErrors.timeout(app, timeoutMs));
@@ -1190,6 +1228,47 @@ export class FakeHost {
       if (err instanceof CallError) throw err;
       if (err instanceof HostError) throw new CallError(err.code, err.message);
       throw new CallError("app-error", err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** `apps.open`: another app's page is recorded, with what Pomade moves (the active project; this app's
+   *  screens hidden behind the other's); one of the app's own opens as its own call opens it. */
+  private openPage(frame: Frame, params: Record<string, unknown>): Record<string, never> {
+    const parsed = parseAppOpen(params);
+    if (!parsed.ok) throw asCallError(parsed.error);
+    const { app } = parsed;
+    const own = app === this.manifest.id;
+    const other = this.apps.get(app);
+    if (!own && !other) throw asCallError(brokerErrors.notInstalled(app));
+    if (!own && other?.unavailable !== undefined) throw asCallError(brokerErrors.unavailable(app, other.unavailable));
+    const { tabKinds, screens } = own ? this.manifest : (other ?? {});
+    const checked = checkAppPageOf(parsed.page, { id: app, tabKinds, screens });
+    if (!checked.ok) throw asCallError(checked.error);
+    if (frame.hidden) throw new CallError("invalid-params", "apps.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
+    if ("tab" in checked.value) {
+      const { projectId: named, ...rest } = checked.value.tab;
+      const projectId = this.data.project(named ?? (inNoProject(frame.target.surface) ? WORKSPACE_PROJECT_ID : undefined)).id;
+      const tab = { ...rest, projectId };
+      this.openedPages.push({ app, page: { tab } });
+      if (own) dispatchTabs(this.data, "tabs.openApp", tab);
+      else this.data.activate(projectId);
+      return {};
+    }
+    const { screen } = checked.value;
+    this.openedPages.push({ app, page: { screen } });
+    if (own) this.showScreen(screen);
+    else for (const f of this.frames) if (f.target.surface === "screen") f.hidden = true;
+    return {};
+  }
+
+  /** One screen is in front: its frames are shown (at `route`), the app's other screen frames hidden. */
+  private showScreen({ screen, key, route }: CheckedOpenScreenParams): void {
+    this.screenOpens.push({ screen, ...(key !== undefined ? { key } : {}), ...(route !== undefined ? { route } : {}) });
+    for (const other of this.frames) {
+      if (other.target.surface !== "screen") continue;
+      const mine = other.target.screen === screen && other.target.key === key;
+      other.hidden = !mine;
+      if (mine && route !== undefined) this.navigateFrame(other, route);
     }
   }
 
@@ -1491,6 +1570,8 @@ export class FakeHost {
       }
       case "apps.call":
         return this.callApp(params);
+      case "apps.open":
+        return this.openPage(frame, params);
       case "agents.liveIn":
         // An app is never the platform: the capability check above refused it.
         throw new CallError("capability-denied", "agents.liveIn is for Pomade's own commands");
@@ -1507,15 +1588,7 @@ export class FakeHost {
         if (frame.hidden) throw new CallError("invalid-params", "screen.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
         const checked = checkOpenScreenParams(params, this.manifest.screens);
         if (!checked.ok) throw new CallError(checked.code, checked.message);
-        const { screen, key, route } = checked.value;
-        this.screenOpens.push({ screen, ...(key !== undefined ? { key } : {}), ...(route !== undefined ? { route } : {}) });
-        // One screen is in front: its frames are shown (at `route`), the app's other screen frames hidden.
-        for (const other of this.frames) {
-          if (other.target.surface !== "screen") continue;
-          const mine = other.target.screen === screen && other.target.key === key;
-          other.hidden = !mine;
-          if (mine && route !== undefined) this.navigateFrame(other, route);
-        }
+        this.showScreen(checked.value);
         return {};
       }
       case "popups.get":

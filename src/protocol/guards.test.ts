@@ -340,6 +340,7 @@ describe("METHOD_CAPABILITY", () => {
       "notices.post": null,
       "notices.withdraw": null,
       "apps.call": null,
+      "apps.open": "tabs.open",
       "api.serve": null,
       "agents.liveIn": "platform",
       "agentTabs.list": "agentTabs.read",

@@ -17,6 +17,8 @@ export {
   type FakeProject,
   type FrameConnection,
   type FakeApi,
+  type FakeApp,
+  type FakeOpenedPage,
   type CallApiOptions,
 } from "./fake-host.js";
 export type { FakeGroup, FakeOpenedLink, FakeOpenedTab, FakePickRequest, FakeReveal, FakeWebLinksOpenIn, FakeWriteFailure } from "./data.js";
