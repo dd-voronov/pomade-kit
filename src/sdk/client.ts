@@ -80,6 +80,17 @@ import {
   type ApiServeResult,
   type RequestMessage,
   type AgentsLiveInResult,
+  type BrowserAnswer,
+  type BrowserFact,
+  type BrowserHandle,
+  type BrowsersListResult,
+  type BrowsersRequestParams,
+  type BrowsersRequestResult,
+  type BrowsersRunParams,
+  type BrowsersTakeResult,
+  type BrowsersUseSignInParams,
+  type BrowsersUseSignInResult,
+  type OpenBrowserTabParams,
   type AgentTabInfo,
   type AgentTabsCloseOptions,
   type AgentTabsCloseParams,
@@ -290,6 +301,9 @@ export interface HostClient {
      *  With `key`: the keyed tab for that key — opened right of the active tab, or focused and navigated to `route`;
      *  `title` and `kind` give it its title and app tab kind (manifest `tabKinds`). */
     openApp(params?: OpenAppParams): Promise<void>;
+    /** Open or focus the tab of one of this app's browser pages (`browsers.run`), in its project. A key with no
+     *  browser is `not-found`. */
+    openBrowser(params: OpenBrowserTabParams): Promise<void>;
     /** Tell Pomade the route this frame's own tab is at after navigating by itself: Pomade records it (no
      *  `route.changed` back), so a later `openApp`, notice or shortcut to another route navigates the tab, and
      *  `host.info`, a reload and a restart use it. Only for `welcome.surface === "tab"`. */
@@ -409,6 +423,36 @@ export interface HostClient {
      *  interrupt (`idle`), a prompt outside a turn, no agent, another's tab, no such tab — or (`working`)
      *  a turn that has not ended yet. */
     interrupt(tabId: string): Promise<AgentTabsInterruptResult>;
+  };
+  /** Browser pages for this app's agents (manifest `browsers`), one browser per key. `run`, `request`, `turn`, `stop`,
+   *  `close` and `heard` only from the backend, `take` and `useSignIn` only from a visible frame. The events are
+   *  `browsers.changed`, `browsers.returned`, `browsers.slotFree` and `browsers.unanswered` (`events.subscribe`). An
+   *  older Pomade answers `list()` with `unknown-method`. */
+  readonly browsers: {
+    /** One operation of an agent: at most 30 s, after at most 25 s behind other steps of the same browser. A refusal
+     *  is an answer; it rejects only for a call the app made wrongly. There is no cancel: after a lost connection
+     *  read the fact, never send the call again. */
+    run(params: BrowsersRunParams): Promise<BrowserAnswer>;
+    /** Pause the browser and ask the user for help; answers once the running step has ended, so that a card goes up on
+     *  a page that stands still. Withdrawn by `run` with `op: "close"`, `input: { withdraw: true }`. */
+    request(params: BrowsersRequestParams): Promise<BrowsersRequestResult>;
+    /** The agent's turn began or ended: words in Pomade's view. Say it again on every connect. */
+    turn(key: string, running: boolean): Promise<void>;
+    /** Stop the browser, also while the user has it; its address stays, so that the user can open it again. */
+    stop(key: string): Promise<void>;
+    /** The task is over: the browser, its fact, wakes, tabs and popups go, and the key is free. */
+    close(key: string): Promise<void>;
+    /** These wakes are in the app's own lasting inbox: Pomade drops them. */
+    heard(ids: string[]): Promise<void>;
+    /** This app's browsers, stopped ones included, and the wakes it has not heard: call it on every connect. */
+    list(): Promise<BrowsersListResult>;
+    get(key: string): Promise<BrowserFact | null>;
+    /** The user takes control of exactly this browser, from a button of the app's: its page shows and has the
+     *  keyboard. Needs no waiting request. Call it from nothing but the user's press. */
+    take(key: string, handle: BrowserHandle): Promise<BrowsersTakeResult>;
+    /** The user lets the waiting browser use the kept sign-in of its `offer`; the agent then has it back
+     *  (`browsers.returned` with `saved`). Call it from nothing but the user's press. */
+    useSignIn(params: BrowsersUseSignInParams): Promise<BrowsersUseSignInResult>;
   };
   readonly api: {
     /** Serve this app's API (the manifest's `api` methods) from this client; resolves with the
@@ -575,6 +619,10 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
         case "power.sleep":
         case "power.wake":
         case "app.backend":
+        case "browsers.changed":
+        case "browsers.returned":
+        case "browsers.slotFree":
+        case "browsers.unanswered":
           break;
         default:
           break;
@@ -745,6 +793,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       async openApp(params = {}) {
         await call("tabs.openApp", params);
       },
+      async openBrowser(params) {
+        await call("tabs.openBrowser", params);
+      },
       async setRoute(route) {
         // The app navigated by itself after Pomade's unheard move: its own route stands.
         unheardRoute = null;
@@ -851,6 +902,28 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       sendText: (params) => call("agentTabs.sendText", params),
       close: (tabId, options = {}) => call("agentTabs.close", { ...options, tabId } satisfies AgentTabsCloseParams),
       interrupt: (tabId) => call("agentTabs.interrupt", { tabId } satisfies AgentTabsInterruptParams),
+    },
+    browsers: {
+      run: (params) => call("browsers.run", params),
+      request: (params) => call("browsers.request", params),
+      async turn(key, running) {
+        await call("browsers.turn", { key, running });
+      },
+      async stop(key) {
+        await call("browsers.stop", { key });
+      },
+      async close(key) {
+        await call("browsers.close", { key });
+      },
+      async heard(ids) {
+        await call("browsers.heard", { ids });
+      },
+      list: () => call("browsers.list", {}),
+      async get(key) {
+        return (await call("browsers.get", { key })).browser;
+      },
+      take: (key, handle) => call("browsers.take", { key, handle }),
+      useSignIn: (params) => call("browsers.useSignIn", params),
     },
     api: {
       serve(handlers) {
