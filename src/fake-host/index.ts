@@ -22,6 +22,7 @@ export {
   type CallApiOptions,
 } from "./fake-host.js";
 export type { FakeGroup, FakeOpenedLink, FakeOpenedTab, FakePickRequest, FakeReveal, FakeWebLinksOpenIn, FakeWriteFailure } from "./data.js";
+export type { FakeBrowserControl, FakeBrowserOptions, FakeBrowserPage, FakeBrowsers, FakeBrowserTab } from "./browsers.js";
 export type { FakeGitReveal } from "./git.js";
 export { DEFAULT_FAKE_ROSTER, type FakeAgentTabSeed, type FakeOpenedAgentTab, type FakeSentAgentText, type FakeSession } from "./agent-tabs.js";
 export {

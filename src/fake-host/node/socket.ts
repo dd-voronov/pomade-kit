@@ -137,6 +137,7 @@ export async function serveFakeHost(fake: FakeHost, options: FakeSocketOptions):
   // As Pomade: the state folder exists before a backend or command is started with it.
   const appState = options.appState ?? join(userData, APP_STATE_DIR, appId);
   await mkdir(appState, { recursive: true });
+  fake.appState = appState;
   const helloTimeoutMs = options.helloTimeoutMs ?? HELLO_TIMEOUT_MS;
   const connections = new Set<Connection>();
 

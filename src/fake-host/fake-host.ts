@@ -58,6 +58,8 @@ import {
   closePopups,
   arrangePopups,
   forgetPopups,
+  dropPopupItem,
+  needsBrowsers,
   popupsState,
   type PopupsModel,
   type PopupsState,
@@ -133,6 +135,7 @@ import {
   type FakeWriteFailure,
 } from "./data.js";
 import { repoAt, reposInScope, scriptedRepos, type FakeGitReveal, type GitWatchState } from "./git.js";
+import { FakeBrowserModel, type FakeBrowserOptions, type FakeBrowsers } from "./browsers.js";
 import { DEFAULT_FAKE_ROSTER, FakeAgentTabs, type FakeAgentTabSeed, type FakeOpenedAgentTab, type FakeSentAgentText, type FakeSession } from "./agent-tabs.js";
 import { booleanParam, CallError, paramsObject, requestPath, requireAllowedTarget, stringParam } from "./params.js";
 import { controlPath, Workspace } from "./workspace.js";
@@ -205,6 +208,10 @@ export interface FakeHostOptions {
   workspaceRoot?: string;
   /** The person's "Web links open in" setting `tabs.openLink` follows. Default `"pomade"`, Pomade's own default. */
   webLinksOpenIn?: FakeWebLinksOpenIn;
+  /** The pages, places and kept sign-ins behind `browsers.*` (`fake.browsers`). `false`: a Pomade from before
+   *  browser pages — the calls are `unknown-method`, a popup's `browser` item is `invalid-params`, and nothing ever
+   *  arrives for the events. */
+  browsers?: FakeBrowserOptions | false;
 }
 
 /** Another app as `apps.call` reaches it in the fake host. */
@@ -507,11 +514,17 @@ export class FakeHost {
   private readonly appFolder: string;
   private nextRequestId = 1;
   private readonly agentTabModel: FakeAgentTabs;
+  private readonly browserModel: FakeBrowserModel;
+  /** Without browser pages, as an older Pomade (`FakeHostOptions.browsers: false`). */
+  private readonly withoutBrowsers: boolean;
+  /** The app's state folder (`POMADE_APP_STATE`), where `browsers.run` may save. Default `/fake/app-state/<id>`;
+   *  `serveFakeHost` sets the one it made. */
+  appState: string;
   private readonly requests = new Map<string, { frame: Frame; settle(outcome: { ok: true; value: JsonValue } | { ok: false; error: ErrorPayload }): void }>();
 
   constructor(options: FakeHostOptions = {}) {
     const parsed = parseManifest(
-      options.manifest ?? { id: "fake-app", name: "Fake app", version: "0.0.0", hostApi: HOST_API_VERSION, capabilities: [...CAPABILITIES] },
+      options.manifest ?? { id: "fake-app", name: "Fake app", version: "0.0.0", hostApi: HOST_API_VERSION, capabilities: [...CAPABILITIES], browsers: { command: "fake-app-browser" } },
     );
     if (!parsed.ok) throw new Error(`fake host: invalid manifest: ${parsed.errors.map((e) => e.message).join("; ")}`);
     this.manifest = parsed.manifest;
@@ -596,6 +609,28 @@ export class FakeHost {
       options.sessions ?? [],
       options.agentTabs ?? [],
     );
+    this.appState = `/fake/app-state/${parsed.manifest.id}`;
+    this.withoutBrowsers = options.browsers === false;
+    this.browserModel = new FakeBrowserModel(
+      {
+        appId: parsed.manifest.id,
+        command: parsed.manifest.browsers?.command ?? parsed.manifest.id,
+        filesRead: parsed.manifest.capabilities.includes("files.read"),
+        startId: this.startId,
+        workspace: this.workspace,
+        workspaceRoot: this.workspaceRoot,
+        appState: () => this.appState,
+        project: (id) => this.data.project(id),
+        emit: (changes) => this.emit(changes),
+        publish: (event, payload) => this.bus.publishTo(this.manifest.id, `browsers.${event}`, structuredClone(payload) as unknown as JsonValue),
+        backend: () => [...this.frames].some((f) => f.welcomed && f.target.surface === "backend"),
+        inFront: (projectId) => !this.screenShown && this.active.id === projectId,
+        activate: (projectId) => this.data.activate(projectId),
+        popupShows: (key) => [...this.popupModels].some(([frame, model]) => this.frames.has(frame) && frame.visible && showsBrowser(model, key)),
+        dropPopups: (key) => this.dropBrowserPopups(key),
+      },
+      options.browsers || {},
+    );
     for (const [key, value] of Object.entries(options.state ?? {})) {
       const bad = checkStateKey(key) ?? checkStateValue(value);
       if (bad) throw new Error(`fake host: invalid state ${JSON.stringify(key)}: ${bad}`);
@@ -649,6 +684,8 @@ export class FakeHost {
         frame.tab?.frames.delete(frame);
         this.dropRequests(frame);
         this.dropWork(frame);
+        this.browserModel.connectionEnded(frame);
+        this.browserModel.look();
         frame.watches.clear();
         frame.gitWatches.clear();
         frame.bus?.close();
@@ -1152,6 +1189,11 @@ export class FakeHost {
     return Object.fromEntries([...this.stateMap].map(([key, text]) => [key, JSON.parse(text) as JsonValue]));
   }
 
+  /** The app's browser pages (`browsers.*`): the user around them, the places, the kept sign-ins. */
+  get browsers(): FakeBrowsers {
+    return this.browserModel;
+  }
+
   // ── Protocol ─────────────────────────────────────────────────────────────
 
   private findScope(id: string | null): ProjectRef {
@@ -1197,6 +1239,7 @@ export class FakeHost {
 
   private handshake(frame: Frame, appHostApi: number): void {
     this.dropWork(frame);
+    this.browserModel.connectionEnded(frame);
     frame.watches.clear();
     frame.gitWatches.clear();
     frame.bus?.close();
@@ -1208,6 +1251,7 @@ export class FakeHost {
       return;
     }
     frame.welcomed = true;
+    if (frame.target.surface === "backend") this.browserModel.backendCame();
     // Every frame hears `project.changed` and `theme.changed` (its welcome carries the project and
     // the theme), subscribed or not; a socket client hears only what it subscribes to.
     frame.bus = this.bus.open(
@@ -1377,7 +1421,7 @@ export class FakeHost {
   private dispatch(frame: Frame, call: IncomingCall): unknown {
     if (!frame.welcomed) throw new CallError("not-ready", "call before welcome");
     const { method } = call;
-    if (!isMethod(method)) throw new CallError("unknown-method", `no method ${JSON.stringify(method)} in Host API v${this.hostApi}`);
+    if (!isMethod(method) || (this.withoutBrowsers && needsBrowsers(method))) throw new CallError("unknown-method", `no method ${JSON.stringify(method)} in Host API v${this.hostApi}`);
     if (isSocketSurface(frame.target.surface) && FRAME_ONLY_METHODS.includes(method)) {
       throw new CallError("capability-denied", `${method} needs an app frame; a backend or a command cannot call it`);
     }
@@ -1388,6 +1432,7 @@ export class FakeHost {
     if (capability && !(this.manifest.capabilities as readonly string[]).includes(capability)) {
       throw new CallError("capability-denied", `${method} needs the "${capability}" capability`);
     }
+    if (needsBrowsers(method) && !this.manifest.browsers) throw new CallError("capability-denied", NO_BROWSERS);
     // A socket client and a screen frame are in no project: where a call's project is optional, it is the Workspace scope.
     const scoped =
       inNoProject(frame.target.surface) && WORKSPACE_DEFAULT_METHODS.includes(method) ? withWorkspaceDefault(call.params) : call.params;
@@ -1484,6 +1529,20 @@ export class FakeHost {
       case "tabs.openLink":
       case "tabs.openApp":
         return dispatchTabs(this.data, method, params, frame.tab?.projectId);
+      case "browsers.take":
+      case "browsers.useSignIn":
+        if (!frame.visible) throw new CallError("invalid-params", `${method} needs a visible frame: an active tab, the shown panel, the overlay or the shown screen`);
+        return this.browserModel.dispatch(frame, method, params, (key) => this.showBrowser(frame, key));
+      case "browsers.run":
+      case "browsers.request":
+      case "browsers.turn":
+      case "browsers.stop":
+      case "browsers.close":
+      case "browsers.heard":
+      case "browsers.list":
+      case "browsers.get":
+      case "tabs.openBrowser":
+        return this.browserModel.dispatch(frame, method, params, () => undefined);
       case "project.list":
       case "project.getSettings":
       case "project.setSettings":
@@ -1830,7 +1889,10 @@ export class FakeHost {
    *  background becomes the active one there. */
   private bringTab(tab: AppTabRecord, bring: BringTab): void {
     const { projectId, tabId } = tab;
-    if (bring !== "background" || (projectId !== this.active.id && !this.activeTabs.has(projectId))) this.activeTabs.set(projectId, tabId);
+    if (bring !== "background" || (projectId !== this.active.id && !this.activeTabs.has(projectId))) {
+      this.activeTabs.set(projectId, tabId);
+      this.browserModel.tabLeftFront(projectId);
+    }
     // The change that brings it in front says that it is read.
     if (bring === "front" || this.inFront(tab)) delete tab.unread;
     if (bring === "front") this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
@@ -1939,8 +2001,28 @@ export class FakeHost {
     const state = this.popupsOf(frame);
     if (model !== before) {
       setTimeout(() => frame.post({ channel: CHANNEL, type: "event", name: "popups.changed", payload: state }), 0);
+      this.browserModel.look();
     }
     return state;
+  }
+
+  /** The page of a browser in front of the user: over a screen beside the main popup, or as the main one; from any
+   *  other frame as a tab. */
+  private showBrowser(frame: Frame, key: string): void {
+    if (frame.target.surface !== "screen") return this.browserModel.showTab(key, true);
+    const model = this.popupModels.get(frame) ?? emptyPopups();
+    const item = { kind: "browser", key } as const;
+    const isMain = model.main === null || (model.main.kind === "browser" && model.main.key === key);
+    const next = openPopups(model, isMain ? { main: item } : { beside: item });
+    if (next.ok) this.setPopups(frame, next.model);
+  }
+
+  private dropBrowserPopups(key: string): void {
+    for (const [frame, model] of [...this.popupModels]) {
+      const holds = (i: PopupMain | null): boolean => i?.kind === "browser" && i.key === key;
+      const kept = [...model.kept].some(([main, { beside }]) => main === `browser:${key}` || beside.some(holds));
+      if (kept || holds(model.main) || model.beside.some(holds)) this.setPopups(frame, dropPopupItem(model, { kind: "browser", key }));
+    }
   }
 
   private servePopups(frame: Frame, method: "popups.get" | "popups.open" | "popups.close" | "popups.arrange" | "popups.forget", params: unknown): PopupsState {
@@ -1960,6 +2042,10 @@ export class FakeHost {
             throw new CallError("not-found", `No terminal tab ${JSON.stringify(item.tabId)}`);
           }
           if (item?.kind === "file") existingFile(this.data, item.path);
+          if (item?.kind === "browser") {
+            if (this.withoutBrowsers) throw new CallError("invalid-params", 'A popup\'s "kind" must be "card", "terminal", "file" or "view"');
+            if (!this.manifest.browsers) throw new CallError("capability-denied", NO_BROWSERS);
+          }
         }
         const next = openPopups(model, p.value);
         if (!next.ok) return refuse(next);
@@ -2015,6 +2101,7 @@ export class FakeHost {
       frame.visible = visible;
       if (frame.welcomed) frame.post({ channel: CHANNEL, type: "event", name: "visibility.changed", payload: { visible } });
     }
+    this.browserModel.look();
     const tab = this.appTabList.find((t) => t.unread && this.inFront(t));
     if (!tab) return;
     delete tab.unread;
@@ -2095,6 +2182,15 @@ export class FakeHost {
 /** Create a fake host. */
 export function createFakeHost(options?: FakeHostOptions): FakeHost {
   return new FakeHost(options);
+}
+
+const NO_BROWSERS = 'The manifest declares no "browsers"';
+
+/** Whether the browser page of `key` is what the user sees of these popups. */
+function showsBrowser(model: PopupsModel, key: string): boolean {
+  const { main, expanded } = model;
+  const beside = model.beside[model.open];
+  return (main?.kind === "browser" && main.key === key && expanded !== "beside") || (beside?.kind === "browser" && beside.key === key && expanded !== "main");
 }
 
 /** A socket client and a screen frame belong to no project: a call that names none acts in the Workspace scope. */
