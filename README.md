@@ -809,6 +809,8 @@ host.events.onSubscribersChange((name, subscribed) => { /* first subscriber came
 | `agentTab.exited` | `{ tabId, projectId, agentId, sessionId \| null, reason }` | an agent process in a tab ended — `reason` `exit` · `crash` · `tab-closed` · `quit` |
 | `agentTab.promptDropped` | `{ tabId, projectId, agentId }` | a background launch's prompt was not handed over: the agent showed neither its input box nor a prompt of its own for 30 s. The tab stays. Delivered **only to the app whose launch opened the tab** (`EventBus.publishTo`) |
 | `attachedTab.action` | `{ session: { app, session }, action, projectId }` | a person clicked a header action the app contributed on an attached tab; delivered **only to the app that owns the session** (`EventBus.publishTo`) |
+| `power.sleep` · `power.wake` | `{}` | the Mac is about to sleep · is awake again |
+| `app.backend` | `{ app, state: "started" \| "stopped" }` | an app's backend began, or ended for whatever reason (an update, a crash, a removal). Not sticky |
 
 **App events** travel as `<appId>:<event>` (`pomade-runner:run.finished`); an event name is
 dot-separated lowerCamel words (`EVENT_NAME_RE`, at most 64 characters). A published event reaches
@@ -938,6 +940,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.setAgentBackgroundWork(tabId, running)` | — (work the agent's turn started, a shell left running, still goes, or has ended: while the agent is idle `agentTabs.close` answers `working` unless the app passes `endBackgroundWork: true`, and `agentTabs.interrupt` answers `idle`) |
 | `fake.refuseAgentInterrupt(tabId, reason)` | — (the tab's `agentTabs.interrupt` answers `reason` until set back to `null`: `"needs-you"`, its agent waits at a prompt outside a turn; `"working"`, its turn does not end in time). `fake.interruptedAgentTabs` lists every tab whose turn the app interrupted |
 | `fake.emitEvent(name, payload)` | a platform event or another app's `<appId>:<event>` to the frames subscribed to it |
+| `fake.workingAgents` · `fake.powerHold` · `fake.refusePowerHold(refuse)` | — (the agents of the backend's last `work.report`, `[]` once it is gone; the reason of its `power.hold`, `null` when nothing is held; `true`: the system refuses the next holds, `io-error`, until set back) |
 | `fake.subscribeAs(appId, name, heard?)` | — (another app subscribes to this app's event `name`: `hasSubscribers` turns true and `events.subscribersChanged` fires; what it hears is pushed to `heard`; returns its unsubscribe). `fake.published` lists every `events.publish` (`{ name, payload }`), `fake.subscriptions` the names the frames subscribe to |
 | `fake.readFile(path)` | — (returns the file's text: what the app's writes left) |
 | `fake.symlink(path, target)` | `create` (a link listings report as its target's kind) |
@@ -1367,7 +1370,18 @@ with its own runtime and that talks to it over the socket ("Backends and command
 
 `entry` is a `.js`, `.mjs` or `.cjs` file inside the build; `mode` is `"with-pomade"` (runs while
 Pomade runs, restarted after a crash) or `"always-on"` (a login item that keeps running when Pomade
-quits); `restartOnUpdate: true` (always-on only) lets an update restart the running backend.
+quits); `restartOnUpdate: true` (always-on only) lets an update restart the running backend. Two more keys
+are for `with-pomade` only:
+
+- `update`: when a new version of the app takes over. `"now"` (the default) restarts the backend at the
+  install; `"next-start"` changes nothing while Pomade runs — backend, frames, commands and manifest stay on
+  the version Pomade started with until Pomade starts again. For an app whose agents must not be cut off.
+- `stopGraceMs`: the time the backend has from SIGTERM to SIGKILL, a whole number from
+  `BACKEND_STOP_GRACE_MIN_MS` (1000) to `BACKEND_STOP_GRACE_MAX_MS` (10000), default `BACKEND_STOP_GRACE_MS`
+  (3000). SIGTERM is the only word that the backend must stop; Pomade answers its calls until it has exited.
+  The `startId` of `pomade.ready` tells a restart of the backend alone (the same id) from a start of Pomade.
+
+The manifest keeps both as given, absent when not given. A Pomade that does not know them ignores them.
 Bundle the backend into its entry — an installed build has no `node_modules`. Invalid keys are
 reported as `"backend.mode"` etc. The id `pomade` is reserved for Pomade itself.
 
@@ -2162,7 +2176,7 @@ client — its backend, else a frame — and back:
 ```ts
 // Serve (in the backend, or a frame): one handler per method; return plain JSON.
 await host.api.serve({
-  jobsForRepo: async (params, { from }) => ({ jobs: await jobsFor((params as { repo: string }).repo) }),
+  jobsForRepo: async (params, { from, client }) => ({ jobs: await jobsFor((params as { repo: string }).repo) }),
 });
 
 // Call: reject with HostError — fall back on "app-absent" / "app-not-responding".
@@ -2182,9 +2196,15 @@ try {
   away), `app-error` (the handler threw something other than `HostError`, or answered non-JSON), or
   the `HostError` code the handler threw. `params` default to `{}`.
 - A handler gets `from`: the caller's app id, `"pomade"` for Pomade itself (rule 7 reads).
+- It also gets `client`, the kind of client that called (`ClientKind`): `"frame"`, `"command"`, `"backend"`,
+  or `"pomade"` for Pomade's own surfaces (its command `pomade-git` is a `"command"` with `from: "pomade"`).
+  Pomade sets it from the connection the call came on (`clientKindOf(surface)`); nothing in a call can set
+  it, and a socket client is never a `"frame"`. So a method only a person may use checks
+  `client === "frame"`. An older Pomade does not say: `client` is absent, which is never proof of a frame.
 - Fake host: `createFakeHost({ apps: { "pomade-agents": { "sessions.last": () => ({…}) }, "slow": "not-responding" } })`
-  scripts other apps (a `FakeApp` value also says what an app declares, below); `fake.callApi(method, params, { from })` calls the app's own served API — its
-  backend on the fake host's socket when it serves, else the frame that served last.
+  scripts other apps (a `FakeApp` value also says what an app declares, below); `fake.callApi(method, params, { from, client })` calls the app's own served API — its
+  backend on the fake host's socket when it serves, else the frame that served last. `client` is by default
+  `"pomade"` for the platform and `"backend"` for another app; `null` plays a Pomade that does not say.
 
 ## Opening another app's page
 
@@ -2436,6 +2456,26 @@ if (up.status === "connected") up.host;      // up.launched: this call started i
   `state` (`"working" | "needs-you" | "idle"`) when known, absent = count it as working;
   `terminalPids` the shells of the Pomade terminals it runs in, so an agent process descended from
   one is known as this agent's. For an app it is `capability-denied` (`PLATFORM_CAPABILITY`). They reach app APIs with `host.apps.call` like apps.
+- **A backend with agents at work** tells Pomade so. Both last as long as the connection, so do them again in
+  every `onConnect`; both are the backend's alone (`BACKEND_ONLY_METHODS`: a frame or a command gets
+  `capability-denied`), and an older Pomade answers `unknown-method`:
+
+  ```ts
+  // Who is in the middle of work now, one entry per agent: Pomade asks before a quit cuts them off.
+  await host.work.report({ agents: [{ place: { project: "alpha" }, label: "crewmate", labelMany: "crewmates" }] });
+  await host.work.report({ agents: [] });                  // each report replaces the one before
+  // Keep the Mac awake: the screen may go dark, a closed lid still sleeps.
+  await host.power.hold({ reason: "Two crewmates at work" });   // one hold per app; again = a new reason
+  await host.power.release();                              // nothing held is no error
+  await host.events.subscribe("power.wake", () => { /* pick the work up again; "power.sleep" comes before */ });
+  ```
+
+  `place` is a `SessionPlace`, a project or a group by Pomade's ids. `power.hold` is `io-error` when
+  the system refuses the hold: nothing is held, and calling again is fine. When a backend has two connections,
+  the one that reported or held last counts. `checkWorkReport` and `checkPowerHold` hold the rules. In the
+  fake host `fake.workingAgents` is the last report, `fake.powerHold` the reason held for or `null`,
+  `fake.refusePowerHold(true)` makes the system refuse, and `fake.emitEvent` plays `power.sleep`,
+  `power.wake` and `app.backend`.
 - `host.onClose(cb)` runs when the client closes — `close()`, or Pomade went away.
 - `appStateDir()` is the app's machine-local state folder, `POMADE_APP_STATE`
   (`<userData>/app-state/<id>/`, absolute) — run history, captured output, caches, a control

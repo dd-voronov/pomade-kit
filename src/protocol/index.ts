@@ -28,6 +28,7 @@ export * from "./attach.js";
 export * from "./agent-tabs.js";
 export * from "./agent-sessions.js";
 export * from "./agent-provider.js";
+export * from "./app-life.js";
 export * from "./git-runs.js";
 export * from "./web-links.js";
 export * from "./name-search.js";

@@ -17,6 +17,7 @@ import type { ShowPicturesParams } from "./pictures.js";
 import type { FindByNameParams, FindByNameResult } from "./name-search.js";
 import type { AttachedTabActionPayload, SessionRef } from "./attach.js";
 import type { LiveAgentState } from "./agent-sessions.js";
+import type { AppBackendPayload, PowerHoldParams, PowerPayload, WorkReportParams } from "./app-life.js";
 import type {
   AgentTabChangedPayload,
   AgentTabPromptDroppedPayload,
@@ -54,6 +55,19 @@ export type Surface = "tab" | "panel" | "overlay" | "screen" | ClientRole;
 export type ClientRole = "backend" | "command";
 
 export const CLIENT_ROLES: readonly ClientRole[] = ["backend", "command"];
+
+/** What kind of client called an app's API (`RequestMessage.client`): a frame of any surface, a command,
+ *  a backend, or Pomade itself — its own surfaces, not one of its commands (`pomade-git`), which is a
+ *  `command` whose `from` is `"pomade"`. */
+export type ClientKind = "frame" | ClientRole | "pomade";
+
+export const CLIENT_KINDS: readonly ClientKind[] = ["frame", ...CLIENT_ROLES, "pomade"];
+
+/** The kind of client a connection is, from the surface Pomade opened it as — never from what the
+ *  client says of itself. A socket client is never a `frame`. */
+export function clientKindOf(surface: Surface): ClientKind {
+  return surface === "backend" || surface === "command" ? surface : "frame";
+}
 
 /** Pomade's theme (HOST-API §3 `welcome`, §4 `theme.changed`). Pomade's design tokens key each
  *  theme by `data-theme` on the root element (`pomade-kit/tokens.css`, `followTheme`). */
@@ -924,6 +938,9 @@ export interface HostMethods {
   "popups.forget": { params: ForgetPopupsParams; result: PopupsState };
   "screen.close": { params: Record<string, never>; result: Record<string, never> };
   "groupRow.setCount": { params: SetGroupRowCountParams; result: Record<string, never> };
+  "work.report": { params: WorkReportParams; result: Record<string, never> };
+  "power.hold": { params: PowerHoldParams; result: Record<string, never> };
+  "power.release": { params: Record<string, never>; result: Record<string, never> };
 }
 export type MethodName = keyof HostMethods;
 export type MethodParams<M extends MethodName> = HostMethods[M]["params"];
@@ -1007,6 +1024,9 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "popups.forget": null,
   "screen.close": null,
   "groupRow.setCount": null,
+  "work.report": null,
+  "power.hold": null,
+  "power.release": null,
 };
 
 export const METHOD_NAMES = Object.keys(METHOD_CAPABILITY) as MethodName[];
@@ -1054,6 +1074,9 @@ export interface HostEvents {
   "agentTab.changed": AgentTabChangedPayload;
   "agentTab.promptDropped": AgentTabPromptDroppedPayload;
   "attachedTab.action": AttachedTabActionPayload;
+  "power.sleep": PowerPayload;
+  "power.wake": PowerPayload;
+  "app.backend": AppBackendPayload;
   "events.subscribersChanged": SubscribersChangedPayload;
 }
 export type EventName = keyof HostEvents;
@@ -1151,6 +1174,9 @@ export interface RequestMessage {
   id: string;
   /** The calling app's id (`"pomade"` for the platform). */
   from: string;
+  /** Which kind of client called, set by Pomade from the connection the call came on; the caller cannot
+   *  set it. Absent = this Pomade does not say, which proves nothing about the caller. */
+  client?: ClientKind;
   method: string;
   params: JsonValue;
 }

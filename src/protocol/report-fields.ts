@@ -1,6 +1,6 @@
 // How a report's fields are read: a reader returns the checked value or throws a `ReportError` that names
 // the field, and `attempt` turns the two into a check's answer. Shared by the checks of what an app
-// reports (`agent-provider.ts`, `work.ts`). Pure, and no part of the package's exports.
+// reports (`agent-provider.ts`, `app-life.ts`). Pure, and no part of the package's exports.
 
 import type { SessionPlace } from "./agent-provider.js";
 import { AGENT_TAB_TITLE_MAX } from "./agent-tabs.js";

@@ -100,7 +100,24 @@ export interface AppBackend {
   mode: BackendMode;
   /** `always-on` only: an app update restarts the running backend (default: it keeps running). */
   restartOnUpdate: boolean;
+  /** `with-pomade` only, as the manifest gives it: when a new version takes over; absent = `now`. */
+  update?: BackendUpdate;
+  /** `with-pomade` only, as the manifest gives it: the time in ms the backend has from SIGTERM to
+   *  SIGKILL; absent = `BACKEND_STOP_GRACE_MS`. Pomade answers its calls until it has exited. */
+  stopGraceMs?: number;
 }
+
+/** When a new version of an app takes over: `now`, its backend restarted at the install, or
+ *  `next-start`, all of the app on the version Pomade started with until Pomade starts again. */
+export type BackendUpdate = "now" | "next-start";
+
+export const BACKEND_UPDATES: readonly BackendUpdate[] = ["now", "next-start"];
+
+/** The time a `with-pomade` backend has to stop when its manifest gives none, and the bounds of
+ *  `stopGraceMs`. */
+export const BACKEND_STOP_GRACE_MS = 3000;
+export const BACKEND_STOP_GRACE_MIN_MS = 1000;
+export const BACKEND_STOP_GRACE_MAX_MS = 10_000;
 
 /** One agent skill an app ships (manifest `skills[]`, HOST-API §1). */
 export interface AppSkill {
@@ -674,7 +691,7 @@ function parseCommands(raw: unknown, ownId: unknown, errors: ManifestError[]): A
   return out;
 }
 
-/** `backend` (HOST-API §1): `{ entry, mode, restartOnUpdate? }`. */
+/** `backend` (HOST-API §1): `{ entry, mode, restartOnUpdate?, update?, stopGraceMs? }`. */
 function parseBackend(raw: unknown, errors: ManifestError[]): AppBackend | undefined {
   if (!isObject(raw)) {
     errors.push({ field: "backend", message: `"backend" must be an object ${received(raw)}` });
@@ -696,8 +713,30 @@ function parseBackend(raw: unknown, errors: ManifestError[]): AppBackend | undef
       errors.push({ field: "backend.restartOnUpdate", message: '"backend.restartOnUpdate" is only for mode "always-on"' });
     }
   }
+  const { update, stopGraceMs } = raw;
+  const isUpdate = (BACKEND_UPDATES as readonly unknown[]).includes(update);
+  const isGrace =
+    typeof stopGraceMs === "number" &&
+    Number.isInteger(stopGraceMs) &&
+    stopGraceMs >= BACKEND_STOP_GRACE_MIN_MS &&
+    stopGraceMs <= BACKEND_STOP_GRACE_MAX_MS;
+  if (update !== undefined && !isUpdate) fail("update", `must be one of ${BACKEND_UPDATES.join(", ")}`, update);
+  if (stopGraceMs !== undefined && !isGrace) {
+    fail("stopGraceMs", `must be a whole number of ms from ${BACKEND_STOP_GRACE_MIN_MS} to ${BACKEND_STOP_GRACE_MAX_MS}`, stopGraceMs);
+  }
+  if (raw.mode === "always-on") {
+    for (const key of ["update", "stopGraceMs"]) {
+      if (raw[key] !== undefined) errors.push({ field: `backend.${key}`, message: `"backend.${key}" is only for mode "with-pomade"` });
+    }
+  }
   if (errors.length > before) return undefined;
-  return { entry: raw.entry as string, mode: raw.mode as BackendMode, restartOnUpdate: raw.restartOnUpdate === true };
+  return {
+    entry: raw.entry as string,
+    mode: raw.mode as BackendMode,
+    restartOnUpdate: raw.restartOnUpdate === true,
+    ...(update !== undefined ? { update: update as BackendUpdate } : {}),
+    ...(stopGraceMs !== undefined ? { stopGraceMs: stopGraceMs as number } : {}),
+  };
 }
 
 function isPanelIcon(icon: { action: unknown }): boolean {

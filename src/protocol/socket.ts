@@ -11,6 +11,10 @@ export const PLATFORM_CLIENT_ID = "pomade";
  *  over the socket they are `capability-denied`. */
 export const FRAME_ONLY_METHODS: readonly string[] = ["files.pickFolder", "files.pickFile", "git.watch", "git.unwatch", "overlay.open", "overlay.resize", "overlay.close", "panel.show", "pictures.show", "tabs.setRoute", "tabs.setTitle", "tabs.close", "screen.open", "screen.close", "popups.get", "popups.open", "popups.close", "popups.arrange", "popups.forget", "apps.open"];
 
+/** Methods only an app's backend may call, since what they set lasts as long as its connection: from a
+ *  frame or a command they are `capability-denied`. */
+export const BACKEND_ONLY_METHODS: readonly string[] = ["work.report", "power.hold", "power.release"];
+
 /** True for a socket client's surface (`backend`, `command`). */
 export function isSocketSurface(surface: string): boolean {
   return surface === "backend" || surface === "command";

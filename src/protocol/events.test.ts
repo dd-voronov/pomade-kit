@@ -21,7 +21,7 @@ const BASE = { id: "pomade-runner", name: "Runner", version: "0.1.0", hostApi: 0
 const DECLARED: ManifestEvents = { publish: ["run.started", "run.finished"], subscribe: ["project.renamed", "pomade-agents:session.closed"] };
 
 describe("event names", () => {
-  it("platform events are the documented twelve", () => {
+  it("platform events are the documented fifteen", () => {
     expect(PLATFORM_EVENTS).toEqual([
       "pomade.ready",
       "project.created",
@@ -35,6 +35,9 @@ describe("event names", () => {
       "agentTab.changed",
       "agentTab.promptDropped",
       "attachedTab.action",
+      "power.sleep",
+      "power.wake",
+      "app.backend",
     ]);
   });
 

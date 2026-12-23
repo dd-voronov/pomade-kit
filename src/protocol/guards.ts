@@ -3,9 +3,11 @@
 
 import {
   CHANNEL,
+  CLIENT_KINDS,
   CLIENT_ROLES,
   isTheme,
   ERROR_CODES,
+  type ClientKind,
   type ErrorCode,
   type ErrorPayload,
   type HelloMessage,
@@ -23,6 +25,7 @@ import { isGitRepoState } from "./git.js";
 import { AGENT_EXIT_REASONS, PROJECT_CHANGES, parseBusEventName, type AgentTabExitedPayload, type ProjectUpdatedPayload } from "./events.js";
 import { checkSessionRef } from "./attach.js";
 import { commandTabOf } from "./socket.js";
+import { isAppBackendPayload } from "./app-life.js";
 import { parsePopupsState } from "./popups.js";
 import { isAgentTabChanged, isAgentTabPromptDropped, pickAgentTabChanged } from "./agent-tabs.js";
 
@@ -178,6 +181,11 @@ export function parseAppMessage(v: unknown): IncomingAppMessage | null {
   }
 }
 
+function withClientKind(v: unknown): { client?: ClientKind } {
+  const client = CLIENT_KINDS.find((kind) => kind === v);
+  return client === undefined ? {} : { client };
+}
+
 /** App side: parse a host → app message, or `null` to ignore it. Unknown event names are ignored. */
 export function parseHostMessage(v: unknown): HostToAppMessage | null {
   if (!isPomadeMessage(v)) return null;
@@ -214,7 +222,16 @@ export function parseHostMessage(v: unknown): HostToAppMessage | null {
         : null;
     case "request":
       return typeof m.id === "string" && typeof m.from === "string" && typeof m.method === "string" && isJsonValue(m.params)
-        ? { channel: CHANNEL, type: "request", id: m.id, from: m.from, method: m.method, params: m.params }
+        ? {
+            channel: CHANNEL,
+            type: "request",
+            id: m.id,
+            from: m.from,
+            // A kind this kit does not know (a newer Pomade's) is left out, as one that is not said.
+            ...withClientKind(m.client),
+            method: m.method,
+            params: m.params,
+          }
         : null;
     case "reject":
       return (m.reason === "needs-newer-pomade" || m.reason === "app-too-old" || m.reason === "unauthorized") &&
@@ -361,6 +378,13 @@ function parseBusEvent(name: unknown, payload: unknown): HostToAppMessage | null
             name: bus.name,
             payload: { tabId: payload.tabId, projectId: payload.projectId, agentId: payload.agentId },
           }
+        : null;
+    case "power.sleep":
+    case "power.wake":
+      return isObj(payload) ? { channel: CHANNEL, type: "event", name: bus.name, payload: {} } : null;
+    case "app.backend":
+      return isAppBackendPayload(payload)
+        ? { channel: CHANNEL, type: "event", name: bus.name, payload: { app: payload.app, state: payload.state } }
         : null;
     case "attachedTab.action": {
       if (!isObj(payload) || typeof payload.action !== "string" || typeof payload.projectId !== "string") return null;

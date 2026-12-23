@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { CAPABILITIES } from "./types.js";
 import {
+  BACKEND_STOP_GRACE_MAX_MS,
+  BACKEND_STOP_GRACE_MIN_MS,
+  BACKEND_STOP_GRACE_MS,
   launchPanelIcon,
   parseManifest,
   resolveFrameTarget,
@@ -532,6 +535,14 @@ describe("backend", () => {
     }
     const r = parseManifest({ ...valid, backend: { entry: "keeper.js", mode: "always-on", restartOnUpdate: true, extra: 1 } });
     expect(r.ok && r.manifest.backend).toEqual({ entry: "keeper.js", mode: "always-on", restartOnUpdate: true });
+    for (const update of ["now", "next-start"]) {
+      for (const stopGraceMs of [1000, 3500, BACKEND_STOP_GRACE_MAX_MS]) {
+        const own = { entry: "main.js", mode: "with-pomade", update, stopGraceMs };
+        const p = parseManifest({ ...valid, backend: own });
+        expect(p.ok && p.manifest.backend).toEqual({ ...own, restartOnUpdate: false });
+      }
+    }
+    expect([BACKEND_STOP_GRACE_MS, BACKEND_STOP_GRACE_MIN_MS, BACKEND_STOP_GRACE_MAX_MS]).toEqual([3000, 1000, 10000]);
     expect(parseManifest(valid).ok && (parseManifest(valid) as { manifest: object }).manifest).not.toHaveProperty("backend");
   });
 
@@ -546,6 +557,14 @@ describe("backend", () => {
     ["backend.mode", { entry: "main.js", mode: "always" }],
     ["backend.restartOnUpdate", { entry: "main.js", mode: "always-on", restartOnUpdate: "yes" }],
     ["backend.restartOnUpdate", { entry: "main.js", mode: "with-pomade", restartOnUpdate: true }],
+    ["backend.update", { entry: "main.js", mode: "with-pomade", update: "later" }],
+    ["backend.update", { entry: "main.js", mode: "with-pomade", update: null }],
+    ["backend.update", { entry: "main.js", mode: "always-on", update: "now" }],
+    ["backend.stopGraceMs", { entry: "main.js", mode: "with-pomade", stopGraceMs: 999 }],
+    ["backend.stopGraceMs", { entry: "main.js", mode: "with-pomade", stopGraceMs: BACKEND_STOP_GRACE_MAX_MS + 1 }],
+    ["backend.stopGraceMs", { entry: "main.js", mode: "with-pomade", stopGraceMs: 2000.5 }],
+    ["backend.stopGraceMs", { entry: "main.js", mode: "with-pomade", stopGraceMs: "3000" }],
+    ["backend.stopGraceMs", { entry: "main.js", mode: "always-on", stopGraceMs: 3000 }],
   ])("%s is invalid: %j", (field, backend) => {
     const r = parseManifest({ ...valid, backend });
     expect(r.ok).toBe(false);

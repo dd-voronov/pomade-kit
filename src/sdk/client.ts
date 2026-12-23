@@ -3,6 +3,7 @@
 import {
   CHANNEL,
   parseHostMessage,
+  type ClientKind,
   type ErrorCode,
   type FileChange,
   type HostInfo,
@@ -31,6 +32,8 @@ import {
   type ShowPanelParams,
   type OpenScreenParams,
   type SetGroupRowCountParams,
+  type WorkReportParams,
+  type PowerHoldParams,
   type OpenPopupsParams,
   type ClosePopupsParams,
   type ArrangePopupsParams,
@@ -134,9 +137,17 @@ export interface Welcome extends FrameTarget {
 }
 
 /** Serves one API method: `params` as the caller sent them; `from` is the calling app's id
- *  (`"pomade"` for the platform). Return plain JSON; throw `HostError` for a protocol error code
- *  (anything else answers `app-error`). */
-export type ApiHandler = (params: JsonValue, context: { from: string }) => JsonValue | Promise<JsonValue>;
+ *  (`"pomade"` for the platform), `client` the kind of client that called. Return plain JSON; throw
+ *  `HostError` for a protocol error code (anything else answers `app-error`). */
+export type ApiHandler = (params: JsonValue, context: ApiCaller) => JsonValue | Promise<JsonValue>;
+
+/** Who called an API method, as Pomade says it: nothing here comes from the caller. */
+export interface ApiCaller {
+  /** The calling app's id; `"pomade"` for the platform. */
+  from: string;
+  /** Absent = a Pomade that does not say: never take that for a frame. */
+  client?: ClientKind;
+}
 
 export interface AppCallOptions {
   /** How long to wait for the answer: 100–60000 ms, default 5000; then `app-not-responding`. */
@@ -246,6 +257,21 @@ export interface HostClient {
      *  folded group's red bubble even while the user hid the row. From any frame or the backend. A group that is no
      *  group is `not-found`, a sub-group `invalid-params`. */
     setCount(params: SetGroupRowCountParams): Promise<void>;
+  };
+  /** Only from the backend, as is `power`: a frame's or a command's call is `capability-denied`. */
+  readonly work: {
+    /** Say which of this app's agents are in the middle of work now, one entry each: Pomade asks before a quit cuts
+     *  them off. Each call replaces the one before; the end of the connection clears it, so report again on every
+     *  connect. */
+    report(params: WorkReportParams): Promise<void>;
+  };
+  readonly power: {
+    /** Keep the Mac awake while work goes on (the screen may go dark, a closed lid still sleeps). One hold per app:
+     *  calling again gives the reason anew. The end of the connection releases it, so hold again on every connect.
+     *  Rejects with `io-error` when the system refuses the hold: nothing is held, and the call may be made again. */
+    hold(params: PowerHoldParams): Promise<void>;
+    /** Let the Mac sleep again; nothing held is no error. */
+    release(): Promise<void>;
   };
   readonly tabs: {
     /** Open (or focus) a file in an editor tab, right of the active tab. */
@@ -473,7 +499,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       return;
     }
     try {
-      respond(msg.id, { ok: true, value: await handler(msg.params, { from: msg.from }) });
+      respond(msg.id, { ok: true, value: await handler(msg.params, { from: msg.from, ...(msg.client !== undefined ? { client: msg.client } : {}) }) });
     } catch (err) {
       if (err instanceof HostError) respond(msg.id, { ok: false, code: err.code, message: err.message });
       else respond(msg.id, { ok: false, code: "app-error", message: err instanceof Error ? err.message : String(err) });
@@ -529,6 +555,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
         case "agentTab.changed":
         case "agentTab.promptDropped":
         case "attachedTab.action":
+        case "power.sleep":
+        case "power.wake":
+        case "app.backend":
           break;
         default:
           break;
@@ -667,6 +696,19 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
     groupRow: {
       async setCount(params) {
         await call("groupRow.setCount", params);
+      },
+    },
+    work: {
+      async report(params) {
+        await call("work.report", params);
+      },
+    },
+    power: {
+      async hold(params) {
+        await call("power.hold", params);
+      },
+      async release() {
+        await call("power.release", {});
       },
     },
     tabs: {

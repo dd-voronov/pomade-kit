@@ -5,6 +5,7 @@
 import { APP_ID_RE } from "./manifest.js";
 import { isJsonValue } from "./state.js";
 import type { AttachedTabActionPayload } from "./attach.js";
+import type { AppBackendPayload, PowerPayload } from "./app-life.js";
 import type { AgentTabChangedPayload, AgentTabPromptDroppedPayload } from "./agent-tabs.js";
 import type { JsonValue, ProjectInfo, ProjectRef, ThemeChangedPayload } from "./types.js";
 
@@ -22,6 +23,9 @@ export const PLATFORM_EVENTS = [
   "agentTab.changed",
   "agentTab.promptDropped",
   "attachedTab.action",
+  "power.sleep",
+  "power.wake",
+  "app.backend",
 ] as const;
 export type PlatformEventName = (typeof PLATFORM_EVENTS)[number];
 
@@ -99,6 +103,12 @@ export interface PlatformEvents {
   /** A person clicked a header action the app contributed on an attached tab (pomade:E-034).
    *  Delivered only to the app that owns the session. */
   "attachedTab.action": AttachedTabActionPayload;
+  /** The Mac is about to sleep. */
+  "power.sleep": PowerPayload;
+  /** The Mac woke up. */
+  "power.wake": PowerPayload;
+  /** An app's backend began or ended. Not sticky: a subscriber hears only what happens from then on. */
+  "app.backend": AppBackendPayload;
 }
 
 /** An app's own event name: dot-separated lowerCamel words (`run.started`, `session.statusChanged`). */

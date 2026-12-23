@@ -26,7 +26,13 @@ import {
   isJsonValue,
   parseAppCall,
   type ErrorPayload,
+  BACKEND_ONLY_METHODS,
   FRAME_ONLY_METHODS,
+  checkPowerHold,
+  checkWorkReport,
+  clientKindOf,
+  type ClientKind,
+  type WorkingAgent,
   isSocketSurface,
   HOST_API_VERSION,
   METHOD_CAPABILITY,
@@ -221,6 +227,9 @@ function asFakeApp(app: FakeApi | FakeApp): FakeApp {
 export interface CallApiOptions {
   /** The calling app's id; default `"pomade"` (the platform). */
   from?: string;
+  /** The kind of client that calls. Default `"pomade"` for the platform, `"backend"` for another app;
+   *  `null` = a Pomade that does not say. */
+  client?: ClientKind | null;
   /** Default 5000 ms. */
   timeoutMs?: number;
 }
@@ -461,6 +470,10 @@ export class FakeHost {
   readonly notices: NoticeParams[] = [];
   /** Per notice: the project it belongs to — the poster's (an app tab's frame: its tab's project; another frame: the active one then; a socket client: the Workspace). */
   private readonly noticeProjects: string[] = [];
+  /** What the backend reported last (`work.report`) and its hold (`power.hold`), each with the connection it lasts as long as. */
+  private work: { frame: Frame; agents: WorkingAgent[] } | null = null;
+  private hold: { frame: Frame; reason: string } | null = null;
+  private powerHoldRefused = false;
   /** Every open, focus and route change of the app's own tabs, in order. */
   readonly appTabChanges: FakeAppTabChange[] = [];
   private readonly appTabList: AppTabRecord[] = [];
@@ -611,6 +624,7 @@ export class FakeHost {
         this.frames.delete(frame);
         frame.tab?.frames.delete(frame);
         this.dropRequests(frame);
+        this.dropWork(frame);
         frame.watches.clear();
         frame.gitWatches.clear();
         frame.bus?.close();
@@ -1053,6 +1067,21 @@ export class FakeHost {
     return [...names].sort();
   }
 
+  /** The agents the backend says are in the middle of work now (`work.report`); `[]` when it is gone. */
+  get workingAgents(): WorkingAgent[] {
+    return structuredClone(this.work?.agents ?? []);
+  }
+
+  /** The reason the app holds the Mac awake for (`power.hold`); `null` when it holds nothing. */
+  get powerHold(): string | null {
+    return this.hold?.reason ?? null;
+  }
+
+  /** The system refuses to hold the Mac awake (`true`) until set back: `power.hold` is `io-error`. A hold that is there stays. */
+  refusePowerHold(refuse: boolean): void {
+    this.powerHoldRefused = refuse;
+  }
+
   get activeProject(): ProjectRef {
     return { ...this.active };
   }
@@ -1109,7 +1138,14 @@ export class FakeHost {
     }
   }
 
+  /** A connection's session ended: what it reported and held ends with it. */
+  private dropWork(frame: Frame): void {
+    if (this.work?.frame === frame) this.work = null;
+    if (this.hold?.frame === frame) this.hold = null;
+  }
+
   private handshake(frame: Frame, appHostApi: number): void {
+    this.dropWork(frame);
     frame.watches.clear();
     frame.gitWatches.clear();
     frame.bus?.close();
@@ -1166,10 +1202,12 @@ export class FakeHost {
    *  reaches its server (`api.serve`): the backend when it serves, else the frame that called it last. Rejects with the broker's errors: `app-absent`
    *  when no frame serves, `app-not-responding` on timeout, or the frame's own error. */
   callApi(method: string, params: JsonValue = {}, options: CallApiOptions = {}): Promise<JsonValue> {
-    return this.route(options.from ?? PLATFORM_CLIENT_ID, method, params, options.timeoutMs ?? APP_CALL_TIMEOUT_MS);
+    const { from = PLATFORM_CLIENT_ID } = options;
+    const client = options.client === undefined ? (from === PLATFORM_CLIENT_ID ? "pomade" : "backend") : options.client;
+    return this.route({ from, client }, method, params, options.timeoutMs ?? APP_CALL_TIMEOUT_MS);
   }
 
-  private route(from: string, method: string, params: JsonValue, timeoutMs: number): Promise<JsonValue> {
+  private route({ from, client }: { from: string; client: ClientKind | null }, method: string, params: JsonValue, timeoutMs: number): Promise<JsonValue> {
     const id = this.manifest.id;
     if (!(this.manifest.api ?? []).includes(method)) return Promise.reject(asCallError(brokerErrors.unknownMethod(id, method)));
     // The backend when it serves, else the frame that called `api.serve` last (HOST-API §4 `apps`).
@@ -1190,7 +1228,7 @@ export class FakeHost {
           else reject(asCallError(outcome.error));
         },
       });
-      server.post({ channel: CHANNEL, type: "request", id: requestId, from, method, params: structuredClone(params) });
+      server.post({ channel: CHANNEL, type: "request", id: requestId, from, ...(client !== null ? { client } : {}), method, params: structuredClone(params) });
     });
   }
 
@@ -1204,12 +1242,13 @@ export class FakeHost {
   }
 
   /** `apps.call` from the app: its own API (served by a frame), or a scripted other app. */
-  private async callApp(params: Record<string, unknown>): Promise<JsonValue> {
+  private async callApp(frame: Frame, params: Record<string, unknown>): Promise<JsonValue> {
     const parsed = parseAppCall(params);
     if (!parsed.ok) throw asCallError(parsed.error);
     const { app, method, params: callParams, timeoutMs } = parsed.call;
     const own = this.manifest.id;
-    if (app === own) return this.route(own, method, callParams, timeoutMs);
+    const client = clientKindOf(frame.target.surface);
+    if (app === own) return this.route({ from: own, client }, method, callParams, timeoutMs);
     if (!(this.manifest.calls ?? []).includes(app)) throw asCallError(brokerErrors.notDeclared(own, app));
     const known = this.apps.get(app);
     if (!known || known.unavailable !== undefined) throw asCallError(brokerErrors.notInstalled(app));
@@ -1221,7 +1260,7 @@ export class FakeHost {
     const handler = Object.hasOwn(target, method) ? target[method] : undefined;
     if (!handler) throw asCallError(brokerErrors.unknownMethod(app, method));
     try {
-      const value = await handler(structuredClone(callParams), { from: own });
+      const value = await handler(structuredClone(callParams), { from: own, client });
       if (!isJsonValue(value)) throw asCallError(brokerErrors.notJson(app));
       return structuredClone(value);
     } catch (err) {
@@ -1278,6 +1317,9 @@ export class FakeHost {
     if (!isMethod(method)) throw new CallError("unknown-method", `no method ${JSON.stringify(method)} in Host API v${this.hostApi}`);
     if (isSocketSurface(frame.target.surface) && FRAME_ONLY_METHODS.includes(method)) {
       throw new CallError("capability-denied", `${method} needs an app frame; a backend or a command cannot call it`);
+    }
+    if (frame.target.surface !== "backend" && BACKEND_ONLY_METHODS.includes(method)) {
+      throw new CallError("capability-denied", `${method} is for the app's backend; a frame or a command cannot call it`);
     }
     const capability = METHOD_CAPABILITY[method];
     if (capability && !(this.manifest.capabilities as readonly string[]).includes(capability)) {
@@ -1344,6 +1386,22 @@ export class FakeHost {
         else this.groupRowCountMap.set(groupId, count);
         return {};
       }
+      case "work.report": {
+        const checked = checkWorkReport(params);
+        if (!checked.ok) throw new CallError("invalid-params", checked.message);
+        this.work = { frame, agents: checked.value.agents };
+        return {};
+      }
+      case "power.hold": {
+        const checked = checkPowerHold(params);
+        if (!checked.ok) throw new CallError("invalid-params", checked.message);
+        if (this.hold === null && this.powerHoldRefused) throw new CallError("io-error", "the system refused to keep the Mac awake");
+        this.hold = { frame, reason: checked.value.reason };
+        return {};
+      }
+      case "power.release":
+        this.hold = null;
+        return {};
       case "files.readFile":
       case "files.create":
       case "files.write":
@@ -1569,7 +1627,7 @@ export class FakeHost {
         return { subscribed: this.bus.count(`${this.manifest.id}:${p.name}`) > 0 };
       }
       case "apps.call":
-        return this.callApp(params);
+        return this.callApp(frame, params);
       case "apps.open":
         return this.openPage(frame, params);
       case "agents.liveIn":
