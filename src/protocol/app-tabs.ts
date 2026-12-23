@@ -24,15 +24,14 @@ export interface CheckedOpenAppParams extends OpenAppParams {
   route: string;
 }
 
+type OpenAppCheck = { ok: true; value: CheckedOpenAppParams } | { ok: false; message: string };
+
 /**
- * Check `tabs.openApp` params against the calling app's manifest `tabKinds`: the normalized params,
- * or why they are `invalid-params`. `title` and `kind` need `key`; `kind` must be declared. Omitted
- * params are `{}`; unknown keys are dropped.
+ * Check the shape of `tabs.openApp` params, with no manifest at hand: the normalized params, or why
+ * they are `invalid-params`. `title` and `kind` need `key`; whether the app declares `kind` is left
+ * to `checkOpenAppParams`. Omitted params are `{}`; unknown keys are dropped.
  */
-export function checkOpenAppParams(
-  params: unknown,
-  tabKinds: Readonly<Record<string, AppTabKind>> | undefined,
-): { ok: true; value: CheckedOpenAppParams } | { ok: false; message: string } {
+export function checkOpenAppShape(params: unknown): OpenAppCheck {
   const p = params === undefined || params === null ? {} : params;
   if (typeof p !== "object" || Array.isArray(p)) return { ok: false, message: "params must be an object" };
   const o = p as Record<string, unknown>;
@@ -49,9 +48,6 @@ export function checkOpenAppParams(
   if (o.kind !== undefined) {
     if (typeof o.kind !== "string") return { ok: false, message: '"kind" must be a tab kind id' };
     if (o.key === undefined) return { ok: false, message: '"kind" needs "key": only a keyed tab has a kind' };
-    if (!tabKinds || !Object.hasOwn(tabKinds, o.kind)) {
-      return { ok: false, message: `No tab kind ${JSON.stringify(o.kind)} in the manifest's "tabKinds"` };
-    }
   }
   return {
     ok: true,
@@ -63,4 +59,16 @@ export function checkOpenAppParams(
       ...(o.kind !== undefined ? { kind: o.kind as string } : {}),
     },
   };
+}
+
+/** Check `tabs.openApp` params against the opened app's manifest `tabKinds`: the rules of
+ *  `checkOpenAppShape`, and `kind` must be declared. */
+export function checkOpenAppParams(params: unknown, tabKinds: Readonly<Record<string, AppTabKind>> | undefined): OpenAppCheck {
+  const shape = checkOpenAppShape(params);
+  if (!shape.ok) return shape;
+  const { kind } = shape.value;
+  if (kind !== undefined && !(tabKinds && Object.hasOwn(tabKinds, kind))) {
+    return { ok: false, message: `No tab kind ${JSON.stringify(kind)} in the manifest's "tabKinds"` };
+  }
+  return shape;
 }
