@@ -6,6 +6,7 @@ import { APP_ID_RE } from "./manifest.js";
 import { isJsonValue } from "./state.js";
 import type { AttachedTabActionPayload } from "./attach.js";
 import type { AppBackendPayload, PowerPayload } from "./app-life.js";
+import type { BrowserChangedPayload, BrowserReturnedPayload, BrowserSlotFreePayload, BrowserUnansweredPayload } from "./browsers.js";
 import type { AgentTabChangedPayload, AgentTabPromptDroppedPayload } from "./agent-tabs.js";
 import type { JsonValue, ProjectInfo, ProjectRef, ThemeChangedPayload } from "./types.js";
 
@@ -26,6 +27,10 @@ export const PLATFORM_EVENTS = [
   "power.sleep",
   "power.wake",
   "app.backend",
+  "browsers.changed",
+  "browsers.returned",
+  "browsers.slotFree",
+  "browsers.unanswered",
 ] as const;
 export type PlatformEventName = (typeof PLATFORM_EVENTS)[number];
 
@@ -109,6 +114,15 @@ export interface PlatformEvents {
   "power.wake": PowerPayload;
   /** An app's backend began or ended. Not sticky: a subscriber hears only what happens from then on. */
   "app.backend": AppBackendPayload;
+  /** One of this app's browser pages changed: the whole fact. Like the three below, delivered only to the app whose
+   *  browser it is. It comes before the answer of the call that caused it, and before a wake of the same key. */
+  "browsers.changed": BrowserChangedPayload;
+  /** The user gave a browser back to its agent. Like the two below, a wake: kept until `browsers.heard`. */
+  "browsers.returned": BrowserReturnedPayload;
+  /** There may be a place for a browser that was refused as `full`. */
+  "browsers.slotFree": BrowserSlotFreePayload;
+  /** Nothing answers any more at a local address an agent opened. */
+  "browsers.unanswered": BrowserUnansweredPayload;
 }
 
 /** An app's own event name: dot-separated lowerCamel words (`run.started`, `session.statusChanged`). */

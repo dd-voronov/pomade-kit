@@ -27,6 +27,7 @@ import { METHOD_CAPABILITY, type OpenPopupsParams, type PopupItem, type PopupMai
 const card = (key: string): PopupMain => ({ kind: "card", key });
 const term = (tabId: string): PopupItem => ({ kind: "terminal", tabId });
 const file = (path: string): PopupItem => ({ kind: "file", path });
+const page = (key: string): PopupItem => ({ kind: "browser", key });
 const view = (key: string, title = "Session"): PopupItem => ({ kind: "view", key, title });
 
 function open(model: PopupsModel, params: OpenPopupsParams): PopupsModel {
@@ -64,6 +65,9 @@ describe("popups params", () => {
     expect(code({ beside: { kind: "view", key: "x" } })).toBe("invalid-params");
     expect(code({ main: { kind: "view", key: "x", title: " " } })).toBe("invalid-params");
     expect(code({ main: view("x", "A"), beside: view("x", "B") })).toBe("invalid-params");
+    expect(code({ beside: { kind: "browser" } })).toBe("invalid-params");
+    expect(code({ main: { kind: "browser", key: "-x" } })).toBe("invalid-params");
+    expect(code({ main: page("t1"), beside: page("t1") })).toBe("invalid-params");
     expect(code({ beside: { kind: "terminal", tabId: "" } })).toBe("invalid-params");
     expect(code({ beside: { kind: "file", path: 3 } })).toBe("invalid-params");
     expect(code({ beside: file("/etc/hosts") })).toBe("outside-workspace");
@@ -116,6 +120,21 @@ describe("the popups model", () => {
     expect(m.open).toBe(0);
     expect(openBesideAt(m, 2).open).toBe(2);
     expect(openBesideAt(m, 9)).toBe(m);
+  });
+
+  it("a browser page is named by its key alone, stands among views and files, and is wide alone", () => {
+    expect(checkOpenPopups({ main: { kind: "browser", key: "t1", title: "x" } })).toEqual({ ok: true, value: { main: page("t1") } });
+    let m = open(emptyPopups(), { main: card("t1"), beside: view("t1") });
+    m = open(m, { beside: page("t1") });
+    m = open(m, { beside: term("t") });
+    expect(m.beside).toEqual([term("t"), view("t1"), page("t1")]);
+    // A card, a view and a page of one key are three popups, and Pomade draws the page: the app gets no place for it.
+    const state = popupsState(open(m, { beside: page("t1") }), 1280, 800);
+    expect(state.open).toBe(2);
+    expect(state.views).toEqual([]);
+    expect(parsePopupsState(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    expect(dropPopupItem(m, page("t1")).beside).toEqual([term("t"), view("t1")]);
+    expect(layoutPopups(open(emptyPopups(), { main: page("t1") }), 1280, 800).main?.width).toBe(820);
   });
 
   it("beside the main popup itself is refused", () => {

@@ -30,7 +30,7 @@ export const POPUP_LABEL_MAX = 24;
 
 /** The width of a card alone: the app's card when nothing is beside it. */
 export const POPUP_CARD_WIDTH = 560;
-/** The width of an item alone: a terminal, a file or a view. */
+/** The width of an item alone: a terminal, a file, a view or a browser page. */
 export const POPUP_WIDE_WIDTH = 820;
 /** A popup's frame around an item: the line at its edge and the header above the inside. */
 export const POPUP_BORDER_WIDTH = 1;
@@ -63,7 +63,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 /** A popup's item: a terminal by its tab id, a file by its workspace-relative path (normalized), a view by its key,
  *  with its title and label (trimmed) and its page (`checkAppPage`: its shape alone — what the app does not declare
- *  fails when the page opens). */
+ *  fails when the page opens), an agent's browser page by its key. */
 export function checkPopupItem(v: unknown, name: string): Checked<PopupItem> {
   if (!isObject(v)) return no("invalid-params", `"${name}" must be an object`);
   if (v.kind === "terminal") {
@@ -98,7 +98,13 @@ export function checkPopupItem(v: unknown, name: string): Checked<PopupItem> {
     }
     return { ok: true, value };
   }
-  return no("invalid-params", `"${name}.kind" must be "terminal", "file" or "view"`);
+  if (v.kind === "browser") {
+    if (typeof v.key !== "string" || !POPUP_CARD_KEY_RE.test(v.key)) {
+      return no("invalid-params", `"${name}.key" must match ${POPUP_CARD_KEY_RE.source}`);
+    }
+    return { ok: true, value: { kind: "browser", key: v.key } };
+  }
+  return no("invalid-params", `"${name}.kind" must be "terminal", "file", "view" or "browser"`);
 }
 
 /** The main popup: the app's card by its key, or an item. */
@@ -109,8 +115,8 @@ export function checkPopupMain(v: unknown, name: string): Checked<PopupMain> {
     }
     return { ok: true, value: { kind: "card", key: v.key } };
   }
-  if (isObject(v) && v.kind !== "terminal" && v.kind !== "file" && v.kind !== "view") {
-    return no("invalid-params", `"${name}.kind" must be "card", "terminal", "file" or "view"`);
+  if (isObject(v) && v.kind !== "terminal" && v.kind !== "file" && v.kind !== "view" && v.kind !== "browser") {
+    return no("invalid-params", `"${name}.kind" must be "card", "terminal", "file", "view" or "browser"`);
   }
   return checkPopupItem(v, name);
 }
@@ -204,17 +210,18 @@ export function checkForgetPopups(params: unknown): Checked<ForgetPopupsParams> 
 
 // ── The model ────────────────────────────────────────────────────────────────
 
-/** True when `a` and `b` are the same popup: the same card, tab, file or view (whatever its texts and page). */
+/** True when `a` and `b` are the same popup: the same card, tab, file, view (whatever its texts and page) or browser page. */
 export function samePopup(a: PopupMain, b: PopupMain): boolean {
   if (a.kind === "card") return b.kind === "card" && a.key === b.key;
   if (a.kind === "view") return b.kind === "view" && a.key === b.key;
+  if (a.kind === "browser") return b.kind === "browser" && a.key === b.key;
   if (a.kind === "terminal") return b.kind === "terminal" && a.tabId === b.tabId;
   return b.kind === "file" && a.path === b.path;
 }
 
 /** A main popup's identity: what Pomade keeps its stack, divider and side under. */
 export function popupKey(m: PopupMain): string {
-  return m.kind === "card" || m.kind === "view" ? `${m.kind}:${m.key}` : m.kind === "terminal" ? `terminal:${m.tabId}` : `file:${m.path}`;
+  return m.kind === "card" || m.kind === "view" || m.kind === "browser" ? `${m.kind}:${m.key}` : m.kind === "terminal" ? `terminal:${m.tabId}` : `file:${m.path}`;
 }
 
 /** What is kept for a main popup while another is open or none is. */
@@ -282,7 +289,7 @@ function becomeMain(m: PopupsModel, main: PopupMain): void {
 }
 
 /** Put `item` in the stack beside the main popup and make it the open one: the stack holds one terminal, first (a
- *  new one replaces it), then the views and files in the order they came. A view already there takes the new texts and page; one that already shows, expanded, stays expanded. */
+ *  new one replaces it), then the views, files and browser pages in the order they came. A view already there takes the new texts and page; one that already shows, expanded, stays expanded. */
 function addBeside(m: PopupsModel, item: PopupItem): void {
   let at = m.beside.findIndex((b) => samePopup(b, item));
   if (at < 0) {
@@ -355,7 +362,7 @@ export function closePopups(model: PopupsModel, params: ClosePopupsParams): Popu
   return m;
 }
 
-/** A popup's tab or file is gone (the tab closed): it leaves the open popups and everything kept. */
+/** A popup's tab, file or browser is gone (the tab closed): it leaves the open popups and everything kept. */
 export function dropPopupItem(model: PopupsModel, item: PopupItem): PopupsModel {
   let m = closePopups(model, { item });
   if (m === model) m = copy(model);
@@ -425,7 +432,7 @@ export interface PopupsLayout {
 
 /**
  * Place the popups in a screen frame of `width` × `height` px, inside the model's area. One popup alone is
- * centred, a card 560 px wide, a terminal, a file or a view 820, narrower when the area is; two share the area's width,
+ * centred, a card 560 px wide, a terminal, a file, a view or a browser page 820, narrower when the area is; two share the area's width,
  * the main one `ratio` of it (each at least 320 px while there is room), with the divider between; an expanded one
  * fills the area and the other is not placed. Whole px.
  */

@@ -26,6 +26,7 @@ import { AGENT_EXIT_REASONS, PROJECT_CHANGES, parseBusEventName, type AgentTabEx
 import { checkSessionRef } from "./attach.js";
 import { commandTabOf } from "./socket.js";
 import { isAppBackendPayload } from "./app-life.js";
+import { parseBrowserChanged, parseBrowserReturned, parseBrowserSlotFree, parseBrowserUnanswered } from "./browsers.js";
 import { parsePopupsState } from "./popups.js";
 import { isAgentTabChanged, isAgentTabPromptDropped, pickAgentTabChanged } from "./agent-tabs.js";
 
@@ -389,6 +390,22 @@ function parseBusEvent(name: unknown, payload: unknown): HostToAppMessage | null
       return isAppBackendPayload(payload)
         ? { channel: CHANNEL, type: "event", name: bus.name, payload: { app: payload.app, state: payload.state } }
         : null;
+    case "browsers.changed": {
+      const p = parseBrowserChanged(payload);
+      return p && { channel: CHANNEL, type: "event", name: bus.name, payload: p };
+    }
+    case "browsers.returned": {
+      const p = parseBrowserReturned(payload);
+      return p && { channel: CHANNEL, type: "event", name: bus.name, payload: p };
+    }
+    case "browsers.slotFree": {
+      const p = parseBrowserSlotFree(payload);
+      return p && { channel: CHANNEL, type: "event", name: bus.name, payload: p };
+    }
+    case "browsers.unanswered": {
+      const p = parseBrowserUnanswered(payload);
+      return p && { channel: CHANNEL, type: "event", name: bus.name, payload: p };
+    }
     case "attachedTab.action": {
       if (!isObj(payload) || typeof payload.action !== "string" || typeof payload.projectId !== "string") return null;
       const ref = checkSessionRef(payload.session);

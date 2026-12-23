@@ -9,11 +9,11 @@ export const PLATFORM_CLIENT_ID = "pomade";
 
 /** Methods that need an app frame (a dialog, the frame's own overlay, watches kept with a frame):
  *  over the socket they are `capability-denied`. */
-export const FRAME_ONLY_METHODS: readonly string[] = ["files.pickFolder", "files.pickFile", "git.watch", "git.unwatch", "overlay.open", "overlay.resize", "overlay.close", "panel.show", "pictures.show", "tabs.setRoute", "tabs.setTitle", "tabs.close", "screen.open", "screen.close", "popups.get", "popups.open", "popups.close", "popups.arrange", "popups.forget", "apps.open"];
+export const FRAME_ONLY_METHODS: readonly string[] = ["files.pickFolder", "files.pickFile", "git.watch", "git.unwatch", "overlay.open", "overlay.resize", "overlay.close", "panel.show", "pictures.show", "tabs.setRoute", "tabs.setTitle", "tabs.close", "screen.open", "screen.close", "popups.get", "popups.open", "popups.close", "popups.arrange", "popups.forget", "apps.open", "browsers.take", "browsers.useSignIn"];
 
-/** Methods only an app's backend may call, since what they set lasts as long as its connection: from a
- *  frame or a command they are `capability-denied`. */
-export const BACKEND_ONLY_METHODS: readonly string[] = ["work.report", "power.hold", "power.release"];
+/** Methods only an app's backend may call — what they set lasts as long as its connection, or they act for the
+ *  app's agents: from a frame or a command they are `capability-denied`. */
+export const BACKEND_ONLY_METHODS: readonly string[] = ["work.report", "power.hold", "power.release", "browsers.run", "browsers.request", "browsers.turn", "browsers.stop", "browsers.close", "browsers.heard"];
 
 /** True for a socket client's surface (`backend`, `command`). */
 export function isSocketSurface(surface: string): boolean {

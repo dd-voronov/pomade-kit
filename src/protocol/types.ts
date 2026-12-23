@@ -17,6 +17,27 @@ import type { ShowPicturesParams } from "./pictures.js";
 import type { FindByNameParams, FindByNameResult } from "./name-search.js";
 import type { AttachedTabActionPayload, SessionRef } from "./attach.js";
 import type { LiveAgentState } from "./agent-sessions.js";
+import type {
+  BrowserAnswer,
+  BrowserChangedPayload,
+  BrowserKey,
+  BrowserKeyParams,
+  BrowserReturnedPayload,
+  BrowserSlotFreePayload,
+  BrowsersGetResult,
+  BrowsersHeardParams,
+  BrowsersListResult,
+  BrowsersRequestParams,
+  BrowsersRequestResult,
+  BrowsersRunParams,
+  BrowsersTakeParams,
+  BrowsersTakeResult,
+  BrowsersTurnParams,
+  BrowsersUseSignInParams,
+  BrowsersUseSignInResult,
+  BrowserUnansweredPayload,
+  OpenBrowserTabParams,
+} from "./browsers.js";
 import type { AppBackendPayload, PowerHoldParams, PowerPayload, WorkReportParams } from "./app-life.js";
 import type {
   AgentTabChangedPayload,
@@ -761,9 +782,17 @@ export interface AppsOpenParams {
 // ── Popups over a screen (HOST-API §4 `popups`) ──────────────────────────────
 
 /** What a popup with Pomade's frame and header holds: a terminal or agent tab — the very tab, kept running —,
- *  a file in Pomade's own viewer (workspace-relative path), or a view of the app's own, which the app draws
- *  inside the frame, where `PopupsState.views` says. */
-export type PopupItem = { kind: "terminal"; tabId: string } | { kind: "file"; path: string } | PopupView;
+ *  a file in Pomade's own viewer (workspace-relative path), a view of the app's own, which the app draws
+ *  inside the frame, where `PopupsState.views` says, or an agent's browser page, which Pomade draws. */
+export type PopupItem = { kind: "terminal"; tabId: string } | { kind: "file"; path: string } | PopupView | PopupBrowser;
+
+/** An agent's browser page (`browsers.run`), by its key among the app's own. Pomade draws all of it, the header
+ *  with the project and the title included; a key with no browser yet shows that there is no page. Closing the
+ *  popup stops nothing. Needs the manifest's `browsers`; an older Pomade refuses the item (`invalid-params`). */
+export interface PopupBrowser {
+  kind: "browser";
+  key: BrowserKey;
+}
 
 /** A view of the app's own in a popup. `key` (`POPUP_CARD_KEY_RE`) alone names it: the same key is the same view,
  *  and opening it again replaces its `title`, `label` and `page` as a whole (one left out is gone). */
@@ -819,8 +848,8 @@ export type PopupExpanded = "main" | "beside" | null;
 export interface PopupsState {
   /** The main popup; `null` = no popup is open. */
   main: PopupMain | null;
-  /** The popups beside the main one, a stack in a fixed order: the terminal first, then the views and files in the
-   *  order they were opened. Empty = nothing beside. */
+  /** The popups beside the main one, a stack in a fixed order: the terminal first, then the views, files and
+   *  browser pages in the order they were opened. Empty = nothing beside. */
   beside: PopupItem[];
   /** The index in `beside` of the one shown open; the others are rolled up to one line each. -1 when `beside` is empty. */
   open: number;
@@ -961,6 +990,7 @@ export interface HostMethods {
   "state.get": { params: StateGetParams; result: StateGetResult };
   "state.set": { params: StateSetParams; result: Record<string, never> };
   "tabs.openApp": { params: OpenAppParams; result: Record<string, never> };
+  "tabs.openBrowser": { params: OpenBrowserTabParams; result: Record<string, never> };
   "tabs.setRoute": { params: SetTabRouteParams; result: Record<string, never> };
   "tabs.update": { params: UpdateAppTabParams; result: Record<string, never> };
   "tabs.setTitle": { params: SetTabTitleParams; result: Record<string, never> };
@@ -1003,12 +1033,23 @@ export interface HostMethods {
   "work.report": { params: WorkReportParams; result: Record<string, never> };
   "power.hold": { params: PowerHoldParams; result: Record<string, never> };
   "power.release": { params: Record<string, never>; result: Record<string, never> };
+  "browsers.run": { params: BrowsersRunParams; result: BrowserAnswer };
+  "browsers.request": { params: BrowsersRequestParams; result: BrowsersRequestResult };
+  "browsers.turn": { params: BrowsersTurnParams; result: Record<string, never> };
+  "browsers.stop": { params: BrowserKeyParams; result: Record<string, never> };
+  "browsers.close": { params: BrowserKeyParams; result: Record<string, never> };
+  "browsers.heard": { params: BrowsersHeardParams; result: Record<string, never> };
+  "browsers.list": { params: Record<string, never>; result: BrowsersListResult };
+  "browsers.get": { params: BrowserKeyParams; result: BrowsersGetResult };
+  "browsers.take": { params: BrowsersTakeParams; result: BrowsersTakeResult };
+  "browsers.useSignIn": { params: BrowsersUseSignInParams; result: BrowsersUseSignInResult };
 }
 export type MethodName = keyof HostMethods;
 export type MethodParams<M extends MethodName> = HostMethods[M]["params"];
 export type MethodResult<M extends MethodName> = HostMethods[M]["result"];
 
-/** The capability each method needs; `null` = no capability (HOST-API §4). */
+/** The capability each method needs; `null` = no capability (HOST-API §4). The `browsers.*` methods and
+ *  `tabs.openBrowser` need the manifest's `browsers` as well (`needsBrowsers`). */
 export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> = {
   "host.info": null,
   "project.getActive": "project.read",
@@ -1048,6 +1089,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "state.get": null,
   "state.set": null,
   "tabs.openApp": null,
+  "tabs.openBrowser": "tabs.open",
   "tabs.setRoute": null,
   "tabs.setTitle": null,
   "tabs.update": null,
@@ -1090,9 +1132,24 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "work.report": null,
   "power.hold": null,
   "power.release": null,
+  "browsers.run": null,
+  "browsers.request": null,
+  "browsers.turn": null,
+  "browsers.stop": null,
+  "browsers.close": null,
+  "browsers.heard": null,
+  "browsers.list": null,
+  "browsers.get": null,
+  "browsers.take": null,
+  "browsers.useSignIn": null,
 };
 
 export const METHOD_NAMES = Object.keys(METHOD_CAPABILITY) as MethodName[];
+
+/** Whether a method is `capability-denied` for an app whose manifest has no `browsers`. */
+export function needsBrowsers(method: MethodName): boolean {
+  return method === "tabs.openBrowser" || method.startsWith("browsers.");
+}
 
 // ── Events ──────────────────────────────────────────────────────────────────
 
@@ -1141,6 +1198,10 @@ export interface HostEvents {
   "power.sleep": PowerPayload;
   "power.wake": PowerPayload;
   "app.backend": AppBackendPayload;
+  "browsers.changed": BrowserChangedPayload;
+  "browsers.returned": BrowserReturnedPayload;
+  "browsers.slotFree": BrowserSlotFreePayload;
+  "browsers.unanswered": BrowserUnansweredPayload;
   "events.subscribersChanged": SubscribersChangedPayload;
 }
 export type EventName = keyof HostEvents;

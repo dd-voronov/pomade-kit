@@ -56,8 +56,8 @@ describe("power.hold params", () => {
 
 describe("the backend's own methods", () => {
   it("need no capability, and none of them is a frame's own", () => {
-    expect(BACKEND_ONLY_METHODS).toEqual(["work.report", "power.hold", "power.release"]);
     for (const m of ["work.report", "power.hold", "power.release"] as const) {
+      expect(BACKEND_ONLY_METHODS).toContain(m);
       expect(METHOD_CAPABILITY[m]).toBeNull();
       expect(FRAME_ONLY_METHODS).not.toContain(m);
     }

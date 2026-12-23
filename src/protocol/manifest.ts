@@ -3,6 +3,7 @@
 
 import { CHORD_FORMAT, formatChord, parseChord } from "./shortcuts.js";
 import { parseManifestEvents, type ManifestEvents } from "./events.js";
+import { BROWSER_COMMAND_RE, type AppBrowsers } from "./browsers.js";
 import { PLATFORM_CLIENT_ID } from "./socket.js";
 import { API_METHOD_MAX_LENGTH, API_METHOD_RE } from "./broker.js";
 import { TAB_KIND_ID_RE } from "./app-tabs.js";
@@ -71,6 +72,8 @@ export interface Manifest {
   /** The app's row first in every top-level group of the Projects panel (`groupRow.setCount`), its `screen`
    *  resolved; absent when the manifest declares none. */
   groupRow?: AppGroupRow;
+  /** The app opens web pages for its agents (`browsers.*`); absent when the manifest does not say so. */
+  browsers?: AppBrowsers;
 }
 
 /** One command an app ships (manifest `commands[]`, HOST-API §1). */
@@ -161,6 +164,7 @@ const KNOWN_KEYS = new Set([
   "outsideWorkspace",
   "screens",
   "groupRow",
+  "browsers",
 ]);
 
 /** One invalid field. */
@@ -261,6 +265,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   const outsideWorkspace = m.outsideWorkspace === undefined ? undefined : parseOutsideWorkspace(m.outsideWorkspace, errors);
   const screens = m.screens === undefined ? undefined : parseScreens(m.screens, errors);
   const groupRow = m.groupRow === undefined ? undefined : parseGroupRow(m.groupRow, screens, errors);
+  const browsers = m.browsers === undefined ? undefined : parseBrowsers(m.browsers, errors);
 
   if (errors.length > 0) return { ok: false, errors, ...errors[0]! };
 
@@ -287,6 +292,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   if (outsideWorkspace !== undefined) manifest.outsideWorkspace = outsideWorkspace;
   if (screens !== undefined) manifest.screens = screens;
   if (groupRow !== undefined) manifest.groupRow = groupRow;
+  if (browsers !== undefined) manifest.browsers = browsers;
   const unsupportedKeys = Object.keys(m).filter((k) => !KNOWN_KEYS.has(k));
   return { ok: true, manifest, unsupportedKeys };
 }
@@ -433,6 +439,19 @@ function parseGroupRow(raw: unknown, screens: Record<string, AppScreen> | undefi
   const row: AppGroupRow = { title: (raw.title as string).trim(), screen: (raw.screen as string | undefined) ?? ids[0]! };
   if (raw.icon !== undefined) row.icon = raw.icon as string;
   return row;
+}
+
+/** `browsers` (HOST-API §1): `{ command }`, the word an agent types. Keys beyond the known ones are ignored. */
+function parseBrowsers(raw: unknown, errors: ManifestError[]): AppBrowsers | undefined {
+  if (!isObject(raw)) {
+    errors.push({ field: "browsers", message: `"browsers" must be an object ${received(raw)}` });
+    return undefined;
+  }
+  if (typeof raw.command !== "string" || !BROWSER_COMMAND_RE.test(raw.command)) {
+    errors.push({ field: "browsers.command", message: `"browsers.command" must match ${BROWSER_COMMAND_RE.source} ${received(raw.command)}` });
+    return undefined;
+  }
+  return { command: raw.command };
 }
 
 /** `symlinks` (HOST-API §1): workspace-relative folder patterns; a `*` segment matches any one
