@@ -712,17 +712,22 @@ It also answers Pomade's questions about sessions (pomade:E-043; `SESSIONS_APP_I
 { folder: "/ws/Projects/app/.claude/worktrees/t1", branch?: "agent/t1" }
   → { sessions: RepoSession[] }   // { id, agent, name | null, status, live, cwd, branch | null, project | null, startedAt, lastActiveAt }
 // sessions.liveIn — "is an agent live here?" (merge blocking, pomade-git's skip): agent tabs
-// (prompted or not) and Runner runs at or below the folder.
-{ folder: "/ws/Projects/app" } → { live: boolean, sessions: LiveSession[] }   // { sessionId | null, agent, cwd, source: "tab" | "run" | "provider", job | null, state?, pids? }
+// (prompted or not), Runner runs and apps' own sessions at or below the folder.
+{ folder: "/ws/Projects/app" } → { live: boolean, sessions: LiveSession[] }   // { sessionId | null, agent, cwd | null, source: "tab" | "run" | "provider", job | null, state?, pids? }
 ```
 
 A live session's `state` (`LiveAgentState`: `"working" | "needs-you" | "idle"`, `LIVE_AGENT_STATES`)
 says what the agent is doing when the app knows; absent, Pomade counts it as working. `pomade-git`
 skips a repo only for an agent that works or waits for the person, not an idle one. A run is never
-`idle`. The source `provider` is a session an app runs itself, without a terminal (`ProviderSession.live`
-with a `cwd`, "Agent providers" below); one that changes no folder is not in the answer. `pids` are root
-processes of the session: a process descended from one of them is this session's, whatever its program is
-called.
+`idle`. The source `provider` is a session an app runs itself, without a terminal (`ProviderSession.live`,
+"Agent providers" below). `pids` are root processes of the session: a process descended from one of them is
+this session's, whatever its program is called.
+
+**`cwd: null`** says that the session changes no folder and its processes are not to be waited for, wherever they
+stand. It is allowed only with `pids`, is in the answer whatever folder was asked, and does not make `live` true:
+`live` is true exactly when a session with a folder is in the answer. Without such an entry `pomade-git`, which
+finds every `claude` and `codex` process by its working directory, would wait for the session. A session that
+changes no folder and names no `pids` is not in the answer.
 
 `checkRepoSessions` drops a malformed session (a malformed answer is no answer: no link);
 `checkLiveIn` refuses a malformed answer whole, and Pomade answers from its own terminals. A source it does
@@ -2497,11 +2502,13 @@ if (up.status === "connected") up.host;      // up.launched: this call started i
   `stopGraceMs`, default 5 s) before `failed` resolves.
 - Pomade's own commands (`pomade-git`) connect as the platform client (`appId: "pomade"`, the
   platform key) and may call `host.agents.liveIn(folder)` →
-  `{ live, agents: [{ agentId, cwd, state?, terminalPids? }] }` (`LiveAgentEntry`) — agents running
-  at or below an absolute folder (Pomade's terminals, and the agents app's tabs and Runner runs);
+  `{ live, agents: [{ agentId, cwd, state?, terminalPids? }], noFolderPids? }` (`LiveAgentEntry`) — agents
+  that can change an absolute folder: running in it, below it or in a folder that holds it (Pomade's
+  terminals, and the agents app's tabs, Runner runs and apps' own sessions);
   `state` (`"working" | "needs-you" | "idle"`) when known, absent = count it as working;
   `terminalPids` the shells of the Pomade terminals it runs in, so an agent process descended from
-  one is known as this agent's. For an app it is `capability-denied` (`PLATFORM_CAPABILITY`). They reach app APIs with `host.apps.call` like apps.
+  one is known as this agent's; `noFolderPids` the root processes of the sessions that change no folder
+  (`LiveSession.cwd` `null`), which are no entry of `agents`. For an app it is `capability-denied` (`PLATFORM_CAPABILITY`). They reach app APIs with `host.apps.call` like apps.
 - **A backend with agents at work** tells Pomade so. Both last as long as the connection, so do them again in
   every `onConnect`; both are the backend's alone (`BACKEND_ONLY_METHODS`: a frame or a command gets
   `capability-denied`), and an older Pomade answers `unknown-method`:

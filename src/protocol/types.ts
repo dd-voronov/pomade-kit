@@ -898,10 +898,14 @@ export interface AgentsLiveInParams {
 
 export interface AgentsLiveInResult {
   live: boolean;
-  /** Each agent running with its working directory at or below `folder`. */
+  /** Each agent running that can change `folder`: its folder is `folder`, below it, or holds it. */
   agents: LiveAgentEntry[];
 }
 
+  /** Root processes of the sessions that change no folder (`LiveSession.cwd` `null`), whatever `folder` is:
+   *  an agent process whose nearest named ancestor, itself included, is one of them is not to be waited for.
+   *  Those sessions are not in `agents` and do not make `live` true. Absent when there are none. */
+  noFolderPids?: number[];
 /** One agent `agents.liveIn` reports: by its roster id and its folder at launch. */
 export interface LiveAgentEntry {
   agentId: string;

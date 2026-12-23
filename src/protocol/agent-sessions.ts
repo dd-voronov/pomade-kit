@@ -66,14 +66,17 @@ export interface SessionsLiveInParams {
   folder: string;
 }
 
-/** One agent running at or below the folder. */
+/** One agent running at or below the folder, or a session that changes no folder (`cwd: null`), whatever
+ *  folder was asked. */
 export interface LiveSession {
   /** The session; `null` for an agent tab that has no session yet (not prompted). */
   sessionId: string | null;
   /** The agent's roster id. */
   agent: string;
-  /** Where it runs: absolute, symlinks resolved. */
-  cwd: string;
+  /** Where it runs: absolute, symlinks resolved. `null`, only with `pids`: it changes no folder. It is then no
+   *  answer to "is an agent live here?": all it says is that its processes, wherever they stand, are not to
+   *  be waited for. */
+  cwd: string | null;
   source: LiveSessionSource;
   /** The Runner job of a run; `null` for every other source. */
   job: string | null;
@@ -81,7 +84,7 @@ export interface LiveSession {
    *  does); Pomade does not take `idle` from one. Absent = not known — Pomade counts it as working. */
   state?: LiveAgentState;
   /** Root processes of the session, when the app knows them: a process descended from one of them is
-   *  this session's, whatever its program is called. */
+   *  this session's, whatever its program is called. A process is the root of one session only. */
   pids?: number[];
 }
 
@@ -99,7 +102,7 @@ export function isPids(v: unknown): v is number[] {
 }
 
 export interface SessionsLiveInResult {
-  /** True exactly when `sessions` is not empty. */
+  /** True exactly when a session of `sessions` has a folder. */
   live: boolean;
   sessions: LiveSession[];
 }
@@ -152,9 +155,10 @@ export function checkRepoSessions(v: unknown): RepoSession[] | null {
 function readLiveSession(v: unknown): LiveSession | null {
   if (!isObj(v)) return null;
   const { sessionId, agent, cwd, source, job, state, pids } = v;
-  if (!(sessionId === null || isId(sessionId)) || !isId(agent) || !isAbs(cwd)) return null;
+  if (!(sessionId === null || isId(sessionId)) || !isId(agent) || !(cwd === null || isAbs(cwd))) return null;
   if (typeof source !== "string" || source === "") return null;
   if (!(pids === undefined || isPids(pids))) return null;
+  if (cwd === null && !pids?.length) return null;
   const known = { sessionId, agent, cwd, ...(pids === undefined ? {} : { pids: [...pids] }) };
   // A newer agents app's source: what its other fields mean is not known, so the agent counts as working.
   if (source !== "tab" && source !== "run" && source !== "provider") return { ...known, source: "other", job: null, state: "working" };
@@ -180,6 +184,6 @@ export function checkLiveIn(v: unknown): { ok: true; result: SessionsLiveInResul
     if (!session) return { ok: false, message: `sessions[${i}]` };
     sessions.push(session);
   }
-  if (v.live !== sessions.length > 0) return { ok: false, message: '"live" must be true exactly when "sessions" is not empty' };
+  if (v.live !== sessions.some((s) => s.cwd !== null)) return { ok: false, message: '"live" must be true exactly when a session has a folder' };
   return { ok: true, result: { live: v.live, sessions } };
 }

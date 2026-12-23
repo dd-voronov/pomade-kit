@@ -88,6 +88,12 @@ describe("sessions.liveIn answers", () => {
     });
   });
 
+  it("accepts a session that changes no folder, by its processes; alone it is nobody live", () => {
+    const mate = { ...provider, cwd: null, state: "working", pids: [412] };
+    expect(checkLiveIn({ live: false, sessions: [mate] })).toStrictEqual({ ok: true, result: { live: false, sessions: [mate] } });
+    expect(checkLiveIn({ live: true, sessions: [mate, tab] })).toStrictEqual({ ok: true, result: { live: true, sessions: [mate, tab] } });
+  });
+
   it("reads a source it does not know as working, whatever its other fields say", () => {
     const cloud = { ...tab, source: "cloud", job: { id: 3 }, state: "asleep", pids: [412] };
     expect(checkLiveIn({ live: true, sessions: [cloud, { ...tab, source: "cloud", state: "idle" }, run] })).toStrictEqual({
@@ -110,6 +116,10 @@ describe("sessions.liveIn answers", () => {
     [{ live: true, sessions: [{ ...tab, source: undefined }] }],
     [{ live: true, sessions: [{ ...tab, source: "cloud", cwd: "repo" }] }],
     [{ live: true, sessions: [{ ...provider, cwd: undefined }] }],
+    [{ live: false, sessions: [{ ...provider, cwd: null }] }],
+    [{ live: false, sessions: [{ ...provider, cwd: null, pids: [] }] }],
+    [{ live: true, sessions: [{ ...provider, cwd: null, pids: [412] }] }],
+    [{ live: false, sessions: [{ ...provider, cwd: null, pids: [412] }, tab] }],
     [{ live: true, sessions: [{ ...provider, job: "x" }] }],
     [{ live: true, sessions: [{ ...provider, pids: 412 }] }],
     [{ live: true, sessions: [{ ...provider, pids: [1] }] }],
