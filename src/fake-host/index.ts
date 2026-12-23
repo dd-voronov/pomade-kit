@@ -22,4 +22,11 @@ export {
 export type { FakeGroup, FakeOpenedLink, FakeOpenedTab, FakePickRequest, FakeReveal, FakeWebLinksOpenIn, FakeWriteFailure } from "./data.js";
 export type { FakeGitReveal } from "./git.js";
 export { DEFAULT_FAKE_ROSTER, type FakeAgentTabSeed, type FakeOpenedAgentTab, type FakeSentAgentText, type FakeSession } from "./agent-tabs.js";
+export {
+  createTestProvider,
+  type TestProvider,
+  type TestProviderOptions,
+  type TestProviderReports,
+  type TestProviderSessionIds,
+} from "./agent-provider.js";
 export { mountApp, type MountedApp, type MountOptions } from "./mount.js";
