@@ -141,15 +141,21 @@ else if (result.status === "rejected") {
   await host.tabs.update({ key: "session:s1", projectId: "alpha", state: "idle", unread: true });
   ```
 
-  `state` shows as on an agent's terminal tab. `unread` marks what the person has not seen: a tab in front is
-  never unread, and coming in front clears it. `quiet: true` keeps the tab out of its project's unread number,
+  `state` shows as on an agent's terminal tab. `unread` marks what the person has not seen: the tab in front —
+  the active one of the active project, with no screen over it — is never unread, and coming in front clears it.
+  Pomade's window does not count here: a tab in front of a minimized window is not marked, though its frame's
+  `visible` (below) is false. `quiet: true` keeps the tab out of its project's unread number,
   as a crewmate's terminal is. `title` follows `setTitle`'s rule: the user's own name stays. `projectId`
   defaults as for `openApp`: a tab frame's own project, whichever project is in front. A tab that
   is not open is `not-found`, malformed params `invalid-params` (`checkUpdateAppTab`), an older Pomade
   `unknown-method`.
-- **Whether this frame is in front** — `host.info()` answers `visible`, and `host.onVisibilityChange(cb)` hears
-  each change (`visibility.changed`, sent to that frame without subscribing): its tab became active or not, its
-  panel, screen or overlay shows or not. Subscribe first, then ask, and no change is missed. `visible` is
+- **Whether the person can see this frame now** — `host.info()` answers `visible`, and
+  `host.onVisibilityChange(cb)` hears each change (`visibility.changed`, sent to that frame without subscribing).
+  It is true only while the frame can be seen: a tab frame while its tab is in front in the active project, a
+  panel, overlay or screen frame while that shows (a tab or panel behind a screen does not) — and Pomade's window
+  is neither minimized nor wholly hidden (covered by other windows, on another Space, the display asleep or
+  locked). A window covered in part counts as seen. Subscribe first, then ask, and no change is missed. It is for
+  what only matters while someone looks: streaming, polling, marking read. `visible` is
   absent for a backend and a command, and from an older Pomade.
 - `host.tabs.setRoute(route)` tells Pomade the route the frame's own tab is at after the app navigated
   by itself (a card closed): Pomade records it for that tab — icon-less, keyed or an icon's — and
@@ -988,6 +994,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.gitReveals` | — (every `git.reveal`, in order: `{ projectId, path }` — the project whose Git panel shows the repo, the Workspace scope's when the repo is outside the target project's scope, and `path` as passed; the call switches the active project like Pomade) |
 | `fake.openAppTab({ projectId?, icon?, route? })` | `project.changed` when the project changes (the user opens the app's tab from the new-tab menu, or a strip icon whose action opens a tab; an open one is focused — the icon-less one navigated to `route`; returns the tab) |
 | `fake.appTabs` · `fake.appTabChanges` · `fake.onAppTab(listener)` | — (the app's own tabs as Pomade's tab strip keeps them, below: the open tabs `{ tabId, projectId, icon?, route, key?, kind?, title?, renamed?, state?, unread?, quiet? }`, every `{ change: "open" \| "focus" \| "route" \| "title" \| "update" \| "close", tab }` in order, and a listener for each as it happens; returns its unsubscribe) |
+| `fake.focusAppTab(tabId)` · `fake.appTabInFront` | — (the user picks one of the app's tabs: it comes in front with its project, and is read · the app's tab in front: the active one of the active project with no screen over it, else `null`. It decides `unread` and the `visible` of the tab's frames, attached or not. The fake host knows the app's own tabs only: a file or terminal opened leaves the app's tab in front) |
 | `fake.renameAppTab(tabId, title)` · `fake.closeAppTab(tabId)` | — (the user renames one of the app's tabs — `tabs.setTitle` and `openApp`'s `title` then leave it — or closes it: it leaves `fake.appTabs`, and the frames showing it get `onClose`) |
 | `fake.overlays` | — (every `overlay.open`, in order: `{ route, height?, anchor }` — `height` as given, absent when none; `anchor` `"center"` when none) |
 | `fake.overlayResizes` | — (every height an overlay frame asked for with `overlay.resize`, in order, as given) |
@@ -1132,8 +1139,9 @@ await pomade.close();
   shows its panel, `tab` or `both` opens its tab — `fake.openAppTab({ icon })`); the first panel
   icon's panel shown at load. Panel frames are `panel-frame-<iconId>`, mounted on first show, one
   shown at a time (the others hidden: `setHidden`). The tab strip shows `fake.appTabs` — those open
-  when the page connects too, the last in front — as the fake host's tab model changes: opened and
-  focused (shown), retitled, closed (removed); a tab is `tab-<tabId>` with its close button
+  when the page connects too — and the frame of the one in front (`fake.appTabInFront`; with none in front the
+  page keeps the one it shows), as the fake host's tab model changes; a tab is `tab-<tabId>` (a click is
+  `fake.focusAppTab`) with its close button
   `close-tab-<tabId>` (`fake.closeAppTab`), and its frame `tab-frame-<tabId>` with `data-tab-id`,
   `data-project-id`; "+" (`new-tab`) is the new-tab menu (`fake.openAppTab()`). A tab frame follows
   its tab's route. Every frame is mounted by `mountApp` — `allow="clipboard-write"`, and an overlay a
@@ -1302,9 +1310,9 @@ frame only, else `invalid-params`) answers, then the frame goes away; when it wa
 comes back. The fake host attaches a screen frame with `fake.createTransport({ surface: "screen",
 screen?, key?, route? })` (`attach`, `mountApp` take the same); it welcomes it in the Workspace scope,
 records each open in `fake.screenOpens` (`{ screen, key?, route? }`), shows that screen's frame — the
-app's other screen frames are hidden, the route given reaches it as `route.changed` — and runs a screen
-frame's `onClose` after `screen.close` is answered. It keeps no layout behind the screen: tab and panel
-frames stay as they are.
+app's other screen frames, and tab and panel frames behind it, are hidden, the route given reaches it as
+`route.changed` — and runs a screen frame's `onClose` after `screen.close` is answered. The project comes back
+in front after that, and with whatever shows a project (`fake.setActiveProject`, a tab opened, `panel.show`).
 
 **The group row — the app's row in every top-level group.** An app with a screen per group (Crew's first
 mate) declares a `groupRow`: Pomade draws it first in every top-level group of the Projects panel —
@@ -2348,14 +2356,6 @@ const answer = await host.apps.call(SESSIONS_APP_ID, PROVIDER_REPORT_SESSIONS_ME
 const refused = checkReportSessionsResult(answer);   // null: a malformed answer, nothing is known of what was taken
 ```
 
-**What a report means.** A report is the whole of a session's facts and replaces the one before: a field
-left out is cleared, and the same report again changes nothing. One exception: `own.usage` replaces the
-quarters it names and leaves the others, so `usage: []` leaves the known ones alone and a long history can go
-in several calls. A report without `own` clears it, its usage included. A task that opens again is reported
-with `closed: false`.
-
-**A session that runs now** has `live`, with a transcript or without one: `{ state, cwd?, pids? }`.
-`state` is `working`, `needs-you` or `idle`. `cwd` is the folder it changes files in (absolute, symlinks
 **When to report.** A provider reports its agent and all its sessions when it starts, **and again each time it
 hears `PROVIDER_READY_EVENT`** (`pomade-agents:provider.ready`, payload `{}`): the agents app has begun to serve
 its calls, and it knows of no live session until the provider reports it. A provider that starts first gets
@@ -2369,6 +2369,14 @@ await host.events.subscribe(PROVIDER_READY_EVENT, () => void reportAll());   // 
 await reportAll();                                                           // app-absent: the event will come
 ```
 
+**What a report means.** A report is the whole of a session's facts and replaces the one before: a field
+left out is cleared, and the same report again changes nothing. One exception: `own.usage` replaces the
+quarters it names and leaves the others, so `usage: []` leaves the known ones alone and a long history can go
+in several calls. A report without `own` clears it, its usage included. A task that opens again is reported
+with `closed: false`.
+
+**A session that runs now** has `live`, with a transcript or without one: `{ state, cwd?, pids? }`.
+`state` is `working`, `needs-you` or `idle`. `cwd` is the folder it changes files in (absolute, symlinks
 resolved): while it works there, git waits. Without `cwd` the session changes no folder: people see that it is
 live, and git never waits for it — provided it names its `pids`: `pomade-git` finds `claude` and `codex` processes
 by their working directory, and knows one as this session's only by them. `pids` are root processes of the

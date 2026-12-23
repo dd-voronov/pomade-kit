@@ -1249,6 +1249,9 @@ describe("screens", () => {
       return r.host;
     });
     await tab!.screen.open();
+    // Behind the screen the panel may not open one, until the project is back in front.
+    await expect(panel!.screen.open({ key: "group:7" })).rejects.toMatchObject({ code: "invalid-params" });
+    host.setActiveProject(null);
     await panel!.screen.open({ key: "group:7" });
     await overlay!.screen.open({ screen: "board", route: "card/3" });
     await screen!.screen.open({ screen: "first-mate", key: "group:7", route: "" });

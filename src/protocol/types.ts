@@ -249,12 +249,13 @@ export interface HostInfo extends FrameTarget {
   /** Each manifest `skills` folder: its name and the absolute path of the folder in the installed
    *  (or dev-linked) build; `path: null` for a dev-server link (no local folder). `[]` when none. */
   skills: SkillLocation[];
-  /** Whether the frame is in front: its tab is the active one, its panel, screen or overlay shows. Later changes
-   *  are `visibility.changed`. Absent for a backend and a command, and from a Pomade that does not say. */
+  /** Whether the person can see the frame now: its tab is in front in the active project, its panel, screen or
+   *  overlay shows, and Pomade's window is neither minimized nor wholly covered. Later changes are
+   *  `visibility.changed`. Absent for a backend and a command, and from a Pomade that does not say. */
   visible?: boolean;
 }
 
-/** `visibility.changed` — this frame came in front or left it. */
+/** `visibility.changed` — the person can see this frame now, or no longer. */
 export interface VisibilityChangedPayload {
   visible: boolean;
 }
@@ -676,7 +677,8 @@ export interface UpdateAppTabParams {
   title?: string;
   /** The state the tab shows, as an agent's terminal tab does; `null` = none. */
   state?: LiveAgentState | null;
-  /** The tab has something the person has not seen. A tab in front is never unread, and coming in front clears it. */
+  /** The tab has something the person has not seen. The tab in front — the active one of the active project, no
+   *  screen over it — is never unread, whether or not the window can be seen; coming in front clears it. */
   unread?: boolean;
   /** The tab is not counted in its project's unread number, as a crewmate's terminal is not. */
   quiet?: boolean;
@@ -900,12 +902,12 @@ export interface AgentsLiveInResult {
   live: boolean;
   /** Each agent running that can change `folder`: its folder is `folder`, below it, or holds it. */
   agents: LiveAgentEntry[];
-}
-
   /** Root processes of the sessions that change no folder (`LiveSession.cwd` `null`), whatever `folder` is:
    *  an agent process whose nearest named ancestor, itself included, is one of them is not to be waited for.
    *  Those sessions are not in `agents` and do not make `live` true. Absent when there are none. */
   noFolderPids?: number[];
+}
+
 /** One agent `agents.liveIn` reports: by its roster id and its folder at launch. */
 export interface LiveAgentEntry {
   agentId: string;

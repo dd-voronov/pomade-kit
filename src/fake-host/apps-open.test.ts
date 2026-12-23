@@ -50,6 +50,7 @@ describe("apps.open in the fake host", () => {
     const tab = await client(fake);
     const wall = await client(fake, { surface: "screen" });
     await tab.apps.open("crew-app", { screen: { key: "_group7" } });
+    fake.setActiveProject("alpha");
     await tab.apps.open("crew-app", { screen: { screen: "settings", route: "agents" } });
     expect(fake.openedPages).toEqual([
       { app: "crew-app", page: { screen: { screen: "first-mate", key: "_group7" } } },

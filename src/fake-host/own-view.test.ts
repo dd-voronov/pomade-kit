@@ -183,16 +183,52 @@ describe("tabs.update", () => {
     fake.renameAppTab(tabId, "Mine");
     await app.tabs.update({ key: "s1", title: "Theirs", unread: true });
     expect(fake.appTabs[0]).toMatchObject({ title: "Mine", unread: true });
-    const frame = fake.attach(() => {}, { tabId, hidden: true });
+    // A frame that shows the tab does not bring it in front.
+    fake.attach(() => {}, { tabId });
     expect(fake.appTabs[0]?.unread).toBe(true);
-    frame.setHidden(false);
+    fake.focusAppTab(tabId);
     expect(fake.appTabs[0]).not.toHaveProperty("unread");
-    await app.tabs.update({ key: "s1", unread: true });
+    expect(fake.appTabChanges.at(-1)?.change).toBe("focus");
+  });
+
+  it("which tab is in front goes by the tab, its project and a screen over it, with or without a frame", async () => {
+    const fake = createFakeHost(OPTIONS);
+    const app = await client(fake, { surface: "panel" });
+    const mark = async (): Promise<boolean> => {
+      await app.tabs.update({ key: "s1", projectId: "alpha", unread: false });
+      await app.tabs.update({ key: "s1", projectId: "alpha", unread: true });
+      return fake.appTabs[0]?.unread === true;
+    };
+    await app.tabs.openApp({ key: "s1" });
+    expect(fake.appTabInFront?.key).toBe("s1");
+    expect(await mark()).toBe(false);
+    // Another tab of the project, and back: the tab is read.
+    await app.tabs.openApp({ key: "s2" });
+    expect(await mark()).toBe(true);
+    fake.closeAppTab(fake.appTabInFront!.tabId);
+    expect(fake.appTabs).toMatchObject([{ key: "s1" }]);
     expect(fake.appTabs[0]).not.toHaveProperty("unread");
+    // Another project.
+    fake.setActiveProject("beta");
+    expect(fake.appTabInFront).toBeNull();
+    expect(await mark()).toBe(true);
+    fake.setActiveProject("alpha");
+    expect(fake.appTabs[0]).not.toHaveProperty("unread");
+    // A screen over it, left by a click on the active project.
+    await app.screen.open({ screen: "wall" });
+    expect(await mark()).toBe(true);
+    fake.setActiveProject("alpha");
+    expect(fake.appTabs[0]).not.toHaveProperty("unread");
+    expect(await mark()).toBe(false);
+  });
+
+  it("a window that cannot be seen hides the frame, and leaves its tab in front", async () => {
+    const fake = createFakeHost(OPTIONS);
+    const app = await client(fake);
+    await app.tabs.openApp({ key: "s1" });
+    const frame = fake.attach(() => {}, { tabId: fake.appTabs[0]!.tabId });
     frame.setHidden(true);
     await app.tabs.update({ key: "s1", unread: true });
-    expect(fake.appTabs[0]?.unread).toBe(true);
-    await app.tabs.openApp({ key: "s1" });
     expect(fake.appTabs[0]).not.toHaveProperty("unread");
   });
 });
@@ -240,6 +276,32 @@ describe("whether a frame is in front", () => {
     await flush();
     expect(heard).toEqual(["bridge false", "wall true", "bridge true"]);
     expect([(await bridge.info()).visible, (await wall.info()).visible]).toEqual([true, false]);
+  });
+
+  it("a tab's frame is seen while its tab is in front, a panel's while no screen is over it", async () => {
+    const fake = createFakeHost(OPTIONS);
+    const panel = await client(fake, { surface: "panel" });
+    await panel.tabs.openApp({ key: "s1", background: true });
+    await panel.tabs.openApp({ key: "s2" });
+    const [s1, s2] = await Promise.all(fake.appTabs.map((t) => client(fake, { tabId: t.tabId })));
+    const wall = await client(fake, { surface: "screen", screen: "wall", hidden: true });
+    const seen = async (): Promise<(boolean | undefined)[]> => Promise.all([s1!, s2!, panel, wall].map(async (c) => (await c.info()).visible));
+    const heard: string[] = [];
+    s1!.onVisibilityChange((v) => heard.push(`s1 ${v}`));
+    s2!.onVisibilityChange((v) => heard.push(`s2 ${v}`));
+    expect(await seen()).toEqual([false, true, true, false]);
+    fake.focusAppTab(fake.appTabs[0]!.tabId);
+    expect(await seen()).toEqual([true, false, true, false]);
+    fake.setActiveProject("beta");
+    expect(await seen()).toEqual([false, false, true, false]);
+    fake.setActiveProject("alpha");
+    await s1!.screen.open({ screen: "wall" });
+    expect(await seen()).toEqual([false, false, false, true]);
+    await expect(s1!.screen.open({ screen: "wall" })).rejects.toMatchObject({ code: "invalid-params" });
+    await wall.screen.close();
+    await flush();
+    expect(await seen()).toEqual([true, false, true, false]);
+    expect(heard).toEqual(["s1 true", "s2 false", "s1 false", "s1 true", "s1 false", "s1 true"]);
   });
 
   it("a backend is no frame: host.info does not say", async () => {

@@ -425,7 +425,7 @@ export interface HostClient {
    *  A `route.changed` that arrived while no listener was subscribed is kept (the latest one) and handed to
    *  the next listener at once, during `onRouteChange` — unless the app called `tabs.setRoute` since. */
   onRouteChange(callback: (route: string) => void): () => void;
-  /** Called when this frame comes in front (`true`) or leaves it (`false`); `info()` answers `visible` now. Subscribe,
+  /** Called when the person can see this frame (`true`) or no longer (`false`); `info()` answers `visible` now. Subscribe,
    *  then ask, and no change is missed. Returns an unsubscribe function. */
   onVisibilityChange(callback: (visible: boolean) => void): () => void;
   readonly git: {

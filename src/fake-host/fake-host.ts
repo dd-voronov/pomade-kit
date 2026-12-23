@@ -264,7 +264,8 @@ export interface FrameOptions {
   onOverlayOpen?: (overlay: FakeOpenedOverlay) => void;
   /** An overlay frame asked for a height (`overlay.resize`, as given): size it here, as Pomade does. */
   onOverlayResize?: (height: number) => void;
-  /** The frame starts hidden — a tab in the background, a panel not shown; `overlay.open` refuses a hidden frame. Default `false`. */
+  /** The frame starts hidden — a panel not shown, a window that cannot be seen; `overlay.open` refuses a hidden frame.
+   *  Default `false`. A frame of an app tab (`tabId`) needs none for a tab in the background: the fake host knows. */
   hidden?: boolean;
 }
 
@@ -351,7 +352,8 @@ export interface FrameConnection {
   detach(): void;
   /** Navigate the frame's tab to `route`, as Pomade does for `tabs.openApp`: `route.changed` when it differs (after welcome), and `host.info` answers it. A frame of an app tab (`tabId`) navigates that tab and every frame showing it. */
   navigate(route: string): void;
-  /** Hide or show the frame, as Pomade does when the user switches tabs or panels. */
+  /** Hide or show the frame, as Pomade does when the user switches panels, or when its window cannot be seen. Which app
+   *  tab is in front is not told by this: `fake.focusAppTab`. */
   setHidden(hidden: boolean): void;
   /** An overlay frame opened for a shortcut: the height the shortcut declares (`AppShortcut.height`); absent otherwise. */
   readonly shortcutHeight?: number;
@@ -379,7 +381,10 @@ interface Frame {
   onClose: (() => void) | undefined;
   onOverlayOpen: ((overlay: FakeOpenedOverlay) => void) | undefined;
   onOverlayResize: ((height: number) => void) | undefined;
+  /** `FrameOptions.hidden`, `setHidden`: the frame itself is not shown. */
   hidden: boolean;
+  /** What the frame was last told of `visible`. */
+  visible: boolean;
   welcomed: boolean;
   /** The app tab the frame shows, if any. */
   tab: AppTabRecord | null;
@@ -463,6 +468,10 @@ export class FakeHost {
   private readonly projectSettings = new Map<string, Record<string, JsonValue>>();
   private readonly projectScopeFolders = new Map<string, string[]>();
   private active: ProjectRef;
+  /** Each project's active tab, when it is one of the app's: its id. */
+  private readonly activeTabs = new Map<string, string>();
+  /** A screen, this app's or another's, is in front of the project. */
+  private screenShown = false;
   private themeNow: Theme;
   private readonly frames = new Set<Frame>();
   private nextWatchId = 1;
@@ -620,6 +629,7 @@ export class FakeHost {
       onOverlayOpen: open.onOverlayOpen,
       onOverlayResize: open.onOverlayResize,
       hidden: open.hidden === true,
+      visible: false,
       welcomed: false,
       serving: false,
       tab,
@@ -629,7 +639,7 @@ export class FakeHost {
     };
     this.frames.add(frame);
     tab?.frames.add(frame);
-    if (!frame.hidden) this.seen(tab);
+    frame.visible = this.canSee(frame);
     const connection: FrameConnection = {
       receive: (data) => {
         if (this.frames.has(frame)) this.handle(frame, data);
@@ -747,12 +757,15 @@ export class FakeHost {
     this.refreshGitWatches();
   }
 
-  /** Switch the active project (`null` = Workspace); emits `project.changed` when it changes. */
+  /** Switch the active project (`null` = Workspace); emits `project.changed` when it changes. A screen in front is left. */
   setActiveProject(id: string | null): void {
     const next = this.findScope(id);
-    if (next.id === this.active.id) return;
-    this.active = next;
-    this.bus.publish("project.changed", { ...next });
+    this.leaveScreen();
+    if (next.id !== this.active.id) {
+      this.active = next;
+      this.bus.publish("project.changed", { ...next });
+    }
+    this.look();
   }
 
   /** Change Pomade's theme; emits `theme.changed` when it changes. */
@@ -829,6 +842,7 @@ export class FakeHost {
     if (this.active.id !== id) return;
     this.active = { ...WORKSPACE_SCOPE };
     this.bus.publish("project.changed", { ...WORKSPACE_SCOPE });
+    this.look();
   }
 
   /** `project.create` as Pomade serves it: the params (`checkProjectCreateParams`), then the folder on
@@ -989,6 +1003,20 @@ export class FakeHost {
     tab.title = title;
     tab.renamed = true;
     this.tabChanged("title", tab);
+  }
+
+  /** The user picks one of the app's tabs: it comes in front with its project, and is read. */
+  focusAppTab(tabId: string): void {
+    const tab = this.appTab(tabId);
+    this.bringTab(tab, "front");
+    this.tabChanged("focus", tab);
+  }
+
+  /** The app's tab in front: the active tab of the active project, with no screen over it; `null` when there is none.
+   *  The fake host knows the app's own tabs only: a file or a terminal opened beside one leaves it in front. */
+  get appTabInFront(): FakeAppTab | null {
+    const tab = this.appTabList.find((t) => this.inFront(t));
+    return tab ? publicTab(tab) : null;
   }
 
   /** The user closes one of the app's tabs: it leaves `appTabs` and the frames showing it are closed (`onClose`). */
@@ -1306,7 +1334,7 @@ export class FakeHost {
     const { tabKinds, screens } = own ? this.manifest : (other ?? {});
     const checked = checkAppPageOf(parsed.page, { id: app, tabKinds, screens });
     if (!checked.ok) throw asCallError(checked.error);
-    if (frame.hidden) throw new CallError("invalid-params", "apps.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
+    if (!frame.visible) throw new CallError("invalid-params", "apps.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
     if ("tab" in checked.value) {
       const { projectId: named, ...rest } = checked.value.tab;
       const projectId = this.data.project(named ?? (inNoProject(frame.target.surface) ? WORKSPACE_PROJECT_ID : undefined)).id;
@@ -1319,19 +1347,31 @@ export class FakeHost {
     const { screen } = checked.value;
     this.openedPages.push({ app, page: { screen } });
     if (own) this.showScreen(screen);
-    else for (const f of this.frames) if (f.target.surface === "screen") this.setFrameHidden(f, true);
+    else this.bringScreen(() => false);
     return {};
   }
 
   /** One screen is in front: its frames are shown (at `route`), the app's other screen frames hidden. */
   private showScreen({ screen, key, route }: CheckedOpenScreenParams): void {
     this.screenOpens.push({ screen, ...(key !== undefined ? { key } : {}), ...(route !== undefined ? { route } : {}) });
-    for (const other of this.frames) {
-      if (other.target.surface !== "screen") continue;
-      const mine = other.target.screen === screen && other.target.key === key;
-      this.setFrameHidden(other, !mine);
-      if (mine && route !== undefined) this.navigateFrame(other, route);
-    }
+    const mine = ({ target }: Frame): boolean => target.screen === screen && target.key === key;
+    this.bringScreen(mine);
+    if (route === undefined) return;
+    for (const frame of this.frames) if (frame.target.surface === "screen" && mine(frame)) this.navigateFrame(frame, route);
+  }
+
+  /** A screen comes in front: of the app's screen frames only those of that screen show. */
+  private bringScreen(mine: (frame: Frame) => boolean): void {
+    this.screenShown = true;
+    for (const frame of this.frames) if (frame.target.surface === "screen") frame.hidden = !mine(frame);
+    this.look();
+  }
+
+  /** The project comes back in front of the screen shown, if any. `look` tells the frames. */
+  private leaveScreen(): void {
+    if (!this.screenShown) return;
+    this.screenShown = false;
+    for (const frame of this.frames) if (frame.target.surface === "screen") frame.hidden = true;
   }
 
   private dispatch(frame: Frame, call: IncomingCall): unknown {
@@ -1361,7 +1401,7 @@ export class FakeHost {
           startId: this.startId,
           ...frame.target,
           skills: (this.manifest.skills ?? []).map((k) => ({ name: k.name, path: `${this.appFolder}/${k.path}` })),
-          ...(isSocketSurface(frame.target.surface) ? {} : { visible: !frame.hidden }),
+          ...(isSocketSurface(frame.target.surface) ? {} : { visible: frame.visible }),
         };
       case "project.getActive":
         return { ...this.active };
@@ -1485,7 +1525,7 @@ export class FakeHost {
       }
       case "overlay.open": {
         if (frame.target.surface === "overlay") throw new CallError("invalid-params", "overlay.open is for a tab or a panel frame; an overlay is already open");
-        if (frame.hidden) throw new CallError("invalid-params", "overlay.open needs a visible frame: an active tab or the shown panel");
+        if (!frame.visible) throw new CallError("invalid-params", "overlay.open needs a visible frame: an active tab or the shown panel");
         const route = params.route === undefined ? "" : stringParam(params, "route");
         const heightProblem = params.height === undefined ? null : checkOverlayHeight(params.height);
         if (heightProblem) throw new CallError("invalid-params", heightProblem);
@@ -1510,18 +1550,21 @@ export class FakeHost {
         if (!shown) throw new CallError("not-found", panelShowNotFound(icon));
         if (route !== undefined) this.panelRoutes.set(shown.id, route);
         this.panelShows.push({ icon: shown.id, ...(route !== undefined ? { route } : {}) });
-        // The side panel shows one panel: this icon's frames are shown (at `route`), the app's other panel frames hidden.
+        // The side panel shows one panel, with no screen over it: this icon's frames are shown (at `route`), the app's
+        // other panel frames hidden.
+        this.leaveScreen();
         for (const other of this.frames) {
           if (other.target.surface !== "panel" || other.tab) continue;
           const mine = other.target.icon === shown.id;
           this.setFrameHidden(other, !mine);
           if (mine && route !== undefined) this.navigateFrame(other, route);
         }
+        this.look();
         return {};
       }
       case "pictures.show": {
         if (frame.target.surface === "overlay") throw new CallError("invalid-params", "pictures.show is for a tab or a panel frame");
-        if (frame.hidden) throw new CallError("invalid-params", "pictures.show needs a visible frame: an active tab or the shown panel");
+        if (!frame.visible) throw new CallError("invalid-params", "pictures.show needs a visible frame: an active tab or the shown panel");
         const checked = checkShowPictures(params);
         if (!checked.ok) throw new CallError(checked.error.code, checked.error.message);
         for (const path of checked.value.paths) {
@@ -1673,7 +1716,7 @@ export class FakeHost {
       case "agentTabs.interrupt":
         return this.agentTabModel.dispatch(method, scoped);
       case "screen.open": {
-        if (frame.hidden) throw new CallError("invalid-params", "screen.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
+        if (!frame.visible) throw new CallError("invalid-params", "screen.open needs a visible frame: an active tab, the shown panel, the overlay or the shown screen");
         const checked = checkOpenScreenParams(params, this.manifest.screens);
         if (!checked.ok) throw new CallError(checked.code, checked.message);
         this.showScreen(checked.value);
@@ -1687,8 +1730,13 @@ export class FakeHost {
         return this.servePopups(frame, method, params);
       case "screen.close":
         if (frame.target.surface !== "screen") throw new CallError("invalid-params", "screen.close is only for a screen frame");
-        // After the result is posted, like Pomade: the frame hears its answer, then goes away.
-        if (frame.onClose) setTimeout(frame.onClose, 0);
+        // After the result is posted, like Pomade: the frame hears its answer, then goes away; the project comes back
+        // when it was in front.
+        setTimeout(() => {
+          if (frame.visible) this.leaveScreen();
+          this.look();
+          frame.onClose?.();
+        }, 0);
         return {};
       case "api.serve": {
         const methods = this.manifest.api ?? [];
@@ -1730,7 +1778,7 @@ export class FakeHost {
       this.appTabList.push(tab);
       changes.push("open");
     }
-    if (bring === "front") this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    this.bringTab(tab, bring);
     for (const change of changes) {
       if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
       this.tabChanged(change, tab);
@@ -1754,11 +1802,7 @@ export class FakeHost {
         tab.appTitled = true;
         changes.push("title");
       }
-      if (bring !== "background") {
-        // In a project that is not in front the person does not see it yet.
-        if (bring === "front" || this.active.id === projectId) delete tab.unread;
-        changes.push("focus");
-      }
+      if (bring !== "background") changes.push("focus");
     } else {
       const kind = params.kind === undefined ? undefined : this.manifest.tabKinds?.[params.kind];
       tab = {
@@ -1774,7 +1818,7 @@ export class FakeHost {
       this.appTabList.push(tab);
       changes.push("open");
     }
-    if (bring === "front") this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    this.bringTab(tab, bring);
     for (const change of changes) {
       if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
       this.tabChanged(change, tab);
@@ -1782,8 +1826,23 @@ export class FakeHost {
     return tab;
   }
 
-  /** `tabs.update`: the keyed tab's title, state, unread mark and `quiet`, each only when given. A tab in front — a
-   *  frame of it shows — is never unread. */
+  /** The tab comes in front as far as `bring` says. In a project that is not in front and has no active tab, one in the
+   *  background becomes the active one there. */
+  private bringTab(tab: AppTabRecord, bring: BringTab): void {
+    const { projectId, tabId } = tab;
+    if (bring !== "background" || (projectId !== this.active.id && !this.activeTabs.has(projectId))) this.activeTabs.set(projectId, tabId);
+    // The change that brings it in front says that it is read.
+    if (bring === "front" || this.inFront(tab)) delete tab.unread;
+    if (bring === "front") this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    else this.look();
+  }
+
+  private inFront(tab: AppTabRecord): boolean {
+    return !this.screenShown && tab.projectId === this.active.id && this.activeTabs.get(tab.projectId) === tab.tabId;
+  }
+
+  /** `tabs.update`: the keyed tab's title, state, unread mark and `quiet`, each only when given. The tab in front is
+   *  never unread, whether a frame shows it or not. */
   private updateTab(projectId: string, { key, title, state, unread, quiet }: UpdateAppTabParams): void {
     const tab = this.appTabList.find((t) => t.projectId === projectId && t.key === key);
     if (!tab) throw new CallError("not-found", `No open tab with key ${JSON.stringify(key)} in project ${JSON.stringify(projectId)}`);
@@ -1791,7 +1850,7 @@ export class FakeHost {
     if (state === null) delete tab.state;
     else if (state !== undefined) tab.state = state;
     if (unread === false) delete tab.unread;
-    else if (unread === true && ![...tab.frames].some((f) => !f.hidden)) tab.unread = true;
+    else if (unread === true && !this.inFront(tab)) tab.unread = true;
     if (quiet === false) delete tab.quiet;
     else if (quiet === true) tab.quiet = true;
     if (title !== undefined && !tab.renamed && tab.title !== title) {
@@ -1810,7 +1869,13 @@ export class FakeHost {
 
   private closeTab(tab: AppTabRecord): void {
     this.appTabList.splice(this.appTabList.indexOf(tab), 1);
+    if (this.activeTabs.get(tab.projectId) === tab.tabId) {
+      const next = this.appTabList.filter((t) => t.projectId === tab.projectId).at(-1);
+      if (next) this.activeTabs.set(next.projectId, next.tabId);
+      else this.activeTabs.delete(tab.projectId);
+    }
     this.tabChanged("close", tab);
+    this.look();
     for (const frame of [...tab.frames]) frame.onClose?.();
   }
 
@@ -1928,19 +1993,30 @@ export class FakeHost {
     return { surface: "screen", route: "", ...(id !== undefined ? { screen: id } : {}), ...(key !== undefined ? { key } : {}) };
   }
 
-  /** A frame comes in front or leaves it: it hears `visibility.changed` (after its welcome), and a tab it shows is seen. */
   private setFrameHidden(frame: Frame, hidden: boolean): void {
-    if (frame.hidden === hidden) return;
     frame.hidden = hidden;
-    if (this.frames.has(frame) && frame.welcomed) {
-      frame.post({ channel: CHANNEL, type: "event", name: "visibility.changed", payload: { visible: !hidden } });
-    }
-    if (!hidden) this.seen(frame.tab);
+    this.look();
   }
 
-  /** The person sees the tab: it is no longer unread. */
-  private seen(tab: AppTabRecord | null): void {
-    if (!tab?.unread) return;
+  /** Whether the person can see the frame: it shows, no screen is over a tab or a panel, and its app tab is in front. */
+  private canSee(frame: Frame): boolean {
+    if (frame.hidden) return false;
+    if (frame.tab) return this.inFront(frame.tab);
+    const { surface } = frame.target;
+    return !(this.screenShown && (surface === "tab" || surface === "panel"));
+  }
+
+  /** What is in front may have changed: each frame whose `visible` did hears `visibility.changed` (after its welcome),
+   *  and the tab in front is read. */
+  private look(): void {
+    for (const frame of this.frames) {
+      const visible = this.canSee(frame);
+      if (frame.visible === visible) continue;
+      frame.visible = visible;
+      if (frame.welcomed) frame.post({ channel: CHANNEL, type: "event", name: "visibility.changed", payload: { visible } });
+    }
+    const tab = this.appTabList.find((t) => t.unread && this.inFront(t));
+    if (!tab) return;
     delete tab.unread;
     this.tabChanged("update", tab);
   }
