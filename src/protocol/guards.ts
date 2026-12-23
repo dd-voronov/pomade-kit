@@ -276,6 +276,9 @@ export function parseHostMessage(v: unknown): HostToAppMessage | null {
       if (m.name === "route.changed" && isObj(m.payload) && typeof m.payload.route === "string") {
         return { channel: CHANNEL, type: "event", name: "route.changed", payload: { route: m.payload.route } };
       }
+      if (m.name === "visibility.changed" && isObj(m.payload) && typeof m.payload.visible === "boolean") {
+        return { channel: CHANNEL, type: "event", name: "visibility.changed", payload: { visible: m.payload.visible } };
+      }
       if (m.name === "popups.changed") {
         const payload = parsePopupsState(m.payload);
         return payload ? { channel: CHANNEL, type: "event", name: "popups.changed", payload } : null;

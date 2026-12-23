@@ -51,7 +51,7 @@ else if (result.status === "rejected") {
   const host = result.host;
   host.welcome.project;                         // the project the frame was opened in
   const { surface, icon, route, key, kind } = host.welcome; // what the frame was opened for — render `route`
-  await host.info();                            // { pomadeVersion, hostApi, appId, startId, surface, icon?, route, key?, kind?, skills }
+  await host.info();                            // { pomadeVersion, hostApi, appId, startId, surface, icon?, route, key?, kind?, skills, visible? }
   await host.project.getActive();               // ProjectRef; the Workspace scope when none
   const off = host.project.onChange((project) => { /* switch */ });
 
@@ -128,6 +128,27 @@ else if (result.status === "rejected") {
   "icon": "output.svg" } }`): the tab shows its icon (else the app's). `title` or `kind` without
   `key`, a bad key, a blank title or an undeclared kind is `invalid-params`. Without `key`, `openApp`
   is as above — a notice's `openApp` action and an app shortcut never open a keyed tab.
+- **In the background** — `openApp({ …, background: true })` opens or updates the tab, keyed or not, without
+  coming in front: the active tab and the active project stay. An older Pomade does not know it and opens the
+  tab in front.
+- **What a keyed tab shows** — `host.tabs.update({ key, projectId?, title?, state?, unread?, quiet? })` changes
+  the tab in the tab strip without bringing it in front, from a frame or the backend; a field left out stays:
+
+  ```ts
+  await host.tabs.update({ key: "session:s1", projectId: "alpha", state: "working" });  // or "needs-you", "idle"; null = none
+  await host.tabs.update({ key: "session:s1", projectId: "alpha", state: "idle", unread: true });
+  ```
+
+  `state` shows as on an agent's terminal tab. `unread` marks what the person has not seen: a tab in front is
+  never unread, and coming in front clears it. `quiet: true` keeps the tab out of its project's unread number,
+  as a crewmate's terminal is. `title` follows `setTitle`'s rule: the user's own name stays. `projectId`
+  defaults to the active project, for a backend, a command or a screen frame to the Workspace scope. A tab that
+  is not open is `not-found`, malformed params `invalid-params` (`checkUpdateAppTab`), an older Pomade
+  `unknown-method`.
+- **Whether this frame is in front** — `host.info()` answers `visible`, and `host.onVisibilityChange(cb)` hears
+  each change (`visibility.changed`, sent to that frame without subscribing): its tab became active or not, its
+  panel, screen or overlay shows or not. Subscribe first, then ask, and no change is missed. `visible` is
+  absent for a backend and a command, and from an older Pomade.
 - `host.tabs.setRoute(route)` tells Pomade the route the frame's own tab is at after the app navigated
   by itself (a card closed): Pomade records it for that tab — icon-less, keyed or an icon's — and
   sends no `route.changed` back. From then on `host.info()`, a reload and a restart use it, and a
@@ -835,7 +856,14 @@ await host.notices.post({
 // action kinds: { kind: "openApp", route?, projectId? } — your own tab, exactly tabs.openApp
 //               { kind: "openFile", path, projectId? } · { kind: "openTerminal", cwd, command?, title?, projectId? }
 //               { kind: "openAttached", session: { app, session }, title?, projectId? } — exactly tabs.openAttached
+//               { kind: "openPage", page } — a page of your own app: { tab: { key, kind?, title?, route?, projectId? } }
+//                 or { screen: { screen?, key?, route? } }
 ```
+
+`openPage` takes an `AppPage` of the posting app (`checkAppPage`) and needs no capability. A tab without
+`projectId` opens in the project the notice was posted in. A screen or a tab kind the app does not declare
+shows only at the click. An older Pomade refuses the whole notice (`invalid-params`): post it again with
+`openApp`.
 
 **A notice you can take back** has a `key`, your app's own name for it (any string, 1–200 characters):
 
@@ -947,12 +975,12 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.isSymlink(path)` | — (true when a symlink is at `path`) |
 | `fake.answerPick(path \| null)` | — (queues the user's next picker choice, a folder for `pickFolder` and a file for `pickFile`; an answer outside the root, of the wrong kind or, for `pickFile`, of another extension is refused and the next answer used; none left = cancel). `fake.pickRequests` logs `{ kind, root, initial }` per picker, plus `extensions` for `pickFile` (its `under` is both `root` and `initial`) |
 | `fake.setGitRepos(repos)` | `git.changed` to each git watch whose scope's repos changed |
-| `fake.openedTabs` | — (every `tabs.openFile` / `openTerminal` / `openApp`, in order: `{ kind: "file", projectId, path }` · `{ kind: "terminal", projectId, cwd, command?, title? }` · `{ kind: "app", projectId, route, key?, title?, tabKind? }`; the call switches the active project like Pomade) |
+| `fake.openedTabs` | — (every `tabs.openFile` / `openTerminal` / `openApp`, in order: `{ kind: "file", projectId, path }` · `{ kind: "terminal", projectId, cwd, command?, title? }` · `{ kind: "app", projectId, route, key?, title?, tabKind?, background? }`; the call switches the active project like Pomade, unless in the background) |
 | `fake.openedLinks` | — (every `tabs.openLink`, in order: `{ url, place, projectId }` — the address normalized (`checkWebLink`), `place` the `webLinksOpenIn` option it followed, the target project; `place: "pomade"` switches the active project like Pomade, `"default-browser"` moves nothing) |
 | `fake.reveals` | — (every `files.reveal`, in order: `{ projectId, path }` — the project whose Files panel shows the path, the Workspace scope's when the path lies outside the target project's folder; the call switches the active project like Pomade) |
 | `fake.gitReveals` | — (every `git.reveal`, in order: `{ projectId, path }` — the project whose Git panel shows the repo, the Workspace scope's when the repo is outside the target project's scope, and `path` as passed; the call switches the active project like Pomade) |
 | `fake.openAppTab({ projectId?, icon?, route? })` | `project.changed` when the project changes (the user opens the app's tab from the new-tab menu, or a strip icon whose action opens a tab; an open one is focused — the icon-less one navigated to `route`; returns the tab) |
-| `fake.appTabs` · `fake.appTabChanges` · `fake.onAppTab(listener)` | — (the app's own tabs as Pomade's tab strip keeps them, below: the open tabs `{ tabId, projectId, icon?, route, key?, kind?, title?, renamed? }`, every `{ change: "open" \| "focus" \| "route" \| "title" \| "close", tab }` in order, and a listener for each as it happens; returns its unsubscribe) |
+| `fake.appTabs` · `fake.appTabChanges` · `fake.onAppTab(listener)` | — (the app's own tabs as Pomade's tab strip keeps them, below: the open tabs `{ tabId, projectId, icon?, route, key?, kind?, title?, renamed?, state?, unread?, quiet? }`, every `{ change: "open" \| "focus" \| "route" \| "title" \| "update" \| "close", tab }` in order, and a listener for each as it happens; returns its unsubscribe) |
 | `fake.renameAppTab(tabId, title)` · `fake.closeAppTab(tabId)` | — (the user renames one of the app's tabs — `tabs.setTitle` and `openApp`'s `title` then leave it — or closes it: it leaves `fake.appTabs`, and the frames showing it get `onClose`) |
 | `fake.overlays` | — (every `overlay.open`, in order: `{ route, height?, anchor }` — `height` as given, absent when none; `anchor` `"center"` when none) |
 | `fake.overlayResizes` | — (every height an overlay frame asked for with `overlay.resize`, in order, as given) |
@@ -1302,16 +1330,18 @@ the fake host serves the call against its `groups` (`createFakeHost({ groups })`
 `fake.groupRowCounts` (`{ "g-top": 3 }`; a cleared group is absent).
 
 **Popups over the screen — a live terminal, a file, the app's card.** From a screen frame the app opens
-popups over its screen: a terminal or agent tab (the very tab, kept running) or a file in Pomade's own
-viewer, as the **main popup** in the middle, or **beside** it. The main popup may be the app's own card,
+popups over its screen: a terminal or agent tab (the very tab, kept running), a file in Pomade's own
+viewer, or a view of its own inside Pomade's frame, as the **main popup** in the middle, or **beside** it. The main popup may be the app's own card,
 which Pomade does not draw: it says where (`card`), and the app draws it there.
 
 ```ts
 await host.popups.open({ main: { kind: "card", key: cardId }, area: { top: 64, right: 24, bottom: 120, left: 24 } });
-await host.popups.open({ beside: { kind: "terminal", tabId } });        // the stack: the terminal first, then files
+await host.popups.open({ beside: { kind: "terminal", tabId } });        // the stack: the terminal first, then the rest
 await host.popups.open({ beside: { kind: "file", path: "Projects/x/docs/limits.md" } });
+await host.popups.open({ beside: { kind: "view", key: "s1", title: "Nora's session" } });
 host.popups.onChange((p) => {
   drawCard(p.card);                                    // PopupRect | null, px in the screen frame
+  drawViews(p.views);                                  // { key, rect }[]: the inside of each view that shows
   waitingList.hidden = p.main?.kind === "card" && p.beside.length > 0;
 });
 await host.popups.arrange({ swapped: true });          // the stack on the left
@@ -1320,10 +1350,14 @@ await host.popups.close();                             // all; what was beside t
 await host.popups.forget({ main: { kind: "card", key: cardId } });  // a card that is done
 ```
 
-Every call answers the screen's `PopupsState` — `{ main, beside, open, swapped, expanded, card }`; the
+Every call answers the screen's `PopupsState` — `{ main, beside, open, swapped, expanded, card, views }`; the
 same reaches `host.popups.onChange` on every change, the user's included (a ×, a rolled line, the divider,
-a header dragged to swap the sides, ⤢). `beside` is a stack in a fixed order — the terminal first (one; another replaces it), then the files in the order opened —
-with one open (`open`, its index) and the others rolled up to a line each. The stack, the open item, the
+a header dragged to swap the sides, ⤢). `beside` is a stack in a fixed order — the terminal first (one; another replaces it), then the views and files in the order opened —
+with one open (`open`, its index) and the others rolled up to a line each. A **view** `{ kind: "view", key, title }` has Pomade's frame and header, with `title` in it; the app draws
+the inside, on its own screen, exactly in the `rect` that `views` gives for its `key`. A view rolled up,
+hidden behind an expanded popup or closed is not in `views`: draw nothing for it. The key follows a card's
+rule and alone names the view; opening it again with another title retitles it. Alone, a view is 820 px wide.
+An older Pomade refuses a view (`invalid-params`), and its `views` is always `[]`. The stack, the open item, the
 divider position and the side are kept per main popup (a card by `key`) for the run. `area` is the box the
 popups lie in, px in from the frame's edges (default 0). Only a screen frame may call; `popups.open` needs
 `tabs.open`. Refused: `beside` with no main popup or equal to it, swapping or expanding what is not open,

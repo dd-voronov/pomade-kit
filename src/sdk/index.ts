@@ -69,6 +69,7 @@ export type {
   PickFolderParams,
   PickFolderResult,
   OpenAppParams,
+  UpdateAppTabParams,
   SetTabRouteParams,
   SetTabTitleParams,
   AppTabKind,

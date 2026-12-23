@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { APP_TAB_KEY_RE, checkOpenAppParams, checkTabRoute, checkTabTitle } from "./app-tabs.js";
+import { APP_TAB_KEY_RE, checkOpenAppParams, checkTabRoute, checkTabTitle, checkUpdateAppTab } from "./app-tabs.js";
 
 const KINDS = { output: { title: "Output", icon: "output.svg" } };
 
@@ -22,6 +22,7 @@ describe("tabs.openApp params", () => {
 
   it.each<[string, unknown, string]>([
     ["route not a string", { route: 1 }, '"route" must be a string'],
+    ["background not a flag", { background: "yes" }, '"background" must be true or false'],
     ["projectId not a string", { projectId: 1 }, '"projectId" must be a project id'],
     ["params not an object", "x", "params must be an object"],
     ["params an array", [], "params must be an object"],
@@ -51,6 +52,37 @@ describe("tabs.openApp params", () => {
   it("keys: letters, digits, then . _ : - up to 128 characters", () => {
     for (const ok of ["a", "A", "0", "output:run-1", "a.b_c-d:e", "a".repeat(128)]) expect(APP_TAB_KEY_RE.test(ok)).toBe(true);
     for (const bad of ["", "-a", ":a", "a b", "a/b", "é", "a".repeat(129)]) expect(APP_TAB_KEY_RE.test(bad)).toBe(false);
+  });
+});
+
+describe("tabs.openApp background", () => {
+  it("is kept only when true, with a key or without", () => {
+    expect(checkOpenAppParams({ background: true }, undefined)).toStrictEqual({ ok: true, value: { route: "", background: true } });
+    expect(checkOpenAppParams({ key: "a", background: false }, undefined)).toStrictEqual({ ok: true, value: { route: "", key: "a" } });
+  });
+});
+
+describe("tabs.update params", () => {
+  it("keeps what is given, null as none; absent and undefined fields are left out", () => {
+    const all = { key: "s1", projectId: "p1", title: "Session", state: "needs-you", unread: true, quiet: false };
+    expect(checkUpdateAppTab({ ...all, title: " Session ", extra: 1 })).toStrictEqual({ ok: true, value: all });
+    expect(checkUpdateAppTab({ key: "s1", state: null })).toStrictEqual({ ok: true, value: { key: "s1", state: null } });
+    for (const state of ["working", "needs-you", "idle"]) expect(checkUpdateAppTab({ key: "s1", state })).toMatchObject({ ok: true, value: { state } });
+    expect(checkUpdateAppTab({ key: "s1", title: undefined, state: undefined, unread: undefined, quiet: undefined })).toStrictEqual({ ok: true, value: { key: "s1" } });
+  });
+
+  it.each<[unknown, string]>([
+    [undefined, "params must be an object"],
+    [[], "params must be an object"],
+    [{}, `"key" must match ${APP_TAB_KEY_RE.source}`],
+    [{ key: "a/b" }, `"key" must match ${APP_TAB_KEY_RE.source}`],
+    [{ key: "a", projectId: 1 }, '"projectId" must be a project id'],
+    [{ key: "a", title: " " }, '"title" must be a non-empty string'],
+    [{ key: "a", state: "closed" }, '"state" must be one of working, needs-you, idle, or null'],
+    [{ key: "a", unread: 1 }, '"unread" must be true or false'],
+    [{ key: "a", quiet: null }, '"quiet" must be true or false'],
+  ])("refuses %j", (params, message) => {
+    expect(checkUpdateAppTab(params)).toEqual({ ok: false, message });
   });
 });
 

@@ -39,6 +39,7 @@ import {
   type ArrangePopupsParams,
   type ForgetPopupsParams,
   type PopupsState,
+  type UpdateAppTabParams,
   type ReadFileParams,
   type ReadFileResult,
   type RemoveFieldParams,
@@ -294,6 +295,9 @@ export interface HostClient {
     setRoute(route: string): Promise<void>;
     /** Retitle this frame's own tab (any of the app's tabs) — unless the user renamed it. Only for `welcome.surface === "tab"`. */
     setTitle(title: string): Promise<void>;
+    /** Change what one of this app's own keyed tabs shows in the tab strip — its title, state, unread mark — without
+     *  bringing it in front; also from the backend. A field left out stays. `not-found` when the tab is not open. */
+    update(params: UpdateAppTabParams): Promise<void>;
     /** Close this frame's own tab, as the user's close does. Only for `welcome.surface === "tab"`. */
     close(): Promise<void>;
   };
@@ -420,6 +424,9 @@ export interface HostClient {
    *  A `route.changed` that arrived while no listener was subscribed is kept (the latest one) and handed to
    *  the next listener at once, during `onRouteChange` — unless the app called `tabs.setRoute` since. */
   onRouteChange(callback: (route: string) => void): () => void;
+  /** Called when this frame comes in front (`true`) or leaves it (`false`); `info()` answers `visible` now. Subscribe,
+   *  then ask, and no change is missed. Returns an unsubscribe function. */
+  onVisibilityChange(callback: (visible: boolean) => void): () => void;
   readonly git: {
     /** Every repo's state, or one project's repos (`projectId`). */
     getState(params?: GitStateParams): Promise<GitStateResult>;
@@ -460,6 +467,11 @@ interface Pending {
   reject(error: Error): void;
 }
 
+/** The popups as a call answered them; a Pomade without views names none. */
+function withViews(state: Omit<PopupsState, "views"> & Partial<PopupsState>): PopupsState {
+  return { ...state, views: state.views ?? [] };
+}
+
 /** `onClose` runs once when the client is closed. */
 export function createClient(transport: Transport, welcome: Welcome, onClose?: () => void): HostClient {
   let nextId = 1;
@@ -469,6 +481,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
   const projectListeners = new Set<(project: ProjectRef) => void>();
   const stateListeners = new Set<(key: string, value: JsonValue | null) => void>();
   const routeListeners = new Set<(route: string) => void>();
+  const visibilityListeners = new Set<(visible: boolean) => void>();
   const popupListeners = new Set<(state: PopupsState) => void>();
   // A `route.changed` that arrived while nobody listened (the app still mounting): the first
   // `onRouteChange` listener gets it, so the tab never stays on a route it was moved away from.
@@ -530,6 +543,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
         case "route.changed":
           if (routeListeners.size === 0) unheardRoute = msg.payload.route;
           for (const cb of [...routeListeners]) cb(msg.payload.route);
+          break;
+        case "visibility.changed":
+          for (const cb of [...visibilityListeners]) cb(msg.payload.visible);
           break;
         case "popups.changed":
           for (const cb of [...popupListeners]) cb(msg.payload);
@@ -601,6 +617,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
     subscriberListeners.clear();
     stateListeners.clear();
     routeListeners.clear();
+    visibilityListeners.clear();
     popupListeners.clear();
     themeListeners.clear();
     const error = new Error("pomade-kit: client is closed");
@@ -735,6 +752,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       async setTitle(title) {
         await call("tabs.setTitle", { title });
       },
+      async update(params) {
+        await call("tabs.update", params);
+      },
       async close() {
         await call("tabs.close", {});
       },
@@ -779,11 +799,11 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       },
     },
     popups: {
-      get: () => call("popups.get", {}),
-      open: (params) => call("popups.open", params),
-      close: (params = {}) => call("popups.close", params),
-      arrange: (params) => call("popups.arrange", params),
-      forget: (params) => call("popups.forget", params),
+      get: async () => withViews(await call("popups.get", {})),
+      open: async (params) => withViews(await call("popups.open", params)),
+      close: async (params = {}) => withViews(await call("popups.close", params)),
+      arrange: async (params) => withViews(await call("popups.arrange", params)),
+      forget: async (params) => withViews(await call("popups.forget", params)),
       onChange(callback) {
         popupListeners.add(callback);
         return () => {
@@ -850,6 +870,10 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       unheardRoute = null;
       if (unheard !== null && !closed) callback(unheard);
       return () => routeListeners.delete(callback);
+    },
+    onVisibilityChange(callback) {
+      visibilityListeners.add(callback);
+      return () => visibilityListeners.delete(callback);
     },
     git: {
       getState: (params = {}) => call("git.getState", params),

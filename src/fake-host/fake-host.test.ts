@@ -261,7 +261,7 @@ describe("calls — errors", () => {
 describe("host.info and project.getActive", () => {
   it("host.info", async () => {
     const host = await client(fake({ pomadeVersion: "0.3.0" }));
-    expect(await host.info()).toEqual({ pomadeVersion: "0.3.0", hostApi: 0, appId: "fake-app", startId: "fake-start", surface: "tab", route: "", skills: [] });
+    expect(await host.info()).toEqual({ pomadeVersion: "0.3.0", hostApi: 0, appId: "fake-app", startId: "fake-start", surface: "tab", route: "", skills: [], visible: true });
   });
 
   it("one start id for host.info and pomade.ready, set by the startId option", async () => {
@@ -1064,7 +1064,7 @@ describe("overlay frames", () => {
     frame.receive({ channel: "pomade", type: "call", id: "2", method: "overlay.open", params: { route: "b" } });
     frame.setHidden(true);
     frame.receive({ channel: "pomade", type: "call", id: "3", method: "overlay.open", params: { route: "c" } });
-    expect(got.slice(1).map((m) => m.type === "result" && m.ok)).toEqual([false, true, false]);
+    expect(got.flatMap((m) => (m.type === "result" ? [m.ok] : []))).toEqual([false, true, false]);
     expect(host.overlays).toEqual([{ route: "b", anchor: "center" }]);
   });
 
@@ -1409,6 +1409,7 @@ describe("popups", () => {
       swapped: false,
       expanded: null,
       card: { left: 0, top: 0, width: 500, height: 600 },
+      views: [],
     });
     await app.popups.open({ beside: { kind: "file", path: "./notes.md" } });
     await flush();

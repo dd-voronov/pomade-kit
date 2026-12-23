@@ -62,6 +62,9 @@ import {
   type PopupsModel,
   type PopupsState,
   type PopupMain,
+  type UpdateAppTabParams,
+  checkUpdateAppTab,
+  type LiveAgentState,
   panelShowIcon,
   panelShowNotFound,
   checkTabRoute,
@@ -323,11 +326,17 @@ export interface FakeAppTab {
   title?: string;
   /** The user renamed the tab (`fake.renameAppTab`): the app's titles no longer change it. */
   renamed?: boolean;
+  /** The state a keyed tab shows (`tabs.update`); absent when none. */
+  state?: LiveAgentState;
+  /** A keyed tab has something the person has not seen (`tabs.update`); absent when not. */
+  unread?: true;
+  /** A keyed tab is not counted in its project's unread number (`tabs.update`); absent when it is. */
+  quiet?: true;
 }
 
-/** What happened to an app tab: opened (and focused), focused, navigated to a new route, retitled, or closed. */
+/** What happened to an app tab: opened (and focused), focused, navigated to a new route, retitled, closed, or changed in its state, unread mark or `quiet` (`update`). */
 export interface FakeAppTabChange {
-  change: "open" | "focus" | "route" | "title" | "close";
+  change: "open" | "focus" | "route" | "title" | "update" | "close";
   tab: FakeAppTab;
 }
 
@@ -391,6 +400,7 @@ const WORKSPACE_DEFAULT_METHODS: readonly string[] = [
   "tabs.openAttached",
   "tabs.openLink",
   "tabs.openApp",
+  "tabs.update",
   "agentTabs.launch",
   "agentTabs.resume",
 ];
@@ -537,7 +547,7 @@ export class FakeHost {
       activate: (id) => this.setActiveProject(id === WORKSPACE_PROJECT_ID ? null : id),
       openApp: (projectId, params) => {
         if (params.key !== undefined) this.openKeyedTab(projectId, params.key, params);
-        else this.openOwnTab(projectId, this.iconForRoute(params.route), params.route);
+        else this.openOwnTab(projectId, this.iconForRoute(params.route), params.route, params.background === true);
       },
       tabKinds: parsed.manifest.tabKinds,
       openedTabs: this.openedTabs,
@@ -616,6 +626,7 @@ export class FakeHost {
     };
     this.frames.add(frame);
     tab?.frames.add(frame);
+    if (!frame.hidden) this.seen(tab);
     const connection: FrameConnection = {
       receive: (data) => {
         if (this.frames.has(frame)) this.handle(frame, data);
@@ -631,7 +642,7 @@ export class FakeHost {
         frame.bus = null;
       },
       setHidden: (hidden) => {
-        frame.hidden = hidden;
+        this.setFrameHidden(frame, hidden);
       },
       navigate: (route) => {
         if (frame.tab) this.navigateTab(frame.tab, route);
@@ -924,6 +935,13 @@ export class FakeHost {
     if (!notice) throw new Error(`fake host: no notice #${index}`);
     const action = notice.action;
     if (!action) return;
+    if (action.kind === "openPage") {
+      const checked = checkAppPageOf(action.page, this.manifest);
+      if (!checked.ok) throw asCallError(checked.error);
+      if ("screen" in checked.value) this.showScreen(checked.value.screen);
+      else dispatchTabs(this.data, "tabs.openApp", { projectId: this.noticeProjects[index], ...checked.value.tab });
+      return;
+    }
     const { kind, ...params } = action;
     const methods = { openFile: "tabs.openFile", openTerminal: "tabs.openTerminal", openAttached: "tabs.openAttached", openApp: "tabs.openApp" } as const;
     const method = methods[kind];
@@ -1296,7 +1314,7 @@ export class FakeHost {
     const { screen } = checked.value;
     this.openedPages.push({ app, page: { screen } });
     if (own) this.showScreen(screen);
-    else for (const f of this.frames) if (f.target.surface === "screen") f.hidden = true;
+    else for (const f of this.frames) if (f.target.surface === "screen") this.setFrameHidden(f, true);
     return {};
   }
 
@@ -1306,7 +1324,7 @@ export class FakeHost {
     for (const other of this.frames) {
       if (other.target.surface !== "screen") continue;
       const mine = other.target.screen === screen && other.target.key === key;
-      other.hidden = !mine;
+      this.setFrameHidden(other, !mine);
       if (mine && route !== undefined) this.navigateFrame(other, route);
     }
   }
@@ -1338,6 +1356,7 @@ export class FakeHost {
           startId: this.startId,
           ...frame.target,
           skills: (this.manifest.skills ?? []).map((k) => ({ name: k.name, path: `${this.appFolder}/${k.path}` })),
+          ...(isSocketSurface(frame.target.surface) ? {} : { visible: !frame.hidden }),
         };
       case "project.getActive":
         return { ...this.active };
@@ -1490,7 +1509,7 @@ export class FakeHost {
         for (const other of this.frames) {
           if (other.target.surface !== "panel" || other.tab) continue;
           const mine = other.target.icon === shown.id;
-          other.hidden = !mine;
+          this.setFrameHidden(other, !mine);
           if (mine && route !== undefined) this.navigateFrame(other, route);
         }
         return {};
@@ -1535,6 +1554,12 @@ export class FakeHost {
             this.tabChanged("title", tab);
           }
         }
+        return {};
+      }
+      case "tabs.update": {
+        const checked = checkUpdateAppTab(params);
+        if (!checked.ok) throw new CallError("invalid-params", checked.message);
+        this.updateTab(this.data.project(checked.value.projectId).id, checked.value);
         return {};
       }
       case "tabs.close": {
@@ -1678,8 +1703,8 @@ export class FakeHost {
 
   /** Open or focus the app's tab for `icon` in `projectId`, as Pomade's tab strip does: an open tab
    *  is navigated to `route` when given (`tabs.openApp`; a strip icon click gives none — a plain
-   *  focus); the project becomes active. */
-  private openOwnTab(projectId: string, icon: string | undefined, route: string | undefined): AppTabRecord {
+   *  focus); the project becomes active. In the background neither the tab nor the project comes in front. */
+  private openOwnTab(projectId: string, icon: string | undefined, route: string | undefined, background = false): AppTabRecord {
     let tab = this.appTabList.find((t) => t.projectId === projectId && t.key === undefined && t.icon === icon);
     const changes: FakeAppTabChange["change"][] = [];
     if (tab) {
@@ -1687,7 +1712,7 @@ export class FakeHost {
         tab.route = route;
         changes.push("route");
       }
-      changes.push("focus");
+      if (!background) changes.push("focus");
     } else {
       const iconRoute = icon === undefined ? undefined : this.strip.find((s) => s.id === icon)?.route;
       tab = {
@@ -1700,7 +1725,7 @@ export class FakeHost {
       this.appTabList.push(tab);
       changes.push("open");
     }
-    this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    if (!background) this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
     for (const change of changes) {
       if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
       this.tabChanged(change, tab);
@@ -1710,7 +1735,7 @@ export class FakeHost {
 
   /** Open or focus the app's keyed tab for `key` in `projectId`, as Pomade does: a new one at `route`, titled
    *  `title`, else its kind's title, else the app's name; an open one navigated to `route` and retitled to
-   *  `title` (unless the user renamed it). The project becomes active. */
+   *  `title` (unless the user renamed it). The project becomes active. In the background neither comes in front. */
   private openKeyedTab(projectId: string, key: string, params: CheckedOpenAppParams): AppTabRecord {
     let tab = this.appTabList.find((t) => t.projectId === projectId && t.key === key);
     const changes: FakeAppTabChange["change"][] = [];
@@ -1724,7 +1749,10 @@ export class FakeHost {
         tab.appTitled = true;
         changes.push("title");
       }
-      changes.push("focus");
+      if (params.background !== true) {
+        delete tab.unread;
+        changes.push("focus");
+      }
     } else {
       const kind = params.kind === undefined ? undefined : this.manifest.tabKinds?.[params.kind];
       tab = {
@@ -1740,12 +1768,32 @@ export class FakeHost {
       this.appTabList.push(tab);
       changes.push("open");
     }
-    this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
+    if (params.background !== true) this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
     for (const change of changes) {
       if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
       this.tabChanged(change, tab);
     }
     return tab;
+  }
+
+  /** `tabs.update`: the keyed tab's title, state, unread mark and `quiet`, each only when given. A tab in front — a
+   *  frame of it shows — is never unread. */
+  private updateTab(projectId: string, { key, title, state, unread, quiet }: UpdateAppTabParams): void {
+    const tab = this.appTabList.find((t) => t.projectId === projectId && t.key === key);
+    if (!tab) throw new CallError("not-found", `No open tab with key ${JSON.stringify(key)} in project ${JSON.stringify(projectId)}`);
+    const before = JSON.stringify([tab.state, tab.unread, tab.quiet]);
+    if (state === null) delete tab.state;
+    else if (state !== undefined) tab.state = state;
+    if (unread === false) delete tab.unread;
+    else if (unread === true && ![...tab.frames].some((f) => !f.hidden)) tab.unread = true;
+    if (quiet === false) delete tab.quiet;
+    else if (quiet === true) tab.quiet = true;
+    if (title !== undefined && !tab.renamed && tab.title !== title) {
+      tab.title = title;
+      tab.appTitled = true;
+      this.tabChanged("title", tab);
+    }
+    if (JSON.stringify([tab.state, tab.unread, tab.quiet]) !== before) this.tabChanged("update", tab);
   }
 
   private appTab(tabId: string): AppTabRecord {
@@ -1863,6 +1911,23 @@ export class FakeHost {
     return { surface: "screen", route: "", ...(id !== undefined ? { screen: id } : {}), ...(key !== undefined ? { key } : {}) };
   }
 
+  /** A frame comes in front or leaves it: it hears `visibility.changed` (after its welcome), and a tab it shows is seen. */
+  private setFrameHidden(frame: Frame, hidden: boolean): void {
+    if (frame.hidden === hidden) return;
+    frame.hidden = hidden;
+    if (this.frames.has(frame) && frame.welcomed) {
+      frame.post({ channel: CHANNEL, type: "event", name: "visibility.changed", payload: { visible: !hidden } });
+    }
+    if (!hidden) this.seen(frame.tab);
+  }
+
+  /** The person sees the tab: it is no longer unread. */
+  private seen(tab: AppTabRecord | null): void {
+    if (!tab?.unread) return;
+    delete tab.unread;
+    this.tabChanged("update", tab);
+  }
+
   private navigateFrame(frame: Frame, route: string): void {
     if (route === frame.target.route) return;
     frame.target.route = route;
@@ -1963,6 +2028,9 @@ function publicTab(tab: AppTabRecord): FakeAppTab {
     ...(tab.kind !== undefined ? { kind: tab.kind } : {}),
     ...(tab.title !== undefined ? { title: tab.title } : {}),
     ...(tab.renamed ? { renamed: true } : {}),
+    ...(tab.state !== undefined ? { state: tab.state } : {}),
+    ...(tab.unread ? { unread: true } : {}),
+    ...(tab.quiet ? { quiet: true } : {}),
   };
 }
 

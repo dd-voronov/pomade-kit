@@ -48,7 +48,7 @@ export type FakeOpenedTab =
   | { kind: "file"; projectId: string; path: string }
   | { kind: "terminal"; projectId: string; cwd: string; command?: string; title?: string }
   | { kind: "attached"; projectId: string; session: SessionRef; title?: string }
-  | { kind: "app"; projectId: string; route: string; key?: string; title?: string; tabKind?: string };
+  | { kind: "app"; projectId: string; route: string; key?: string; title?: string; tabKind?: string; background?: true };
 
 /** Where Pomade opens web links — the person's "Web links open in" setting: a browser tab in Pomade, or the default browser. */
 export type FakeWebLinksOpenIn = "pomade" | "default-browser";
@@ -86,7 +86,7 @@ export interface DataContext {
   project(id: string | undefined): ProjectRef;
   /** Make `id` the active project (emits `project.changed` when it changes). */
   activate(id: string): void;
-  /** Open or focus the app's own tab in project `id` (checked params of `tabs.openApp`) and make that project active. */
+  /** Open or focus the app's own tab in project `id` (checked params of `tabs.openApp`) and, unless in the background, make that project active. */
   openApp(id: string, params: CheckedOpenAppParams): void;
   /** The manifest's `tabKinds`. */
   readonly tabKinds: Readonly<Record<string, AppTabKind>> | undefined;
@@ -421,7 +421,7 @@ export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj): u
     case "tabs.openApp": {
       const checked = checkOpenAppParams(p, ctx.tabKinds);
       if (!checked.ok) throw new CallError("invalid-params", checked.message);
-      const { route, projectId, key, title, kind } = checked.value;
+      const { route, projectId, key, title, kind, background } = checked.value;
       const project = ctx.project(projectId);
       ctx.openedTabs.push({
         kind: "app",
@@ -430,6 +430,7 @@ export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj): u
         ...(key !== undefined ? { key } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(kind !== undefined ? { tabKind: kind } : {}),
+        ...(background === true ? { background } : {}),
       });
       ctx.openApp(project.id, checked.value);
       return {};

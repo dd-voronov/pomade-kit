@@ -249,6 +249,14 @@ export interface HostInfo extends FrameTarget {
   /** Each manifest `skills` folder: its name and the absolute path of the folder in the installed
    *  (or dev-linked) build; `path: null` for a dev-server link (no local folder). `[]` when none. */
   skills: SkillLocation[];
+  /** Whether the frame is in front: its tab is the active one, its panel, screen or overlay shows. Later changes
+   *  are `visibility.changed`. Absent for a backend and a command, and from a Pomade that does not say. */
+  visible?: boolean;
+}
+
+/** `visibility.changed` — this frame came in front or left it. */
+export interface VisibilityChangedPayload {
+  visible: boolean;
 }
 
 /** Where one shipped skill is (`host.info`). */
@@ -650,6 +658,25 @@ export interface OpenAppParams {
   title?: string;
   /** The keyed tab's app tab kind (a manifest `tabKinds` id); needs `key`. Gives the tab its icon and default title. */
   kind?: string;
+  /** Open or update the tab without coming in front: the active tab and the active project stay. Default `false`. */
+  background?: boolean;
+}
+
+/** `tabs.update` — change what one of the app's own keyed tabs shows in the tab strip, without bringing it in
+ *  front. A field left out stays as it is. */
+export interface UpdateAppTabParams {
+  /** The keyed tab's key (`APP_TAB_KEY_RE`). */
+  key: string;
+  /** The tab's project; default the active project, and the Workspace scope for a backend and a screen frame. */
+  projectId?: string;
+  /** Trimmed, non-empty. A tab the user renamed keeps their title. */
+  title?: string;
+  /** The state the tab shows, as an agent's terminal tab does; `null` = none. */
+  state?: LiveAgentState | null;
+  /** The tab has something the person has not seen. A tab in front is never unread, and coming in front clears it. */
+  unread?: boolean;
+  /** The tab is not counted in its project's unread number, as a crewmate's terminal is not. */
+  quiet?: boolean;
 }
 
 /** `tabs.setRoute` — a tab frame tells the host the route it navigated to by itself. */
@@ -716,7 +743,7 @@ export interface OpenScreenParams {
 
 /** One place of an app: a tab of its own (`tabs.openApp`'s params) or one of its screens (`screen.open`'s
  *  params) — exactly one of the two keys. Checked by `checkAppPage`. */
-export type AppPage = { tab: OpenAppParams } | { screen: OpenScreenParams };
+export type AppPage = { tab: Omit<OpenAppParams, "background"> } | { screen: OpenScreenParams };
 
 /** `apps.open` — bring a page of an app in front, from a visible frame of the caller. */
 export interface AppsOpenParams {
@@ -728,9 +755,24 @@ export interface AppsOpenParams {
 
 // ── Popups over a screen (HOST-API §4 `popups`) ──────────────────────────────
 
-/** What a popup Pomade draws holds: a terminal or agent tab — the very tab, kept running — or a file in
- *  Pomade's own viewer (workspace-relative path). */
-export type PopupItem = { kind: "terminal"; tabId: string } | { kind: "file"; path: string };
+/** What a popup with Pomade's frame and header holds: a terminal or agent tab — the very tab, kept running —,
+ *  a file in Pomade's own viewer (workspace-relative path), or a view of the app's own, which the app draws
+ *  inside the frame, where `PopupsState.views` says. */
+export type PopupItem = { kind: "terminal"; tabId: string } | { kind: "file"; path: string } | PopupView;
+
+/** A view of the app's own in a popup. `key` (`POPUP_CARD_KEY_RE`) names it: the same key is the same view, and
+ *  opening it again with another title retitles it. `title` (trimmed, non-empty) stands in Pomade's header. */
+export interface PopupView {
+  kind: "view";
+  key: string;
+  title: string;
+}
+
+/** Where the app draws one of its views: the inside of the popup's frame, under its header (frame viewport px). */
+export interface PopupViewRect {
+  key: string;
+  rect: PopupRect;
+}
 
 /** The app's own card as the main popup: the app draws it, where `PopupsState.card` says. `key` (`APP_TAB_KEY_RE`)
  *  names it: what is beside a card, the divider and the side it is on are kept per key. */
@@ -739,7 +781,7 @@ export interface PopupCard {
   key: string;
 }
 
-/** The main popup: the app's card, or a popup Pomade draws. */
+/** The main popup: the app's card, or an item in Pomade's frame. */
 export type PopupMain = PopupCard | PopupItem;
 
 /** Where the popups lie inside the screen frame: px from each edge of the frame's viewport. */
@@ -765,8 +807,8 @@ export type PopupExpanded = "main" | "beside" | null;
 export interface PopupsState {
   /** The main popup; `null` = no popup is open. */
   main: PopupMain | null;
-  /** The popups beside the main one, a stack in a fixed order: the terminal first, then the files in the order they
-   *  were opened. Empty = nothing beside. */
+  /** The popups beside the main one, a stack in a fixed order: the terminal first, then the views and files in the
+   *  order they were opened. Empty = nothing beside. */
   beside: PopupItem[];
   /** The index in `beside` of the one shown open; the others are rolled up to one line each. -1 when `beside` is empty. */
   open: number;
@@ -775,6 +817,9 @@ export interface PopupsState {
   expanded: PopupExpanded;
   /** Where the app draws its card (frame viewport px): set while the main popup is a card and shown. */
   card: PopupRect | null;
+  /** Where the app draws each view that shows; a rolled-up or hidden one is not in it. `[]` from a Pomade
+   *  without views. */
+  views: PopupViewRect[];
 }
 
 /** `popups.open` — open a main popup, or one beside the main popup, or both. */
@@ -901,6 +946,7 @@ export interface HostMethods {
   "state.set": { params: StateSetParams; result: Record<string, never> };
   "tabs.openApp": { params: OpenAppParams; result: Record<string, never> };
   "tabs.setRoute": { params: SetTabRouteParams; result: Record<string, never> };
+  "tabs.update": { params: UpdateAppTabParams; result: Record<string, never> };
   "tabs.setTitle": { params: SetTabTitleParams; result: Record<string, never> };
   "tabs.close": { params: Record<string, never>; result: Record<string, never> };
   "overlay.open": { params: OpenOverlayParams; result: Record<string, never> };
@@ -988,6 +1034,7 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "tabs.openApp": null,
   "tabs.setRoute": null,
   "tabs.setTitle": null,
+  "tabs.update": null,
   "tabs.close": null,
   "overlay.open": null,
   "overlay.resize": null,
@@ -1062,6 +1109,7 @@ export interface HostEvents {
   "state.changed": StateChangedPayload;
   "route.changed": RouteChangedPayload;
   "popups.changed": PopupsState;
+  "visibility.changed": VisibilityChangedPayload;
   "git.changed": GitChangedPayload;
   // The event bus (pomade:E-031): platform events a frame subscribed to, and the publisher's news.
   "pomade.ready": PomadeReadyPayload;

@@ -446,6 +446,42 @@ describe("focus after what Pomade opened over the frame", () => {
   });
 });
 
+describe("popups from a Pomade without views", () => {
+  it("every call's answer names none", async () => {
+    const t = setup();
+    const older = { main: { kind: "card", key: "c" }, beside: [], open: -1, swapped: false, expanded: null, card: null };
+    const { popups } = t.host;
+    const card = { kind: "card", key: "c" } as const;
+    for (const ask of [() => popups.get(), () => popups.open({ main: card }), () => popups.close(), () => popups.arrange({}), () => popups.forget({ main: card })]) {
+      const answer = ask();
+      t.ok(t.lastCall().id, older);
+      expect(await answer).toStrictEqual({ ...older, views: [] });
+    }
+  });
+});
+
+describe("tabs.update and visibility", () => {
+  it("update sends its params as given and resolves void", async () => {
+    const t = setup();
+    const p = t.host.tabs.update({ key: "s1", state: null, unread: true });
+    expect(t.lastCall()).toMatchObject({ method: "tabs.update", params: { key: "s1", state: null, unread: true } });
+    t.ok(t.lastCall().id, {});
+    expect(await p).toBeUndefined();
+  });
+
+  it("onVisibilityChange hears each change until unsubscribed or closed", () => {
+    const t = setup();
+    const event = (visible: boolean) => t.mock.deliver({ channel: "pomade", type: "event", name: "visibility.changed", payload: { visible } });
+    const heard: boolean[] = [];
+    const off = t.host.onVisibilityChange((v) => heard.push(v));
+    event(false);
+    event(true);
+    off();
+    event(false);
+    expect(heard).toEqual([false, true]);
+  });
+});
+
 describe("panel.show", () => {
   it("sends { icon?, route? } (default {}) and resolves void; a refusal rejects", async () => {
     const t = setup();

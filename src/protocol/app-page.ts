@@ -11,7 +11,7 @@ import type { AppPage, AppScreen, AppTabKind, ErrorPayload } from "./types.js";
  * Check a page's shape alone, with no manifest of its app at hand: the normalized page, or why it is
  * malformed. Exactly one of `tab` and `screen` (a key set to `undefined` is absent), an object holding
  * the params of `tabs.openApp` or `screen.open`; a tab's `route` is defaulted to `""` and its `title`
- * trimmed; unknown keys are dropped. Whether the app declares the tab kind or the screen is not known
+ * trimmed; unknown keys are dropped, and `background` with them: a page opens in front. Whether the app declares the tab kind or the screen is not known
  * here.
  */
 export function checkAppPage(page: unknown): { ok: true; value: AppPage } | { ok: false; message: string } {
@@ -22,7 +22,9 @@ export function checkAppPage(page: unknown): { ok: true; value: AppPage } | { ok
   }
   if (tab !== undefined) {
     const r = tab === null ? NOT_AN_OBJECT : checkOpenAppShape(tab);
-    return r.ok ? { ok: true, value: { tab: r.value } } : { ok: false, message: `"tab": ${r.message}` };
+    if (!r.ok) return { ok: false, message: `"tab": ${r.message}` };
+    const { background: _background, ...opened } = r.value;
+    return { ok: true, value: { tab: opened } };
   }
   const r = screen === null ? NOT_AN_OBJECT : checkOpenScreenShape(screen);
   return r.ok ? { ok: true, value: { screen: r.value } } : { ok: false, message: `"screen": ${r.message}` };
