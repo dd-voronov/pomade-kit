@@ -690,16 +690,22 @@ It also answers Pomade's questions about sessions (pomade:E-043; `SESSIONS_APP_I
   → { sessions: RepoSession[] }   // { id, agent, name | null, status, live, cwd, branch | null, project | null, startedAt, lastActiveAt }
 // sessions.liveIn — "is an agent live here?" (merge blocking, pomade-git's skip): agent tabs
 // (prompted or not) and Runner runs at or below the folder.
-{ folder: "/ws/Projects/app" } → { live: boolean, sessions: LiveSession[] }   // { sessionId | null, agent, cwd, source: "tab" | "run", job | null, state? }
+{ folder: "/ws/Projects/app" } → { live: boolean, sessions: LiveSession[] }   // { sessionId | null, agent, cwd, source: "tab" | "run" | "provider", job | null, state?, pids? }
 ```
 
 A live session's `state` (`LiveAgentState`: `"working" | "needs-you" | "idle"`, `LIVE_AGENT_STATES`)
 says what the agent is doing when the app knows; absent, Pomade counts it as working. `pomade-git`
 skips a repo only for an agent that works or waits for the person, not an idle one. A run is never
-`idle`.
+`idle`. The source `provider` is a session an app runs itself, without a terminal (`ProviderSession.live`
+with a `cwd`, "Agent providers" below); one that changes no folder is not in the answer. `pids` are root
+processes of the session: a process descended from one of them is this session's, whatever its program is
+called.
 
 `checkRepoSessions` drops a malformed session (a malformed answer is no answer: no link);
-`checkLiveIn` refuses a malformed answer whole, and Pomade answers from its own terminals.
+`checkLiveIn` refuses a malformed answer whole, and Pomade answers from its own terminals. A source it does
+not know is no fault: the session is read as `source: "other"`, `state: "working"`. **One compatibility
+break:** a kit from before `provider` refuses an answer with that source whole, so an agents app answers with
+it only to a Pomade whose kit knows it; with an older one Pomade falls back to its own terminals.
 
 ## Git state
 
@@ -2240,6 +2246,7 @@ const agent: ProviderAgent = {
   role: "Works on tasks in small crews",          // the role line
   icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">…</svg>',
   settings: { tab: { route: "settings" } },        // an AppPage of this app; absent until there is one
+  folder: "Harbor-agent",                          // Agents/Harbor-agent is the provider's own, no agent of the roster; optional
 };
 
 const session: ProviderSession = {
@@ -2250,6 +2257,7 @@ const session: ProviderSession = {
   place: { project: "alpha" },                     // or { group: "tools" }: Pomade's ids, exactly one
   startedBy: "crew-3",                             // the session that started it; absent = unknown, or the user
   page: { screen: { screen: "bridge", key: "tools" } },               // where this app shows the session
+  live: { state: "working", cwd: "/ws/Projects/alpha", pids: [process.pid] },   // it runs now; absent = it does not
   own: {                                           // only for a session without a transcript the agents app can read
     title: "Look for repeated questions",
     startedAt: "2026-03-02T09:00:00Z",
@@ -2275,6 +2283,21 @@ quarters it names and leaves the others, so `usage: []` leaves the known ones al
 in several calls. A report without `own` clears it, its usage included. A task that opens again is reported
 with `closed: false`.
 
+**A session that runs now** has `live`, with a transcript or without one: `{ state, cwd?, pids? }`.
+`state` is `working`, `needs-you` or `idle`. `cwd` is the folder it changes files in (absolute, symlinks
+resolved): while it works there, git waits. Without `cwd` the session changes no folder: people see that it is
+live, and git never waits for it. `pids` are root processes of the session, one is enough: a command the
+session runs finds itself by its own ancestors, so it never waits for itself. They change when the program
+restarts; report again then.
+
+**A report without `live` means the session is not running**, from the moment `provider.reportSessions` has
+answered. To let git work in a session's folder: end the session, report it without `live`, wait for the
+answer, then start git.
+
+**Who counts tokens and cost.** The agents app, from the transcript, whenever there is one. Send `own`, and
+with it `usage`, only for a session without a transcript. If both exist, the transcript counts and
+`own.usage` is ignored.
+
 **Usage by quarter of an hour.** `quarter` is `floor(ms / USAGE_QUARTER_MS)` from the UTC epoch
 (`usageQuarterAt(ms)`); whole quarters sum to the calendar days of any time zone. `spent: []` = active,
 nothing spent. Tokens and cost include the session's sub-agents; `costUsd` is the provider's own figure,
@@ -2295,8 +2318,9 @@ sanitise it: show it only as an image (`<img src="data:image/svg+xml,…">`, the
   model twice in one quarter, a `quarter` that is a time in seconds or milliseconds, a time without its
   zone. Ids are at most 128 characters with no slashes; names, labels, titles, models and efforts are one
   line of at most `REPORT_LABEL_MAX` (200) characters.
-- Not refused: an unknown field is dropped, at every level; an unknown `state` is read as none; a first or
-  last message is cut to `REPORT_MESSAGE_MAX` (16,384) characters, and a blank one is none.
+- Not refused: an unknown field is dropped, at every level; an unknown `own.state` is read as none and an
+  unknown `live.state` as `working` (`"closed"` there is refused: leave `live` out); a first or last message
+  is cut to `REPORT_MESSAGE_MAX` (16,384) characters, and a blank one is none.
 - Whether an agent id is free, and whether a project, group, account or agent exists, is the agents app's check.
 
 **Test the app that serves the calls** with the fake host's test provider, an invented app that calls it
@@ -2306,7 +2330,7 @@ through the broker:
 import { createFakeHost, createTestProvider } from "pomade-kit/fake-host";
 
 const fake = createFakeHost({ manifest });          // the agents app's; its backend or a frame serves the calls
-const provider = createTestProvider();              // { appId, projectId, groupId, startedAt, sessionIds }, all optional
+const provider = createTestProvider();              // { appId, projectId, groupId, startedAt, sessionIds, cwd, pids }, all optional
 await provider.reportAgent(fake);                   // an icon, no settings page
 await provider.reportSessions(fake, provider.reports.started);            // resolves with the refused ones
 await provider.reportSessions(fake, provider.reports.firstMateRenewed);
@@ -2314,10 +2338,10 @@ await provider.reportSessions(fake, provider.reports.firstMateRenewed);
 
 | `provider.reports` | What it reports |
 |---|---|
-| `started` | a chain of three: a first mate started a crewmate, which started a lookout — a role no app knows, without a transcript, its usage in several quarters |
-| `firstMateRenewed` | the first mate under another session id, the same `member`; its crewmate still works |
-| `taskClosed` | the crewmate's task closed; the lookout over, its last quarter named again and a new one |
-| `taskReopened` | the task open again |
+| `started` | a chain of three, all `live`: a first mate (idle, no folder) started a crewmate (working in `cwd`, with `pids`), both with a transcript; the crewmate started a lookout — a role no app knows, without a transcript (`own` beside `live`), its usage in several quarters |
+| `firstMateRenewed` | the first mate under another session id, the same `member`: the old session no longer live, the new one live; its crewmate still works |
+| `taskClosed` | the crewmate's task closed and its session ended (no `live`); the lookout over too, its last quarter named again and a new one |
+| `taskReopened` | the task open again, the crewmate working |
 
 The same options give the same reports: no clock, no random ids. Two providers with different `appId`s are
 two callers. `reportSessions` and `reportAgent` take any other value too, a bad one included.

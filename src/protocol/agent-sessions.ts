@@ -74,13 +74,28 @@ export interface LiveSession {
   agent: string;
   /** Where it runs: absolute, symlinks resolved. */
   cwd: string;
-  /** `tab`: an agent tab in Pomade; `run`: an unattended Runner run. */
-  source: "tab" | "run";
-  /** The Runner job of a run; `null` for a tab. */
+  source: LiveSessionSource;
+  /** The Runner job of a run; `null` for every other source. */
   job: string | null;
   /** What the agent is doing, when the app knows. A run is never `idle` (it ends when its turn
    *  does); Pomade does not take `idle` from one. Absent = not known — Pomade counts it as working. */
   state?: LiveAgentState;
+  /** Root processes of the session, when the app knows them: a process descended from one of them is
+   *  this session's, whatever its program is called. */
+  pids?: number[];
+}
+
+/** Where a live session runs. `tab`: an agent tab in Pomade; `run`: an unattended Runner run;
+ *  `provider`: an app that runs agents itself, without a terminal (`ProviderSession.live`); `other`:
+ *  what a checked answer says of a source this kit does not know, never sent by an agents app. */
+export type LiveSessionSource = "tab" | "run" | "provider" | "other";
+
+/** The rule of a `pids` list. Process 1 is an ancestor of every process, so it names no session. */
+export const PIDS_RULE = "must be a list of process ids, whole numbers above 1";
+
+/** True for a list of process ids (`PIDS_RULE`). */
+export function isPids(v: unknown): v is number[] {
+  return Array.isArray(v) && v.every((pid) => Number.isSafeInteger(pid) && (pid as number) > 1);
 }
 
 export interface SessionsLiveInResult {
@@ -133,30 +148,37 @@ export function checkRepoSessions(v: unknown): RepoSession[] | null {
   }));
 }
 
-function isLiveSession(v: unknown): v is LiveSession {
-  return (
-    isObj(v) &&
-    (v.sessionId === null || isId(v.sessionId)) &&
-    isId(v.agent) &&
-    isAbs(v.cwd) &&
-    (v.source === "tab" || v.source === "run") &&
-    (v.source === "run" ? isNullableText(v.job) && v.job !== null : v.job === null) &&
-    (v.state === undefined || (LIVE_AGENT_STATES as readonly unknown[]).includes(v.state))
-  );
+/** One entry of the answer with only `LiveSession`'s fields, or null when it is malformed. */
+function readLiveSession(v: unknown): LiveSession | null {
+  if (!isObj(v)) return null;
+  const { sessionId, agent, cwd, source, job, state, pids } = v;
+  if (!(sessionId === null || isId(sessionId)) || !isId(agent) || !isAbs(cwd)) return null;
+  if (typeof source !== "string" || source === "") return null;
+  if (!(pids === undefined || isPids(pids))) return null;
+  const known = { sessionId, agent, cwd, ...(pids === undefined ? {} : { pids: [...pids] }) };
+  // A newer agents app's source: what its other fields mean is not known, so the agent counts as working.
+  if (source !== "tab" && source !== "run" && source !== "provider") return { ...known, source: "other", job: null, state: "working" };
+  if (!(state === undefined || isLiveAgentState(state))) return null;
+  const stated = { ...known, ...(state === undefined ? {} : { state }) };
+  if (source === "run") return typeof job === "string" && job.trim() !== "" ? { ...stated, source, job } : null;
+  return job === null ? { ...stated, source, job } : null;
 }
+
+const isLiveAgentState = (v: unknown): v is LiveAgentState => (LIVE_AGENT_STATES as readonly unknown[]).includes(v);
 
 /** Check an agents app's `sessions.liveIn` answer. A malformed answer is refused whole (a bad
  *  entry, or `live` that disagrees with `sessions`) — Pomade then answers from its own terminals,
- *  exactly as for an absent app. */
+ *  exactly as for an absent app. A session with a source this kit does not know is no bad entry: it
+ *  is read as `other`, `working`. */
 export function checkLiveIn(v: unknown): { ok: true; result: SessionsLiveInResult } | { ok: false; message: string } {
   if (!isObj(v) || typeof v.live !== "boolean" || !Array.isArray(v.sessions)) {
     return { ok: false, message: "expected { live: boolean, sessions: [...] }" };
   }
   const sessions: LiveSession[] = [];
   for (const [i, s] of v.sessions.entries()) {
-    if (!isLiveSession(s)) return { ok: false, message: `sessions[${i}]` };
-    const { sessionId, agent, cwd, source, job, state } = s;
-    sessions.push(state === undefined ? { sessionId, agent, cwd, source, job } : { sessionId, agent, cwd, source, job, state });
+    const session = readLiveSession(s);
+    if (!session) return { ok: false, message: `sessions[${i}]` };
+    sessions.push(session);
   }
   if (v.live !== sessions.length > 0) return { ok: false, message: '"live" must be true exactly when "sessions" is not empty' };
   return { ok: true, result: { live: v.live, sessions } };

@@ -57,6 +57,7 @@ describe("sessions.forRepo answers", () => {
 describe("sessions.liveIn answers", () => {
   const tab = { sessionId: "s1", agent: "claude", cwd: "/ws/repo", source: "tab", job: null };
   const run = { sessionId: null, agent: "claude-pm", cwd: "/ws/repo/docs", source: "run", job: "Morning summary" };
+  const provider = { sessionId: "s2", agent: "harbor-crew", cwd: "/ws/repo", source: "provider", job: null };
 
   it("accepts tabs (prompted or not) and Runner runs, with only their fields", () => {
     expect(checkLiveIn({ live: true, sessions: [{ ...tab, extra: 1 }, { ...tab, sessionId: null }, run] })).toEqual({
@@ -79,6 +80,25 @@ describe("sessions.liveIn answers", () => {
     expect(checked.ok && Object.keys(checked.result.sessions[0] ?? {})).not.toContain("state");
   });
 
+  it("accepts a session an app runs itself, with its state and its processes", () => {
+    const working = { ...provider, state: "working", pids: [412, 977] };
+    expect(checkLiveIn({ live: true, sessions: [provider, { ...working, extra: 1 }, { ...tab, pids: [5] }] })).toStrictEqual({
+      ok: true,
+      result: { live: true, sessions: [provider, working, { ...tab, pids: [5] }] },
+    });
+  });
+
+  it("reads a source it does not know as working, whatever its other fields say", () => {
+    const cloud = { ...tab, source: "cloud", job: { id: 3 }, state: "asleep", pids: [412] };
+    expect(checkLiveIn({ live: true, sessions: [cloud, { ...tab, source: "cloud", state: "idle" }, run] })).toStrictEqual({
+      ok: true,
+      result: {
+        live: true,
+        sessions: [{ ...tab, source: "other", state: "working", pids: [412] }, { ...tab, source: "other", state: "working" }, run],
+      },
+    });
+  });
+
   it.each([
     [null],
     [{ live: true }],
@@ -86,7 +106,14 @@ describe("sessions.liveIn answers", () => {
     [{ live: true, sessions: [] }],
     [{ live: false, sessions: [tab] }],
     [{ live: true, sessions: [{ ...tab, cwd: "repo" }] }],
-    [{ live: true, sessions: [{ ...tab, source: "terminal" }] }],
+    [{ live: true, sessions: [{ ...tab, source: "" }] }],
+    [{ live: true, sessions: [{ ...tab, source: undefined }] }],
+    [{ live: true, sessions: [{ ...tab, source: "cloud", cwd: "repo" }] }],
+    [{ live: true, sessions: [{ ...provider, cwd: undefined }] }],
+    [{ live: true, sessions: [{ ...provider, job: "x" }] }],
+    [{ live: true, sessions: [{ ...provider, pids: 412 }] }],
+    [{ live: true, sessions: [{ ...provider, pids: [1] }] }],
+    [{ live: true, sessions: [{ ...provider, pids: ["412"] }] }],
     [{ live: true, sessions: [{ ...tab, job: "x" }] }],
     [{ live: true, sessions: [{ ...run, job: null }] }],
     [{ live: true, sessions: [tab, { ...tab, agent: "" }] }],

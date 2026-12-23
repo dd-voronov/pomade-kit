@@ -69,6 +69,15 @@ describe("the test provider", () => {
     expect(lookout?.own?.usage.map((q) => q.quarter)).toEqual([0, 1, 3].map((n) => usageQuarterAt(Date.UTC(2026, 2, 2, 9)) + n));
   });
 
+  it("its three run now: one that changes no folder, one in a folder with its processes, one without a transcript", () => {
+    const [mate, crew, lookout] = createTestProvider().reports.started;
+    expect(mate?.live).toStrictEqual({ state: "idle" });
+    expect(crew?.live).toStrictEqual({ state: "working", cwd: "/fake/workspace/Projects/alpha", pids: [424242] });
+    expect(lookout?.live).toStrictEqual({ state: "working" });
+    const own = createTestProvider({ cwd: "/ws/quiz", pids: [7, 8] }).reports.taskReopened[0];
+    expect(own?.live).toStrictEqual({ state: "working", cwd: "/ws/quiz", pids: [7, 8] });
+  });
+
   it("takes its ids, places and times from its options", () => {
     const startedAt = Date.UTC(2030, 0, 1);
     const p = createTestProvider({ appId: "quay", projectId: "p1", groupId: "g1", startedAt, sessionIds: { crewmate: "c-9" } });
@@ -94,15 +103,19 @@ describe("the test provider", () => {
 
     await provider.reportSessions(fake, provider.reports.firstMateRenewed);
     expect(kept(ids.firstMateRenewed)?.member).toBe(kept(ids.firstMate)?.member);
+    expect([kept(ids.firstMate)?.live, kept(ids.firstMateRenewed)?.live]).toEqual([undefined, { state: "idle" }]);
     expect(kept(ids.crewmate)).toMatchObject({ startedBy: ids.firstMate, task: { closed: false } });
 
     await provider.reportSessions(fake, provider.reports.taskClosed);
     expect(kept(ids.crewmate)?.task?.closed).toBe(true);
+    // The answer has come: neither session runs any more.
+    expect([kept(ids.crewmate)?.live, kept(ids.lookout)?.live]).toEqual([undefined, undefined]);
     const first = usageQuarterAt(Date.UTC(2026, 2, 2, 9));
     expect(kept(ids.lookout)?.own?.usage.map((q) => [q.quarter - first, q.spent.map((s) => s.costUsd)])).toEqual([[0, [0.12, 0.01]], [1, []], [3, [0.07]], [4, [0.02]]]);
 
     await provider.reportSessions(fake, provider.reports.taskReopened);
     expect(kept(ids.crewmate)?.task?.closed).toBe(false);
+    expect(kept(ids.crewmate)?.live?.state).toBe("working");
   });
 
   it("two providers do not meet; a refusal and a malformed answer reach the test", async () => {

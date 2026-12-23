@@ -32,6 +32,10 @@ export interface TestProviderOptions {
   /** Session ids, to match transcripts a test has. Defaults `harbor-mate-1`, `harbor-mate-2`,
    *  `harbor-crew-1`, `harbor-lookout-1`. */
   sessionIds?: Partial<TestProviderSessionIds>;
+  /** The folder the crewmate works in while it is live: absolute. Default `/fake/workspace/Projects/alpha`. */
+  cwd?: string;
+  /** The crewmate's root processes. Default `[424242]`, above every process id macOS gives. */
+  pids?: number[];
 }
 
 export interface TestProviderSessionIds {
@@ -44,15 +48,17 @@ export interface TestProviderSessionIds {
 
 /** What the test provider reports, one step after another: each is the `sessions` of one call. */
 export interface TestProviderReports {
-  /** A chain of three: the first mate started the crewmate, the crewmate started the lookout. The
-   *  lookout has a role no app knows and no transcript (`own`). */
+  /** A chain of three, all live: the first mate started the crewmate, the crewmate started the lookout.
+   *  The first mate is idle and changes no folder; the crewmate works in one, with its processes; both
+   *  have a transcript. The lookout has a role no app knows and no transcript (`own`). */
   started: ProviderSession[];
-  /** The first mate's session has another id; it is the same `member`, and its crewmate still works. */
+  /** The first mate's session has another id: the new one is live, the old one no longer. Both are the
+   *  same `member`, and its crewmate still works. */
   firstMateRenewed: ProviderSession[];
-  /** The crewmate's task is closed. The lookout is over: its report names its last quarter again,
+  /** The crewmate's task is closed and its session has ended. The lookout is over: its report names its last quarter again,
    *  with more spent, and one new quarter. */
   taskClosed: ProviderSession[];
-  /** The task is open again. */
+  /** The task is open again, and the crewmate works. */
   taskReopened: ProviderSession[];
 }
 
@@ -79,12 +85,17 @@ const spend = (model: string, scale: number, costUsd: number | null): ModelSpend
   costUsd,
 });
 
+/** The session as it is reported once it no longer runs. */
+function ended({ live: _live, ...session }: ProviderSession): ProviderSession {
+  return session;
+}
+
 /** The shapes are plain JSON; an interface has no index signature to say so. */
 const asJson = (value: ProviderAgent | ReportSessionsParams): JsonValue => value as unknown as JsonValue;
 
 /** A provider with one agent and a short story of three members, for an app's tests. */
 export function createTestProvider(options: TestProviderOptions = {}): TestProvider {
-  const { appId = "harbor", projectId = "alpha", groupId = "tools", startedAt = Date.UTC(2026, 2, 2, 9) } = options;
+  const { appId = "harbor", projectId = "alpha", groupId = "tools", startedAt = Date.UTC(2026, 2, 2, 9), cwd = "/fake/workspace/Projects/alpha", pids = [424_242] } = options;
   const sessionIds: TestProviderSessionIds = {
     firstMate: "harbor-mate-1",
     firstMateRenewed: "harbor-mate-2",
@@ -107,6 +118,7 @@ export function createTestProvider(options: TestProviderOptions = {}): TestProvi
     role: { id: "first-mate", label: "First mate", labelMany: "First mates" },
     place: { group: groupId },
     page: { screen: { screen: "bridge", key: groupId } },
+    live: { state: "idle" },
   };
   const task: SessionTask = { id: "quiz-3", label: "QUIZ-3", title: "Shuffle the answers", closed: false };
   const crewmate: ProviderSession = {
@@ -117,6 +129,7 @@ export function createTestProvider(options: TestProviderOptions = {}): TestProvi
     place: { project: projectId },
     startedBy: sessionIds.firstMate,
     page: { tab: { route: "task/quiz-3", key: "quiz-3", title: "QUIZ-3" } },
+    live: { state: "working", cwd, pids },
   };
   const own: OwnSession = {
     title: "Look for repeated questions",
@@ -140,10 +153,11 @@ export function createTestProvider(options: TestProviderOptions = {}): TestProvi
     role: { id: "lookout", label: "Lookout", labelMany: "Lookouts" },
     place: { project: projectId },
     startedBy: sessionIds.crewmate,
+    live: { state: "working" },
     own,
   };
   const lookoutOver: ProviderSession = {
-    ...lookout,
+    ...ended(lookout),
     own: {
       ...own,
       lastActiveAt: at(65),
@@ -162,8 +176,8 @@ export function createTestProvider(options: TestProviderOptions = {}): TestProvi
     agent,
     reports: {
       started: [firstMate, crewmate, lookout],
-      firstMateRenewed: [{ ...firstMate, id: sessionIds.firstMateRenewed }],
-      taskClosed: [{ ...crewmate, task: { ...task, closed: true } }, lookoutOver],
+      firstMateRenewed: [ended(firstMate), { ...firstMate, id: sessionIds.firstMateRenewed }],
+      taskClosed: [{ ...ended(crewmate), task: { ...task, closed: true } }, lookoutOver],
       taskReopened: [crewmate],
     },
     reportAgent: (fake, reported = agent) => fake.callApi(PROVIDER_REPORT_AGENT_METHOD, asJson(reported), { from: appId }),
