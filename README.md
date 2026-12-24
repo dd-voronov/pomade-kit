@@ -556,8 +556,8 @@ stands in the agent's input box; `sendText` and `close` still look at the box th
 `false` once a turn ended while the tab was not in front in Pomade's window in focus, until it is there; it
 stays `false` while a new turn runs, so read it with `state: "idle"`. It is absent for a group's session and
 with a Pomade that does not say: treat absent as seen. A change of it is an event of its own,
-`changes: ["seen"]`: a turn that ends unseen gives `["state"]`, its `tab.seen` already `false`, then `["seen"]`
-(`splitAgentTabChanges`). An app on an older kit does not get the `seen` events and hears all others as before.
+`changes: ["seen"]` (`splitAgentTabChanges`): a turn that ends unseen gives a `["state"]` event, its `tab.seen`
+already `false`, and a `["seen"]` one, in either order. An app on an older kit does not get the `seen` events and hears all others as before.
 In the fake host `updateAgentTab(tabId, { state: "idle", seen: false })` ends a turn unseen, and `focus` (or a
 `resume` that brings the tab to the front) makes it seen.
 
