@@ -261,7 +261,7 @@ export interface HostClient {
     findByName(params: FindByNameParams): Promise<WordMatches[]>;
   };
   readonly strip: {
-    /** Badge one of the app's own strip icons; `count: 0` clears it, `urgent: true` paints it red. */
+    /** Badge one of the app's own strip icons; `count: 0` clears it, `urgent: true` paints it red, `waiting: true` amber and hollow. */
     setBadge(params: SetBadgeParams): Promise<void>;
   };
   readonly groupRow: {

@@ -317,6 +317,8 @@ export interface FakeBadge {
   /** ≥ 1; a count of 0 removes the badge. */
   count: number;
   urgent: boolean;
+  /** Painted amber and hollow; absent on every other badge, an urgent one included. */
+  waiting?: true;
 }
 
 /** One of the app's own tabs in Pomade's tab strip (`tabs.openApp`, `fake.openAppTab`): one per
@@ -1476,11 +1478,12 @@ export class FakeHost {
           throw new CallError("invalid-params", '"count" must be a non-negative integer');
         }
         const urgent = booleanParam(params, "urgent");
+        const waiting = booleanParam(params, "waiting") && !urgent;
         if (!this.strip.some((s) => s.id === icon)) {
           throw new CallError("invalid-params", `No strip icon ${JSON.stringify(icon)} in the manifest`);
         }
         if (count === 0) this.badgeMap.delete(icon);
-        else this.badgeMap.set(icon, { count, urgent });
+        else this.badgeMap.set(icon, { count, urgent, ...(waiting ? { waiting } : {}) });
         return {};
       }
       case "groupRow.setCount": {

@@ -101,7 +101,9 @@ else if (result.status === "rejected") {
   keyed tab's frame also gets its `key` and `kind` (absent on every other frame).
 - `host.strip.setBadge` badges one of the app's own strip icons from any of its frames; an icon
   the manifest does not declare is `invalid-params`. Pomade clears an app's badges when its frames
-  reload; the app sets them again.
+  reload; the app sets them again. `urgent: true` paints the badge red; `waiting: true` (pomade-agents:T-068)
+  amber and hollow, for what waits for the person without holding anything up. `urgent` wins when both are
+  set. A Pomade that does not know `waiting` accepts the call and shows the plain badge.
 - `host.state` is the app's machine-local state (`<userData>/app-state/<id>/` in Pomade), one
   store shared by all of the app's frames — tab, panel, overlay. Keys are non-empty strings of at
   most 200 characters (`STATE_KEY_MAX_LENGTH`); values are plain JSON (`JsonValue`; finite
@@ -1049,7 +1051,7 @@ A frame opened with `attach(post, { route })` / `mountApp(fake, { src, route })`
 and `connection.navigate(route)` / `mounted.navigate(route)` sends `route.changed` as Pomade
 does. `createFakeHost({ state: { pins: ["a"] } })` seeds the app state and `fake.state` reads it back
 (a snapshot; unset keys are absent); `fake.keys` lists the forwarded keys; `fake.badges` holds the badges the app set
-(`{ board: { count: 3, urgent: true } }`; a cleared icon is absent), `fake.groupRowCounts` the group rows'
+(`{ board: { count: 3, urgent: true } }`, with `waiting: true` on an amber one; a cleared icon is absent), `fake.groupRowCounts` the group rows'
 numbers (`{ "g-top": 3 }`); `fake.createTransport()` gives
 another frame; `createFakeHost({ hostApi: 1 })` makes the handshake reject.
 
