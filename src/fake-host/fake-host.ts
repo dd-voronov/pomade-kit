@@ -1125,11 +1125,12 @@ export class FakeHost {
     this.agentTabModel.rename(tabId, title);
   }
 
-  /** Something happened in an agent tab — a session bound, a state change, a move: `agentTab.changed` names what changed.
+  /** Something happened in an agent tab — a session bound, a state change, a move, a turn's end not seen
+   *  (`seen: false`) or seen: `agentTab.changed` names what changed, `seen` in an event of its own.
    *  A session change carries `cause` (default `first` for a tab that had none, else `unknown`; always `unknown` for `null`). */
   updateAgentTab(
     tabId: string,
-    patch: Partial<Pick<AgentTabInfo, "sessionId" | "state" | "projectId" | "cwd" | "launchedAt">>,
+    patch: Partial<Pick<AgentTabInfo, "sessionId" | "state" | "projectId" | "cwd" | "launchedAt" | "seen">>,
     cause?: AgentTabSessionCause,
   ): void {
     this.agentTabModel.update(tabId, patch, cause);

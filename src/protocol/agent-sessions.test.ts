@@ -7,6 +7,7 @@ import {
   SESSIONS_APP_ID,
   SESSIONS_FOR_REPO_METHOD,
   SESSIONS_LIVE_IN_METHOD,
+  SESSION_STATUSES,
   type RepoSession,
 } from "./index.js";
 
@@ -34,6 +35,12 @@ describe("sessions.forRepo answers", () => {
     const unnamed = { ...session, id: "s2", name: null, branch: null, project: null, live: "closed", status: "done-skip" };
     expect(checkRepoSessions({ sessions: [{ ...session, name: " G4 agents grill ", firstMessage: "hi" }, unnamed] })).toEqual([session, unnamed]);
     expect(checkRepoSessions({ sessions: [] })).toEqual([]);
+  });
+
+  it("knows every status, `finished` between `on-hold` and `done`", () => {
+    expect(SESSION_STATUSES).toEqual(["active", "on-hold", "finished", "done", "done-skip"]);
+    const sessions = SESSION_STATUSES.map((status) => ({ ...session, status }));
+    expect(checkRepoSessions({ sessions })).toEqual(sessions);
   });
 
   it.each([

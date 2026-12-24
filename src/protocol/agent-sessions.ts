@@ -20,10 +20,11 @@ export type LiveAgentState = Exclude<SessionLiveState, "closed">;
 
 export const LIVE_AGENT_STATES: readonly LiveAgentState[] = ["working", "needs-you", "idle"];
 
-/** A session's status, set by the user in the agents app. */
-export type SessionStatus = "active" | "on-hold" | "done" | "done-skip";
+/** A session's status, set by the user in the agents app; `finished`: its work is over and it is not
+ *  looked through yet, before `done`. */
+export type SessionStatus = "active" | "on-hold" | "finished" | "done" | "done-skip";
 
-export const SESSION_STATUSES: readonly SessionStatus[] = ["active", "on-hold", "done", "done-skip"];
+export const SESSION_STATUSES: readonly SessionStatus[] = ["active", "on-hold", "finished", "done", "done-skip"];
 
 /** `sessions.forRepo` — the sessions whose start folder is `folder` or inside it, and, with
  *  `branch`, whose recorded branch is that one. */

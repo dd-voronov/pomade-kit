@@ -947,6 +947,59 @@ describe("AgentStateScanner — claude: idle at the empty prompt, else a wait", 
     expect(labels(await play([CLAUDE_COMPOSER + title("◐ x"), row(11, "❯ queued words") + title("✳ x")]))).toEqual(["working", "waiting:unknown"]);
   });
 
+  it("that wait is marked as a draft; sent, it works; emptied, it is idle", async () => {
+    const draft = CLAUDE_COMPOSER + title("◐ x") + row(11, "❯ queued words") + title("✳ x");
+    const states = await play([draft, 600, row(11, "❯ ")]);
+    expect(states).toEqual([
+      { kind: "working" },
+      { kind: "waiting", prompt: "unknown", lines: [RULE, "❯ queued words", RULE], draft: true },
+      { kind: "idle", background: false },
+    ]);
+    expect(labels(await play([draft, 600, row(11, "❯ ") + title("◐ x")]))).toEqual(["working", "waiting:unknown", "working"]);
+  });
+
+  it("more text typed into the draft updates its rows without a new event", async () => {
+    const out: AgentState[] = [];
+    const scanner = new AgentStateScanner({ agent: "claude", cols: 60, rows: 12 }, (s) => out.push(s));
+    scanner.push(CLAUDE_COMPOSER + title("◐ x") + row(11, "❯ que") + title("✳ x"));
+    await vi.advanceTimersByTimeAsync(600);
+    scanner.push(row(11, "❯ queued words"));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(out).toHaveLength(2);
+    expect(scanner.state).toEqual({ kind: "waiting", prompt: "unknown", lines: [RULE, "❯ queued words", RULE], draft: true });
+    expect(scanner.inputBox()).toEqual({ typed: true, stash: "free" });
+    scanner.dispose();
+  });
+
+  it("a screen no rule names is no draft, and each of the two after the other is a new wait", async () => {
+    const draft = "\x1b[2J" + CLAUDE_COMPOSER + row(11, "❯ queued words");
+    const states = await play([title("◐ x") + UNNAMED + title("✳ x"), 600, draft, 600, UNNAMED, 600]);
+    expect(states.map((s) => (s.kind === "waiting" ? s.draft === true : s.kind))).toEqual(["working", false, true, false]);
+    expect(states[1]).not.toHaveProperty("draft");
+  });
+
+  it("text typed next to a permission dialog that still waits is no draft", async () => {
+    const beside = "\x1b[2J" + CLAUDE_COMPOSER + row(8, "Send or clear your message to answer") + row(11, "❯ one more thing");
+    const states = await play([title("◐ x"), beside + title("✳ x")]);
+    expect(labels(states)).toEqual(["working", "waiting:unknown"]);
+    expect(states[1]).not.toHaveProperty("draft");
+  });
+
+  it("codex: text in the prompt is a draft, a numbered option of a dialog no rule names is none", async () => {
+    const at = async (text: string): Promise<AgentState | undefined> => {
+      const out: AgentState[] = [];
+      const scanner = new AgentStateScanner({ agent: "codex", cols: 60, rows: 12 }, (s) => out.push(s));
+      scanner.push(title("⠋ x") + "\x1b[2J" + row(2, "› 1. an earlier message") + row(9, text) + row(11, "  footer") + title("x"));
+      await vi.advanceTimersByTimeAsync(600);
+      scanner.dispose();
+      return out.at(-1);
+    };
+    expect(await at("› one more thing")).toMatchObject({ kind: "waiting", prompt: "unknown", draft: true });
+    const option = await at("› 2. No, keep planning");
+    expect(option).toMatchObject({ kind: "waiting", prompt: "unknown" });
+    expect(option).not.toHaveProperty("draft");
+  });
+
   it("a prompt of several typed lines between the rules is not empty", async () => {
     const twoLines = "\x1b[2J" + row(9, RULE) + row(10, "❯ first") + row(11, "  second") + row(12, RULE);
     expect(labels(await play([title("◐ x"), twoLines + title("✳ x")]))).toEqual(["working", "waiting:unknown"]);

@@ -7,9 +7,10 @@
 import { isPomadeFolderPath, isPomadeWorktreePath, normalizeWorkspacePath, pomadeFolderMessage } from "./paths.js";
 import type { ErrorPayload } from "./types.js";
 
-/** What the agent in a tab is doing. `working`: on a turn; `needs-you`: waiting at a permission or
- *  folder-trust prompt; `idle`: waiting for the next prompt (also before its first output says
- *  otherwise); `exited`: no agent process runs in the tab (it ended, or the tab was not revived). */
+/** What the agent in a tab is doing. `working`: on a turn; `needs-you`: waiting at a permission,
+ *  folder-trust or question prompt, or at a screen Pomade does not know; `idle`: its turn is over and it
+ *  waits for the next prompt (also before its first output says otherwise) — the person's unsent text may
+ *  stand in its input box; `exited`: no agent process runs in the tab (it ended, or the tab was not revived). */
 export type AgentTabState = "working" | "needs-you" | "idle" | "exited";
 
 export const AGENT_TAB_STATES: readonly AgentTabState[] = ["working", "needs-you", "idle", "exited"];
@@ -42,15 +43,28 @@ export interface AgentTabInfo {
   /** An app marked the tab's session unnamed: the tab shows its default title in italics with an "unnamed" dot. */
   unnamed: boolean;
   state: AgentTabState;
+  /** Whether the person saw the end of the agent's last turn. `false`: a turn ended while the tab was not
+   *  in front in Pomade's window in focus, and it has not been there since — also while a new turn runs.
+   *  `true`: nothing ended unseen. Absent: not known — a group's session, which is in no tab strip, or a
+   *  Pomade that does not say. */
+  seen?: boolean;
 }
 
 /** What changed in an `agentTab.changed` event. `opened`: the tab joined the list (launched,
  *  resumed, or a shell became an agent); `closed`: it left the list (closed, or its agent handed
  *  the shell back); `session`: the bound session; `title`: the title, its source or the unnamed
- *  mark; `state`: the live state; `project`: the tab moved to another project. */
-export type AgentTabChange = "opened" | "closed" | "session" | "title" | "state" | "project";
+ *  mark; `state`: the live state; `project`: the tab moved to another project; `seen`: whether the end of
+ *  its last turn was seen. `seen` always comes in an event of its own (`splitAgentTabChanges`). */
+export type AgentTabChange = "opened" | "closed" | "session" | "title" | "state" | "project" | "seen";
 
-export const AGENT_TAB_CHANGES: readonly AgentTabChange[] = ["opened", "closed", "session", "title", "state", "project"];
+export const AGENT_TAB_CHANGES: readonly AgentTabChange[] = ["opened", "closed", "session", "title", "state", "project", "seen"];
+
+/** The events one set of changes goes out as: `seen` alone, after the others. An app on a kit that does
+ *  not know `seen` drops an event that names it whole, so beside another change it would take that along. */
+export function splitAgentTabChanges(changes: readonly AgentTabChange[]): AgentTabChange[][] {
+  const others = changes.filter((change) => change !== "seen");
+  return [...(others.length > 0 ? [others] : []), ...(changes.includes("seen") ? [["seen" as const]] : [])];
+}
 
 /** Why a tab's session changed. `first`: the first session of an agent launched in the tab;
  *  `clear`: the person started a new, empty session in the tab (claude `/clear`, codex `/clear` or
@@ -469,7 +483,8 @@ export function isAgentTabInfo(v: unknown): v is AgentTabInfo {
     typeof v.title === "string" &&
     (AGENT_TAB_TITLE_SOURCES as readonly unknown[]).includes(v.titleSource) &&
     typeof v.unnamed === "boolean" &&
-    (AGENT_TAB_STATES as readonly unknown[]).includes(v.state)
+    (AGENT_TAB_STATES as readonly unknown[]).includes(v.state) &&
+    (v.seen === undefined || typeof v.seen === "boolean")
   );
 }
 
@@ -487,6 +502,7 @@ export function pickAgentTabInfo(v: AgentTabInfo): AgentTabInfo {
     titleSource: v.titleSource,
     unnamed: v.unnamed,
     state: v.state,
+    ...(v.seen !== undefined ? { seen: v.seen } : {}),
   };
 }
 

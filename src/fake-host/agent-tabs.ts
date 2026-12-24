@@ -13,6 +13,7 @@ import {
   parseAgentTabsParams,
   pomadeFolderMessage,
   providerModes,
+  splitAgentTabChanges,
   type AgentTabChange,
   type AgentTabChangedPayload,
   type AgentTabCloseRefusal,
@@ -98,7 +99,7 @@ export const DEFAULT_FAKE_ROSTER: readonly RosterAgent[] = [
   { id: "codex", name: "Codex", command: "codex", provider: "codex" },
 ];
 
-const TRACKED: readonly (keyof AgentTabInfo)[] = ["sessionId", "title", "titleSource", "unnamed", "state", "projectId"];
+const TRACKED: readonly (keyof AgentTabInfo)[] = ["sessionId", "title", "titleSource", "unnamed", "state", "projectId", "seen"];
 
 function changesBetween(before: AgentTabInfo, after: AgentTabInfo): AgentTabChange[] {
   const out = new Set<AgentTabChange>();
@@ -107,6 +108,7 @@ function changesBetween(before: AgentTabInfo, after: AgentTabInfo): AgentTabChan
     if (key === "sessionId") out.add("session");
     else if (key === "state") out.add("state");
     else if (key === "projectId") out.add("project");
+    else if (key === "seen") out.add("seen");
     else out.add("title");
   }
   return [...out];
@@ -179,21 +181,26 @@ export class FakeAgentTabs {
     return tab;
   }
 
-  /** Apply `patch` and publish what changed. A session change carries its cause: `cause` when the
+  /** Apply `patch` and publish what changed, a change of `seen` in an event of its own. A session change carries its cause: `cause` when the
    *  test names one, else `first` for a tab that had none and `unknown` otherwise; a binding that
    *  goes to `null` is always `unknown`, as in Pomade. */
   private change(tab: AgentTabInfo, patch: Partial<AgentTabInfo>, cause?: AgentTabSessionCause): void {
     const before = { ...tab };
     Object.assign(tab, patch);
     if (tab.state !== "exited") this.waiting.delete(tab.tabId);
-    const changes = changesBetween(before, tab);
-    if (changes.length === 0) return;
-    if (!changes.includes("session")) {
-      this.ctx.publish({ tab: { ...tab }, changes });
-      return;
-    }
     const why = tab.sessionId === null ? "unknown" : (cause ?? (before.sessionId === null ? "first" : "unknown"));
-    this.ctx.publish({ tab: { ...tab }, changes, session: { cause: why, previousSessionId: before.sessionId } });
+    for (const changes of splitAgentTabChanges(changesBetween(before, tab))) {
+      this.ctx.publish({
+        tab: { ...tab },
+        changes,
+        ...(changes.includes("session") ? { session: { cause: why, previousSessionId: before.sessionId } } : {}),
+      });
+    }
+  }
+
+  /** The tab came to the front: an end of its turn that was not seen is seen now. */
+  private look(tab: AgentTabInfo): void {
+    if (tab.seen === false) this.change(tab, { seen: true });
   }
 
   private absolute(rel: string): string {
@@ -275,6 +282,7 @@ export class FakeAgentTabs {
         this.focused.push(tab.tabId);
         // A tab waiting to come back comes back as a click on it would: its agent resumes on its session.
         if (this.waiting.has(tab.tabId)) this.change(tab, { state: "idle" });
+        this.look(tab);
         return {};
       }
       case "agentTabs.launch": {
@@ -327,6 +335,7 @@ export class FakeAgentTabs {
             this.focused.push(bound.tabId);
           }
           if (this.waiting.has(bound.tabId)) this.change(bound, { state: "idle" });
+          if (!p.background && bound.groupId === undefined) this.look(bound);
           return { tabId: bound.tabId };
         }
         const known = this.sessions.some((s) => s.agentId === p.agentId && s.sessionId === p.sessionId && (s.cwd === undefined || s.cwd === cwd));
@@ -365,8 +374,8 @@ export class FakeAgentTabs {
         const { tabId } = parsed.params as { tabId: string };
         const reason = this.interruptRefusal(tabId);
         if (reason !== null) return { interrupted: false, reason };
-        // The agent rests at its prompt; text the person typed stays in its input box, a wait as in Pomade.
-        this.change(this.require(tabId), { state: this.drafts.has(tabId) ? "needs-you" : "idle" });
+        // The agent rests at its prompt; text the person typed stays in its input box.
+        this.change(this.require(tabId), { state: "idle" });
         this.interrupted.push(tabId);
         return { interrupted: true };
       }
@@ -413,10 +422,11 @@ export class FakeAgentTabs {
     this.change(this.require(tabId), { title, titleSource: "user", unnamed: false });
   }
 
-  /** Something happened in the tab: a session bound (`sessionId`, for `cause`), a state change, a move (`projectId`). */
+  /** Something happened in the tab: a session bound (`sessionId`, for `cause`), a state change, a move (`projectId`),
+   *  a turn's end not seen, or seen (`seen`). */
   update(
     tabId: string,
-    patch: Partial<Pick<AgentTabInfo, "sessionId" | "state" | "projectId" | "cwd" | "launchedAt">>,
+    patch: Partial<Pick<AgentTabInfo, "sessionId" | "state" | "projectId" | "cwd" | "launchedAt" | "seen">>,
     cause?: AgentTabSessionCause,
   ): void {
     this.change(this.require(tabId), patch, cause);

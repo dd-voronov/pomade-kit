@@ -12,6 +12,7 @@ import {
   parseAgentTabsParams,
   pickAgentTabInfo,
   providerModes,
+  splitAgentTabChanges,
   type AgentTabInfo,
 } from "./agent-tabs.js";
 import { parseHostMessage } from "./guards.js";
@@ -328,6 +329,22 @@ describe("agentTab.changed", () => {
     expect(isAgentTabChanged({ tab: bound, changes: ["session"], session: { cause: "fork" } })).toBe(false);
     expect(isAgentTabChanged({ tab: bound, changes: ["session"], session: { cause: "fork", previousSessionId: 7 } })).toBe(false);
     expect(isAgentTabChanged({ tab: bound, changes: ["title"], session: { cause: "fork", previousSessionId: "s1" } })).toBe(false);
+  });
+
+  it("`seen` is optional: true, false or absent, and passed on as it came", () => {
+    for (const seen of [true, false]) {
+      expect(isAgentTabChanged({ tab: { ...TAB, seen }, changes: ["seen"] })).toBe(true);
+      expect(pickAgentTabInfo({ ...TAB, seen })).toEqual({ ...TAB, seen });
+    }
+    expect(isAgentTabChanged({ tab: { ...TAB, seen: "no" }, changes: ["state"] })).toBe(false);
+    expect(pickAgentTabInfo(TAB)).not.toHaveProperty("seen");
+  });
+
+  it("a change of `seen` goes out in an event of its own, after the others", () => {
+    expect(splitAgentTabChanges([])).toEqual([]);
+    expect(splitAgentTabChanges(["state"])).toEqual([["state"]]);
+    expect(splitAgentTabChanges(["seen"])).toEqual([["seen"]]);
+    expect(splitAgentTabChanges(["seen", "session", "state"])).toEqual([["session", "state"], ["seen"]]);
   });
 
   it("the session change reaches the app with only its documented fields", () => {

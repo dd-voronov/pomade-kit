@@ -526,7 +526,7 @@ what the agent is doing — and focus, launch, resume, send a text, interrupt a 
 const tabs = await host.agentTabs.list({ projectId: "p1" });   // AgentTabInfo[] (agentTabs.read)
 // { tabId, projectId, agentId, cwd /* absolute, the session-store key */, launchedAt, sessionId | null,
 //   title, titleSource: "default" | "user" | "app", unnamed, state: "working" | "needs-you" | "idle" | "exited",
-//   groupId? /* a group's session only */ }
+//   groupId? /* a group's session only */, seen? /* false: a turn ended and the person has not looked since */ }
 await host.agentTabs.setTitle(tabs[0].tabId, "G4 tickets");     // agentTabs.write
 await host.agentTabs.setTitle(tabs[0].tabId, null);             // the session is unnamed: italic default title + dot
 await host.agentTabs.focus(tabs[0].tabId);                      // tabs.open
@@ -537,7 +537,7 @@ await host.agentTabs.launch({ agentId: "claude", projectId: "p1", prompt: "Fix t
 await host.agentTabs.launch({ agentId: "codex", projectId: "p1", model: "gpt-5.5", effort: "high", prompt: "Review the diff" });   // on a named model and effort
 await host.agentTabs.launch({ agentId: "claude", projectId: "p1", prompt: "Fix the build", background: true, crewmate: true });   // a crewmate: no unread count
 await host.agentTabs.launch({ agentId: "claude", groupId: "g1", cwd: "Apps/crew/groups/g1", prompt: "Hello" });   // a group's session: no project, no tab strip
-await host.events.subscribe("agentTab.changed", ({ tab, changes, session }) => { /* opened · closed · session · title · state · project */ });
+await host.events.subscribe("agentTab.changed", ({ tab, changes, session }) => { /* opened · closed · session · title · state · project · seen */ });
 ```
 
 `background: true` on `launch` and `resume` opens the tab without bringing it to the front: the active
@@ -550,6 +550,16 @@ and the person a toast. The tab stays; `sendText` hands the text over once the a
 ends first drops it too, and `agentTab.changed` says `closed`. `cwd` may be a git worktree Pomade made under the
 workspace's own `.pomade/worktrees` (`isPomadeWorktreePath`), or a folder inside one; any other path under
 `.pomade` is `capability-denied`.
+
+**`state` and `seen`** (pomade-agents:T-068). `idle` means the turn is over, also when the person's unsent text
+stands in the agent's input box; `sendText` and `close` still look at the box themselves (`draft`). `seen` is
+`false` once a turn ended while the tab was not in front in Pomade's window in focus, until it is there; it
+stays `false` while a new turn runs, so read it with `state: "idle"`. It is absent for a group's session and
+with a Pomade that does not say: treat absent as seen. A change of it is an event of its own,
+`changes: ["seen"]`: a turn that ends unseen gives `["state"]`, its `tab.seen` already `false`, then `["seen"]`
+(`splitAgentTabChanges`). An app on an older kit does not get the `seen` events and hears all others as before.
+In the fake host `updateAgentTab(tabId, { state: "idle", seen: false })` ends a turn unseen, and `focus` (or a
+`resume` that brings the tab to the front) makes it seen.
 
 **`focus`** makes the tab's project active and the tab its active tab; a group's session is in no tab strip,
 `invalid-params`. After a restart, the agent tabs of a project not opened yet wait to come back, listed
@@ -698,7 +708,7 @@ in, but the turn had not ended when Pomade stopped waiting for it (a few seconds
 Code puts a message it has not begun to answer back into its input box; Pomade clears it when Pomade
 handed that message over (`launch`'s `prompt`, `sendText`) and the person has typed nothing into the tab
 since — otherwise the text stays, and `close` answers `draft`. In the fake host a tab that works or waits
-(`needs-you`) is interrupted and turns `idle` (`needs-you` with a draft set), `refuseAgentInterrupt(tabId, reason)`
+(`needs-you`) is interrupted and turns `idle`, `refuseAgentInterrupt(tabId, reason)`
 makes its interrupts answer `needs-you` or `working`, and `interruptedAgentTabs` lists what was interrupted.
 
 A change that includes `session` also says why (`session`, absent otherwise): `{ cause, previousSessionId }`
@@ -725,6 +735,9 @@ It also answers Pomade's questions about sessions (pomade:E-043; `SESSIONS_APP_I
 // (prompted or not), Runner runs and apps' own sessions at or below the folder.
 { folder: "/ws/Projects/app" } → { live: boolean, sessions: LiveSession[] }   // { sessionId | null, agent, cwd | null, source: "tab" | "run" | "provider", job | null, state?, pids? }
 ```
+
+A session's `status` is one of `SESSION_STATUSES`: `"active" | "on-hold" | "finished" | "done" | "done-skip"`. A
+Pomade on a kit that does not know `finished` leaves such a session out of `sessions.forRepo`'s answer.
 
 A live session's `state` (`LiveAgentState`: `"working" | "needs-you" | "idle"`, `LIVE_AGENT_STATES`)
 says what the agent is doing when the app knows; absent, Pomade counts it as working. `pomade-git`
@@ -979,7 +992,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.removeProject(id)` | `project.removed` (the project as it was) to its subscribers, then `project.changed` to the Workspace scope when it was the active project; its group, agents and settings go with it |
 | `fake.clickNotice(index?)` | — (the user clicks a notice the app posted, default the last: its action runs as in Pomade, landing in `openedTabs`). `fake.notices` lists the notices posted, normalized: a key once, a withdrawn one gone |
 | `fake.ready()` | `pomade.ready` with the `startId` option, default `"fake-start"` (sticky: later subscriptions get it at once) |
-| `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened (a tab opened with `background: true` has `background: true` there and does not switch the active project; a launch or resume with a `model` or an `effort` has it there). A folder under `.pomade/worktrees` counts as a worktree when it, or a folder above it, holds a `.git` file |
+| `fake.renameAgentTab(tabId, title)` / `fake.updateAgentTab(tabId, { sessionId?, state?, projectId?, seen?, … }, cause?)` / `fake.closeAgentTab(tabId)` | `agentTab.changed` naming what changed (the user renamed it; a session bound, a state change, a move, `seen` in an event of its own; it left the list). A session change carries `session: { cause, previousSessionId }` — `cause` as given, else `first` for a tab that had none and `unknown` otherwise; `unknown` whenever the session becomes `null`. Seed tabs with `agentTabs`, the launchable roster with `roster` (default claude, codex), resumable sessions with `sessions`; `fake.agentTabs`, `fake.openedAgentTabs`, `fake.focusedAgentTabs` record what happened (a tab opened with `background: true` has `background: true` there and does not switch the active project; a launch or resume with a `model` or an `effort` has it there). A folder under `.pomade/worktrees` counts as a worktree when it, or a folder above it, holds a `.git` file |
 | `fake.dropAgentPrompt(tabId)` | `agentTab.promptDropped` for the tab: its background launch's prompt was not handed over; the tab stays |
 | `fake.setAgentDraft(tabId, draft)` | — (the person has unsent text in the agent's input box, or it is gone: `agentTabs.sendText` and `agentTabs.close` answer `draft` meanwhile). `fake.sentAgentTexts` lists every text sent, `{ tabId, text }`; `fake.closedAgentTabs` every tab the app closed |
 | `fake.setAgentWaitingToComeBack(tabId, waiting)` | `agentTab.changed` `state` when the tab was not `exited` (`true`: Pomade restarted and the tab's project is not opened since — the tab waits to come back, listed `exited`; `agentTabs.focus`, and `agentTabs.resume` of its session (no second tab; `background` leaves the active project), bring it back `idle` with `agentTab.changed`, `agentTabs.sendText` answers `exited` and leaves it waiting. `false`: its session ended for good — focus leaves it `exited`, resume opens a new tab). A seed with `waitingToComeBack: true` starts waiting |
@@ -1734,7 +1747,7 @@ const attention = new AttentionScanner(() => markUnread());   // a bell or an OS
 const agent = new AgentStateScanner({ agent: "claude", cols, rows }, (state) => {
   // { kind: "working" } | { kind: "idle", background: boolean }
   // | { kind: "waiting", prompt: "permission" | "trust" | "background" | "question" | "consent" | "unknown",
-  //     lines: string[], highlighted?: string }
+  //     lines: string[], highlighted?: string, draft?: true }
   // | { kind: "unknown" }
 });
 
@@ -1760,7 +1773,7 @@ pty.onExit(() => agent.dispose());
 | waiting: background | "Background work is running" · "❯ 1. Exit and stop tasks" · "Enter to confirm · Esc to cancel" in either case | never |
 | waiting: question | the AskUserQuestion form: "☐ <header>" (several questions: a tab row "←  ☐ … ✔ Submit  →") · "❯ 1. …" · "Enter to select · ↑/↓ to navigate · Esc to cancel"; 2.1.355: "Ask · <header>" (several: "Ask  <header>  …  Submit") · "❯ 1. …" · "↑/↓ to navigate · enter to select · esc to cancel" (several: "←/→ to switch ·" before "enter") | never |
 | waiting: consent | the Bypass Permissions consent screen, at start of a profile that never accepted it, before any title: "WARNING: Claude Code running in Bypass Permissions mode" · "❯ No, exit" / "Yes, I accept" · "Enter to confirm · Esc to cancel" in either case | never |
-| waiting: unknown | the idle title over any other screen | the idle title over any other screen |
+| waiting: unknown | the idle title over any other screen; `draft: true` over the composer with text typed in it | the idle title over any other screen; `draft: true` over the "›" row with text typed in it, unless it reads as a numbered option |
 
 - **Idle only on positive evidence: the agent's empty prompt on screen.** The idle title over a
   screen that is neither the empty prompt nor a known dialog — a dialog no rule names (claude's
@@ -1769,10 +1782,15 @@ pty.onExit(() => agent.dispose());
   A consumer that acts on `idle` by typing a command and Enter therefore never types into a
   dialog, where the Enter would pick the highlighted option. Text typed into the prompt — the
   person's, or the consumer's own command on its way — keeps an `idle` already reported; before
-  one, the prompt with text in it is `unknown` too. Faint or gray text in the prompt is a
+  one, the prompt with text in it is `unknown` too, marked `draft`. Faint or gray text in the prompt is a
   placeholder: the prompt is empty. claude draws its cursor as an inverse cell, which covers the
   placeholder's first letter (`❯ ` + inverse "T" + gray `ry "edit <filepath> to…"`): an inverse cell
   right before faint or gray text is the placeholder's too.
+- **`waiting.draft`** (prompt `unknown`) — the turn is over, and the agent's own prompt is on screen with text
+  that has not been sent. For a person that is idle: nothing is asked of them. For a consumer that types it is
+  a wait like any `unknown`: a command typed now would go out with that text. It is never set over a dialog,
+  known or not, next to a permission dialog that still waits, or over a codex row that may as well be the
+  highlighted option of a dialog (`› 1. …`). Moving between a draft and another unnamed screen is a new event.
 - **`agent.inputBox()` — may a message be typed now?** `{ typed, stash } | null`, read from the screen
   when asked (`await agent.settled()` first), whatever the title says: a working agent takes a
   message too. `null`: no input box that takes one — a dialog or a menu is up, or claude shows its
