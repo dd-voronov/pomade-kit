@@ -103,7 +103,8 @@ export async function keeperProcess(env: NodeJS.ProcessEnv = {}, dir = tmpDir())
   return { child, socketPath, stateDir, dir };
 }
 
-/** Kill every keeper process that served `stateDir` (an update starts new ones) and their sessions. */
+/** Teardown: kill every keeper process that served `stateDir` (an update starts new ones) and their
+ *  sessions. A test of what a keeper's death does to its sessions signals the keeper alone. */
 export function killKeepers(stateDir: string): void {
   const pids = new Set<number>();
   for (const pid of keeperPids.get(stateDir) ?? []) pids.add(pid);
@@ -223,8 +224,13 @@ export function isAliveForTest(pid: number): boolean {
   }
 }
 
-/** The PTY masters process `pid` holds open, as `lsof` lists them (`/dev/ptmx`). */
-export function openPtys(pid: number): number {
+/** The processes in process group `pgid`, zombies left out. */
+export function groupMembers(pgid: number): number[] {
+  const rows = execFileSync("/bin/ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8" }).trim().split("\n");
+  return rows.map((r) => r.trim().split(/\s+/)).filter(([, group, stat]) => Number(group) === pgid && !stat?.startsWith("Z")).map(([pid]) => Number(pid));
+}
+
+function openFiles(pid: number, what: string): number {
   let out: string;
   try {
     out = execFileSync("/usr/sbin/lsof", ["-n", "-P", "-p", String(pid)], { encoding: "utf8" });
@@ -232,5 +238,11 @@ export function openPtys(pid: number): number {
     // lsof exits 1 when it lists nothing (a process that is gone).
     out = String((err as { stdout?: unknown }).stdout ?? "");
   }
-  return out.split("\n").filter((l) => l.includes("/dev/ptmx")).length;
+  return out.split("\n").filter((l) => l.includes(what)).length;
 }
+
+/** The PTY masters process `pid` holds open, as `lsof` lists them (`/dev/ptmx`). */
+export const openPtys = (pid: number): number => openFiles(pid, "/dev/ptmx");
+
+/** The session lifelines process `pid` holds open. */
+export const openFifos = (pid: number): number => openFiles(pid, "/lifelines/");

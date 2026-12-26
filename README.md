@@ -2936,7 +2936,8 @@ its own channel (Pomade publishes `attachedTab.action` to the owner), never over
 
 **Inside the keeper.**
 - Every session runs under a small shell shim that writes its exit status to the state folder, so a
-  keeper that is not the session's parent (after an update) still learns how it ended. Sessions get
+  keeper that is not the session's parent (after an update) still learns how it ended, and that
+  hangs the program up when no keeper lives any more ("Crash" below). Sessions get
   a terminal's environment (`TERM=xterm-256color`, `TERM_PROGRAM=Apple_Terminal`, `LANG` when unset —
   as in Pomade's own terminals) without the keeper's runtime switch and the app's identity and state folder
   (`sessionEnv`); a `command` runs in the user's login shell, which brings the user's `PATH`.
@@ -2947,7 +2948,7 @@ its own channel (Pomade publishes `attachedTab.action` to the owner), never over
   the questions were shown — as in a terminal, which answers while it draws.
 - **Update** (`upgrade`): the keeper stops reading the PTYs (and drains what it already read — a
   paused stream would lose it), writes the sessions' state to a hand-off file and starts the new
-  entry with the PTY masters as inherited fds; the new keeper adopts them and binds the socket.
+  entry with the PTY masters and the lifelines ("Crash" below) as inherited fds; the new keeper adopts them and binds the socket.
   Clients see a gap of tens of milliseconds and resume. When the new keeper does not answer within
   15 s, the old one kills it and serves again.
 - **PTYs:** a session holds one PTY master while it runs and none once it has ended — its process
@@ -2962,11 +2963,18 @@ its own channel (Pomade publishes `attachedTab.action` to the owner), never over
 - **Flow control:** a client whose unsent bytes pass the high-water mark (default 4 MiB) has its
   output dropped and gets a fresh snapshot (`resync: true`) once it catches up — the keeper's memory
   stays bounded.
-- **Crash:** the kernel hangs up a dead keeper's PTYs, so its sessions end with it; the next keeper
-  reads their records and reports them `lost-in-keeper-crash`. What outlives the hang-up — a program
-  that ignores SIGHUP, or node-pty's `spawn-helper` caught before it reached the terminal — the next
-  keeper SIGKILLs with its process group (the exit then says `signal: "SIGKILL"`). The shim catches
-  SIGHUP, so it lives exactly as long as the program and stays the group's provable leader. A pid is
+- **Crash:** when a keeper dies, however it dies, each running session's process group gets SIGHUP at
+  once, so its sessions end with it; the next keeper reads their records and reports them
+  `lost-in-keeper-crash`. The kernel alone would tell only the shim, the terminal's session leader. So
+  the keeper holds open a FIFO per running session, its **lifeline** (`lifelines/<id>` in the state
+  folder), and beside the program a small process of the shim's waits on it, without using the CPU: the
+  kernel closes the lifeline with the keeper, and that process sends the SIGHUP — also to an interactive
+  shell, which leads a group of its own and hangs up its jobs. An update hands the lifelines on. A session that a
+  keeper of kit 0.34.1 or older started watches no lifeline: it may run on until the next keeper starts.
+  What outlives the hang-up — a program that ignores SIGHUP, or node-pty's `spawn-helper` caught before
+  it reached the terminal — the next keeper SIGKILLs with its process group (the exit then says
+  `signal: "SIGKILL"`). The shim catches SIGHUP, so it lives exactly as long as the program and stays
+  the group's provable leader. A pid is
   killed only when it is proven to be the session's process: it leads its own group and `ps` says it
   started inside the window the keeper recorded around the spawn; anything else is left alone.
 - **One per state folder:** the keeper records its pid and start time in `stateDir/keeper.json`; a
@@ -3097,8 +3105,9 @@ k.onEvent((e) => {
   that answers on the socket, SIGKILL after `graceMs` (5 s), and resolves once it is gone: `ended`,
   `not-running` (no error), or `failed` with a reason — it does not take the key, does not answer, or
   did not end. It works on a keeper of any earlier kit. Stop the running sessions first: one left
-  running loses its terminal but may run on until the next keeper starts, which ends it and reports it
-  `lost-in-keeper-crash`.
+  running gets SIGHUP when the keeper is gone, and the next keeper reports it `lost-in-keeper-crash`. One
+  that ignores SIGHUP, or that a keeper of kit 0.34.1 or older started, may run on until the next keeper
+  starts, which ends it.
 
 `pomade-kit/agent-run` needs no `node-pty`; it loads the headless terminal of `pomade-kit/scanners`.
 `turnTracker` is its pure part, from the scanner's states to the handlers, for an app that reads the

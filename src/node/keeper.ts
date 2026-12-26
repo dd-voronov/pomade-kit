@@ -350,11 +350,11 @@ async function gone(pid: number, ms: number): Promise<boolean> {
 /**
  * End the app's keeper: SIGTERM to the process that answers on its socket, SIGKILL when it is still
  * there after `graceMs`; resolves once it is gone. Stop its running sessions first: one left running
- * loses its terminal but may run on, until the next keeper ends it and reports it
- * `lost-in-keeper-crash`. The pid is the keeper's own
- * (`welcome`), so a keeper of any earlier kit is ended too; it is signalled only while it provably
- * names that process: the keeper still answers after `ps` told when the pid's process started, and a
- * SIGKILL goes only to a process with that start. Never throws.
+ * gets SIGHUP when the keeper is gone, and the next keeper reports it `lost-in-keeper-crash`. One that
+ * ignores SIGHUP, or that a keeper of kit 0.34.1 or older started, may run on until the next keeper
+ * ends it. The pid is the keeper's own (`welcome`), so a keeper of any earlier kit is ended too; it is
+ * signalled only while it provably names that process: the keeper still answers after `ps` told when
+ * the pid's process started, and a SIGKILL goes only to a process with that start. Never throws.
  */
 export async function endKeeper(options: EndKeeperOptions): Promise<EndKeeperResult> {
   const failed = (reason: string): EndKeeperResult => ({ status: "failed", reason });

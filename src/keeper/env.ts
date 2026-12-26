@@ -51,22 +51,54 @@ export function loginShell(env: NodeJS.ProcessEnv): string {
 }
 
 /**
- * The session's direct child, run as `/bin/sh -c SHIM pomade-keeper <status-file> <program> <args…>`:
- * it runs the program, then writes its exit status to the status file, so a keeper that is not
- * the session's parent (after an update) still learns how it ended. INT, TERM, QUIT and HUP are
- * caught with a no-op, not ignored — an ignored signal would be inherited by the program (Ctrl+C
- * would stop working); a caught one is reset on exec. So a keeper crash (the kernel hangs up the
- * PTY) ends the program by its own HUP disposition, while the shim — the session's process-group
- * leader, whose pid the keeper records — lives exactly as long as the program: a program that
- * ignores the hang-up keeps a live leader for the next keeper to kill with its group. The shim's
- * own stderr goes nowhere, so its job report ("Terminated: 15") never lands in the session's
- * output; the program keeps the real one.
+ * The session's direct child, run as
+ * `/bin/sh -c SHIM pomade-keeper <status-file> <lifeline> <program> <args…>`: it runs the program,
+ * then writes its exit status to the status file, so a keeper that is not the session's parent
+ * (after an update) still learns how it ended. It leads the session's process group and lives
+ * exactly as long as the program, so a program that ignores a hang-up keeps a live leader for the
+ * next keeper to kill with its group.
+ *
+ * INT, TERM, QUIT and HUP are caught with a no-op, not ignored — an ignored signal would be
+ * inherited by the program (Ctrl+C would stop working); a caught one is reset on exec.
+ *
+ * When the keeper dies, the kernel hangs up the terminal but signals only the session's leader, and
+ * a shell waiting for its foreground child acts on no signal. So a watcher in the same group blocks
+ * reading the session's lifeline (lifeline.ts), which ends the moment no keeper holds it, and then
+ * sends HUP to a program that left the group for one of its own, as an interactive shell does (that
+ * shell hangs up its jobs), and to the group — last, because the program's end ends the watcher too.
+ * The watcher ignores the signals the group
+ * gets, holds nothing of the terminal, and is gone before the shim is. It opens the lifeline for
+ * reading and writing first: opening it only for reading would block when the keeper is already
+ * dead. The program itself runs in the foreground: in the background of a shell it would lose its
+ * terminal input and inherit INT and QUIT ignored.
+ *
+ * The shim's own stderr goes nowhere, so its job report ("Terminated: 15") never lands in the
+ * session's output; the program keeps the real one. It holds in every shell macOS may run as
+ * `/bin/sh`: bash, dash and zsh.
  */
 export const SHIM = `status_file=$1
-shift
-trap ':' INT TERM QUIT HUP
+lifeline=$2
+shift 2
 exec 3>&2 2>/dev/null
+watcher=
+if [ -p "$lifeline" ]; then
+  trap '' INT TERM QUIT HUP
+  (
+    exec 5<>"$lifeline" 6<"$lifeline" 5>&-
+    read -r _ <&6
+    /bin/ps -A -o pid=,ppid=,pgid= | while read -r pid ppid pgid; do
+      if [ "$ppid" = "$$" ] && [ "$pgid" != "$$" ]; then kill -HUP "$pid"; fi
+    done
+    kill -HUP 0
+  ) </dev/null >/dev/null 3>&- &
+  watcher=$!
+fi
+trap ':' INT TERM QUIT HUP
 "$@" 2>&3 3>&-
 code=$?
 echo "$code" > "$status_file"
+if [ -n "$watcher" ]; then
+  kill -KILL "$watcher"
+  wait "$watcher"
+fi
 exit "$code"`;

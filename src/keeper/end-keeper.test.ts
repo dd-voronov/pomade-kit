@@ -2,7 +2,7 @@
 // and everything that must not be signalled.
 
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
@@ -41,16 +41,17 @@ async function standIn(options: { pid?: number; ignoresTerm?: boolean; answersLi
 }
 
 describe("endKeeper", () => {
-  it("ends the keeper that answers and resolves once its process is gone; the next keeper ends a session left running and reports it lost", async () => {
+  it("ends the keeper that answers and resolves once its process is gone; a session left running ends with it, and the next keeper reports it lost", async () => {
     const { child, socketPath, dir, stateDir } = await keeperProcess({ KEEPER_TEST_KEY: "a-key" });
     const { k } = await connect(socketPath, "owner", "a-key");
-    const session = await k.spawn({ id: "web", title: "Web", command: "sleep 60", cwd: "/", background: false });
+    const session = await k.spawn({ id: "web", title: "Web", command: "echo up > up; exec sleep 60", cwd: dir, background: false });
     track(stateDir, "session", session.pid);
+    await waitFor(() => existsSync(join(dir, "up")), "the program to run");
     expect(await endKeeper({ socketPath, app: "hello", key: "a-key" })).toEqual({ status: "ended", pid: child.pid });
     expect(isAliveForTest(child.pid ?? 0)).toBe(false);
     expect(await endKeeper({ socketPath, app: "hello", key: "a-key" })).toEqual({ status: "not-running" });
+    await waitFor(() => !isAliveForTest(session.pid ?? 0), "the session to end", 3000);
     await keeperProcess({ KEEPER_TEST_KEY: "a-key" }, dir);
-    await waitFor(() => !isAliveForTest(session.pid ?? 0), "the session to end", 5000);
     const next = await connect(socketPath, "viewer");
     expect(await next.k.list()).toMatchObject([{ id: "web", exit: { reason: "lost-in-keeper-crash" } }]);
   });

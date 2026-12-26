@@ -1,11 +1,11 @@
 // Keepers as processes (the built library): an update hands the PTYs to a new keeper with no byte
 // lost or doubled under a flood; sessions, screens, window titles and exit reasons survive it; a
 // session exiting during it is adopted as exited with its whole log; a failed update
-// leaves the old keeper serving; a keeper crash ends its sessions and the next keeper reports them,
+// leaves the old keeper serving; a dead keeper's sessions end at once and the next keeper reports them,
 // killing what outlived it;
 // `followSession` and `startKeeper`.
 
-import fs, { existsSync, readFileSync, rmSync } from "node:fs";
+import fs, { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -18,11 +18,13 @@ import {
   FIXTURES,
   TEST_ENV,
   connect,
+  groupMembers,
   isAliveForTest,
   keeperInProcess,
   keeperProcess,
   killKeepers,
   onCleanup,
+  openFifos,
   openPtys,
   requireFreshDist,
   sleep,
@@ -258,7 +260,7 @@ describe("keeper update (fd hand-off)", { timeout: 30_000 }, () => {
     expect(openPtys(newPid)).toBe(1);
   });
 
-  it("a hand-off carries each live session's one PTY: the old keeper held one per live session, the new one does, and none once they end", async () => {
+  it("a hand-off carries each live session's one PTY and one lifeline: the old keeper held one of each per live session, the new one does, and none once they end", async () => {
     const { socketPath, stateDir, dir } = await keeperProcess();
     const owner = await connect(socketPath);
     const oldPid = owner.k.keeper.pid;
@@ -271,9 +273,11 @@ describe("keeper update (fd hand-off)", { timeout: 30_000 }, () => {
       track(stateDir, "session", s.pid);
     }
     expect(openPtys(oldPid)).toBe(2);
+    expect(readdirSync(join(stateDir, "lifelines")).sort()).toEqual(["a", "b"]);
     const newPid = await upgradeTo(socketPath, stateDir, "v2");
     await waitFor(() => !isAliveForTest(oldPid), "the old keeper to exit");
     expect(openPtys(newPid)).toBe(2);
+    expect(openFifos(newPid)).toBe(2);
     const c = await connect(socketPath);
     c.k.input("a", "x\r");
     await waitFor(async () => (await c.k.list()).find((x) => x.id === "a")?.state === "exited", "a to end in the new keeper");
@@ -281,6 +285,8 @@ describe("keeper update (fd hand-off)", { timeout: 30_000 }, () => {
     c.k.input("b", "y\r");
     await waitFor(async () => (await c.k.list()).find((x) => x.id === "b")?.state === "exited", "b to end in the new keeper");
     expect(openPtys(newPid)).toBe(0);
+    expect(openFifos(newPid)).toBe(0);
+    expect(readdirSync(join(stateDir, "lifelines"))).toEqual([]);
   });
 
   it("an update whose new keeper never answers leaves the old keeper serving the same sessions", async () => {
@@ -309,13 +315,89 @@ describe("keeper crash", { timeout: 30_000 }, () => {
     const dir = tmpDir();
     const first = await keeperProcess({}, dir);
     const owner = await connect(first.socketPath);
-    const s = await owner.k.spawn({ id: "svc", title: "Coda web", command: "sleep 60", cwd: dir });
+    const s = await owner.k.spawn({ id: "svc", title: "Coda web", command: "echo up > up; exec sleep 60", cwd: dir });
     track(first.stateDir, "session", s.pid);
-    killKeepers(first.stateDir);
+    await waitFor(() => readOr(join(dir, "up")), "the program to run");
+    process.kill(first.child.pid ?? 0, "SIGKILL");
     await waitFor(() => !isAliveForTest(s.pid ?? 0), "the session to end with its keeper", 3000);
     await keeperProcess({}, dir);
     const c = await connect(first.socketPath, "viewer");
     expect(await c.k.list()).toMatchObject([{ id: "svc", title: "Coda web", state: "exited", exit: { reason: "lost-in-keeper-crash" } }]);
+  });
+
+  // Programs that never read their terminal: only the hang-up signal ends them.
+  const programs: Record<string, string[]> = {
+    sleep: ["/bin/sleep", "60"],
+    loop: ["/bin/sh", "-c", "while :; do sleep 0.2; done"],
+    node: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+  };
+  it.each([
+    { signal: "SIGTERM", updated: false },
+    { signal: "SIGKILL", updated: false },
+    { signal: "SIGTERM", updated: true },
+    { signal: "SIGKILL", updated: true },
+  ] as const)("a keeper ended by $signal ends sleep, a shell loop and node at once, with no next keeper (after an update: $updated)", async ({ signal, updated }) => {
+    const dir = tmpDir();
+    const { socketPath, stateDir, child } = await keeperProcess({}, dir);
+    const pids = new Map<string, number>();
+    const spawnAll = async (prefix: string): Promise<void> => {
+      const owner = await connect(socketPath);
+      for (const [name, argv] of Object.entries(programs)) {
+        const s = await owner.k.spawn({ id: `${prefix}-${name}`, title: name, argv, cwd: dir });
+        track(stateDir, "session", s.pid);
+        pids.set(s.id, s.pid ?? 0);
+      }
+    };
+    await spawnAll("first");
+    let keeper = child.pid ?? 0;
+    if (updated) {
+      await sleep(300);
+      const next = await upgradeTo(socketPath, stateDir, "v2");
+      await waitFor(() => !isAliveForTest(keeper), "the old keeper to exit");
+      keeper = next;
+      await spawnAll("second");
+    }
+    await sleep(500);
+    const running = (): string[] => [...pids].filter(([, pid]) => groupMembers(pid).length > 0).map(([id]) => id);
+    expect(running()).toEqual([...pids.keys()]);
+    process.kill(keeper, signal);
+    await waitFor(() => running().length === 0, "every session to end with its keeper", 5000);
+
+    await keeperProcess({}, dir);
+    const c = await connect(socketPath, "viewer");
+    const listed = await c.k.list();
+    expect(listed.map((s) => s.id).sort()).toEqual([...pids.keys()].sort());
+    for (const s of listed) expect(s).toMatchObject({ state: "exited", exit: { reason: "lost-in-keeper-crash", code: 129, signal: null } });
+  });
+
+  it("an interactive shell and the job in its foreground, in groups of their own, end with the keeper", async () => {
+    const dir = tmpDir();
+    const { socketPath, stateDir, child } = await keeperProcess({}, dir);
+    const owner = await connect(socketPath);
+    const s = await owner.k.spawn({ id: "sh", title: "sh", argv: ["/bin/zsh", "-f", "-i"], cwd: dir });
+    track(stateDir, "session", s.pid);
+    owner.k.input("sh", "echo $$ > shell.pid; /bin/sh -c 'echo $$ > job.pid; exec sleep 60'\r");
+    const pids = await waitFor(() => {
+      const both = ["shell.pid", "job.pid"].map((f) => Number(readOr(join(dir, f)).trim()));
+      return both.every((p) => p > 0) ? both : null;
+    }, "the shell's job");
+    for (const pid of pids) track(stateDir, "session", pid);
+    expect(pids.map((p) => groupMembers(p).length)).toEqual([1, 1]);
+    process.kill(child.pid ?? 0, "SIGKILL");
+    await waitFor(() => [s.pid ?? 0, ...pids].every((p) => !isAliveForTest(p)), "the shell and its job to end", 3000);
+  });
+
+  it("a keeper taking over from an older one, which hands over no lifelines, gives its new sessions one", async () => {
+    const dir = tmpDir();
+    const file = join(dir, "handoff.json");
+    writeFileSync(file, JSON.stringify({ from: 1, sessions: [] }));
+    const { socketPath, stateDir, child } = await keeperProcess({ POMADE_KEEPER_HANDOFF: file }, dir);
+    const owner = await connect(socketPath);
+    const s = await owner.k.spawn({ id: "svc", title: "svc", command: "sleep 60", cwd: dir });
+    track(stateDir, "session", s.pid);
+    await sleep(300);
+    process.kill(child.pid ?? 0, "SIGKILL");
+    await waitFor(() => !isAliveForTest(s.pid ?? 0), "the session to end with its keeper", 3000);
   });
 
   it("what outlives a killed keeper — a program ignoring the hang-up, with its group — is killed when the next keeper starts", async () => {

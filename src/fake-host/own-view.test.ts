@@ -1,7 +1,7 @@
 // An app's own view in a popup and in a tab, against the fake host: the test app draws its views only
 // where the popups say, and its tab shows a state like a terminal's.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { PopupRect, PopupsState } from "../protocol/index.js";
 import { connect, type HostClient, type Transport } from "../sdk/index.js";
@@ -47,33 +47,26 @@ describe("a view in a popup", () => {
     const session = { kind: "view", key: "s1", title: "Nora's session" } as const;
 
     const opened = await app.popups.open({ main: card, beside: session });
-    await flush();
-    expect(drawn).toEqual({ card: { left: 0, top: 0, width: 500, height: 600 }, views: { s1: { left: 515, top: 41, width: 498, height: 558 } } });
+    await vi.waitFor(() => expect(drawn).toEqual({ card: { left: 0, top: 0, width: 500, height: 600 }, views: { s1: { left: 515, top: 41, width: 498, height: 558 } } }));
     expect(opened.views).toEqual([{ key: "s1", rect: drawn.views.s1 }]);
 
     await app.popups.arrange({ swapped: true });
-    await flush();
-    expect(drawn).toEqual({ card: { left: 514, top: 0, width: 500, height: 600 }, views: { s1: { left: 1, top: 41, width: 498, height: 558 } } });
+    await vi.waitFor(() => expect(drawn).toEqual({ card: { left: 514, top: 0, width: 500, height: 600 }, views: { s1: { left: 1, top: 41, width: 498, height: 558 } } }));
 
     await app.popups.arrange({ expanded: "beside" });
-    await flush();
-    expect(drawn).toEqual({ card: null, views: { s1: { left: 1, top: 41, width: 1012, height: 558 } } });
+    await vi.waitFor(() => expect(drawn).toEqual({ card: null, views: { s1: { left: 1, top: 41, width: 1012, height: 558 } } }));
 
     await app.popups.arrange({ expanded: "main" });
-    await flush();
-    expect(drawn).toEqual({ card: { left: 0, top: 0, width: 1014, height: 600 }, views: {} });
+    await vi.waitFor(() => expect(drawn).toEqual({ card: { left: 0, top: 0, width: 1014, height: 600 }, views: {} }));
 
     // A file beside it rolls the view up; opening the view again rolls the file up below it.
     await app.popups.open({ beside: { kind: "file", path: "Projects/alpha/notes.md" } });
-    await flush();
-    expect(drawn.views).toEqual({});
+    await vi.waitFor(() => expect(drawn.views).toEqual({}));
     await app.popups.open({ beside: session });
-    await flush();
-    expect(drawn.views).toEqual({ s1: { left: 1, top: 41, width: 498, height: 518 } });
+    await vi.waitFor(() => expect(drawn.views).toEqual({ s1: { left: 1, top: 41, width: 498, height: 518 } }));
 
     fake.closePopup(session);
-    await flush();
-    expect(drawn.views).toEqual({});
+    await vi.waitFor(() => expect(drawn.views).toEqual({}));
     expect(fake.screenPopups().beside).toEqual([{ kind: "file", path: "Projects/alpha/notes.md" }]);
   });
 });

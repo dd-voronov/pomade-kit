@@ -10,7 +10,8 @@
 //
 // An update hands the open PTY masters to a new keeper process (`upgrade`): the old one stops
 // reading, drains what it already read, writes the sessions' state to a hand-off file and starts
-// the new keeper with the masters as inherited fds; it exits once the new keeper answers, and goes
+// the new keeper with the masters, and the lifelines that tell sessions their keeper lives
+// (lifeline.ts), as inherited fds; it exits once the new keeper answers, and goes
 // back to serving if it never does.
 
 import { spawn } from "node:child_process";
@@ -53,8 +54,9 @@ import {
   type SpawnSpec,
 } from "../protocol/index.js";
 import { SHIM, loginShell, sessionEnv } from "./env.js";
+import { adoptLifeline, createLifeline, releaseLifeline } from "./lifeline.js";
 import { processStamps } from "./proc.js";
-import { adoptPty, isAlive, openPtyCount, spawnPty, type PtyHold } from "./pty.js";
+import { adoptPty, isAlive, openPtyCount, spawnPty, type PtyHold, type SpawnedPty } from "./pty.js";
 import { Screen } from "./screen.js";
 
 /** The environment variable naming the hand-off file a new keeper adopts its sessions from. */
@@ -139,6 +141,8 @@ interface Session {
   ending: SessionExit | null;
   screen: Screen;
   hold: PtyHold | null;
+  /** The keeper's hold on its lifeline while it runs; `null` when it has none. */
+  lifeline: number | null;
   /** Output characters since the session started (the `seq` of its last output). */
   seq: number;
   ring: string[];
@@ -176,6 +180,9 @@ interface HandoffSession {
   log: string | null;
   /** The inherited fd holding its PTY master; `null` for an ended session. */
   fdIndex: number | null;
+  /** The inherited fd holding its lifeline; absent or `null` for a session that has none (an ended
+   *  one, or one an older keeper started). */
+  lifelineIndex?: number | null;
 }
 
 interface SessionRecord {
@@ -291,6 +298,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
 
   mkdirSync(join(stateDir, "status"), { recursive: true });
   mkdirSync(join(stateDir, "sessions"), { recursive: true });
+  mkdirSync(join(stateDir, "lifelines"), { recursive: true });
   const logFile = join(stateDir, "keeper.log");
   const log =
     options.log ??
@@ -351,6 +359,21 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
   // ── records ─────────────────────────────────────────────────────────────────
   const statusFile = (id: string): string => join(stateDir, "status", id);
   const recordFile = (id: string): string => join(stateDir, "sessions", `${id}.json`);
+  const lifelineFile = (id: string): string => join(stateDir, "lifelines", id);
+  /** A session's lifeline. Without one it still runs, and ends with the next keeper. */
+  const newLifeline = (id: string): number | null => {
+    try {
+      return createLifeline(lifelineFile(id));
+    } catch (err) {
+      log(`lifeline ${id}: ${(err as Error).message}`);
+      return null;
+    }
+  };
+  /** Its program ended: nothing watches its lifeline any more. */
+  const dropLifeline = (id: string, fd: number | null): void => {
+    if (fd !== null) releaseLifeline(fd);
+    rmSync(lifelineFile(id), { force: true });
+  };
   const writeRecord = (s: Session): void => {
     const rec: SessionRecord = {
       id: s.id,
@@ -481,6 +504,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       ...fields,
       screen: new Screen(cols, rows, scrollback),
       hold,
+      lifeline: null,
       seq: 0,
       ring: [],
       ringLen: 0,
@@ -545,6 +569,8 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     s.killTimer = null;
     s.hold?.close();
     s.hold = null;
+    dropLifeline(s.id, s.lifeline);
+    s.lifeline = null;
     const stream = s.logStream;
     s.logStream = null;
     const announce = (): void => {
@@ -577,13 +603,20 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     let program = spec.command !== undefined ? [loginShell(env), "-l", "-c", spec.command] : [...(spec.argv ?? [])];
     if (spec.background) program = ["/usr/sbin/taskpolicy", "-b", ...program];
     rmSync(statusFile(id), { force: true });
+    const lifeline = newLifeline(id);
     const spawnFrom = Date.now();
-    const pty = spawnPty("/bin/sh", ["-c", SHIM, "pomade-keeper", statusFile(id), ...program], {
-      cols,
-      rows,
-      cwd: spec.cwd,
-      env: sessionEnv(env, spec.env),
-    });
+    let pty: SpawnedPty;
+    try {
+      pty = spawnPty("/bin/sh", ["-c", SHIM, "pomade-keeper", statusFile(id), lifeline === null ? "" : lifelineFile(id), ...program], {
+        cols,
+        rows,
+        cwd: spec.cwd,
+        env: sessionEnv(env, spec.env),
+      });
+    } catch (err) {
+      dropLifeline(id, lifeline);
+      throw err;
+    }
     const spawnedWithin: [number, number] = [spawnFrom, Date.now()];
     const startedAt = Math.max(Date.now(), (previous?.startedAt ?? 0) + 1);
     const s = newSession(
@@ -604,6 +637,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       rows,
       pty.hold,
     );
+    s.lifeline = lifeline;
     pty.onData((d) => onOutput(s, d));
     pty.onExit((exitCode, sig) => {
       const fromShim = readStatus(id);
@@ -634,6 +668,8 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       rec.rows,
       pty?.hold ?? null,
     );
+    if (pty) s.lifeline = typeof rec.lifelineIndex === "number" ? adoptLifeline(rec.lifelineIndex) : null;
+    else dropLifeline(rec.id, null);
     s.seq = rec.seq;
     s.ring = rec.ring ? [rec.ring] : [];
     s.ringLen = rec.ring.length;
@@ -901,7 +937,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     const recs: HandoffSession[] = [...sessions.values()].map((s) => {
       const ended = endedDuringHandoff.get(s);
       const held = !s.exit && !ended && s.hold ? s.hold : null;
-      if (held) fds.push(held.fd);
+      const inherit = (fd: number): number => 2 + fds.push(fd);
       return {
         id: s.id,
         title: s.title,
@@ -921,7 +957,8 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
         lastCtrlC: s.lastCtrlC,
         stopReason: s.stopReason,
         log: s.log,
-        fdIndex: held ? 2 + fds.length : null,
+        fdIndex: held ? inherit(held.fd) : null,
+        lifelineIndex: held && s.lifeline !== null ? inherit(s.lifeline) : null,
       };
     });
     const file = join(stateDir, `handoff-${Date.now()}.json`);
@@ -954,9 +991,14 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       await new Promise((r) => setTimeout(r, 25));
     }
     if (ready) {
-      log(`update: pid ${child.pid} took ${fds.length} sessions; exiting`);
-      // The new keeper holds its own copies of the masters: closing this keeper's hangs nothing up.
-      for (const s of sessions.values()) s.hold?.close();
+      log(`update: pid ${child.pid} took ${recs.filter((r) => r.fdIndex !== null).length} sessions; exiting`);
+      // The new keeper holds its own copies of the masters and the lifelines: closing this keeper's
+      // hangs nothing up.
+      for (const s of sessions.values()) {
+        s.hold?.close();
+        if (s.lifeline !== null) releaseLifeline(s.lifeline);
+        s.lifeline = null;
+      }
       child.unref();
       exitProcess(0);
       return;
@@ -991,7 +1033,8 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     rmSync(handoffFile, { force: true });
     log(`adopted ${h.sessions.length} sessions from pid ${h.from}`);
   } else {
-    // Sessions a keeper was running when it died: the kernel hung up their PTYs, which ends most
+    for (const name of readdirSync(join(stateDir, "lifelines"))) rmSync(lifelineFile(name), { force: true });
+    // Sessions a keeper was running when it died: their shims hung them up, which ends most
     // programs. What still runs — a program that ignores the hang-up, or node-pty's spawn-helper
     // caught before it reached the terminal — is killed with its process group, once the pid is
     // proven to name the same process.
@@ -1038,6 +1081,8 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       rmSync(socketPath, { force: true });
       for (const s of sessions.values()) {
         if (!s.exit && s.hold) s.hold.kill("SIGKILL");
+        if (s.lifeline !== null) dropLifeline(s.id, s.lifeline);
+        s.lifeline = null;
         s.screen.dispose();
       }
       if (readKeeperFile(keeperFile)?.pid === process.pid) rmSync(keeperFile, { force: true });
