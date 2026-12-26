@@ -3,7 +3,8 @@
 // with Pomade open or closed. The ticker's Restart header action reaches this backend as the
 // `attachedTab.action` event. It serves the app's API: `status` (the UI's "Ask the backend" goes
 // through Pomade's broker to here and back) and `tickerStatus` (sets or clears the ticker's status,
-// which its attached tab's header shows in place of "Running").
+// which its attached tab's header shows in place of "Running"). Its quick action "Greet the project" is
+// served here too: `greetings` answers the choices Settings offers, `greet` runs with the chosen one.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,6 +18,11 @@ const TICKER = `i=0; while :; do i=$((i+1)); printf 'tick %d  %s\\n' "$i" "$(dat
 
 const socketPath = process.env.POMADE_KEEPER_SOCKET;
 const appId = process.env.POMADE_APP_ID;
+
+const GREETINGS = [
+  { value: "hello", label: "Hello" },
+  { value: "good-morning", label: "Good morning" },
+];
 
 async function owner() {
   const key = readFileSync(process.env.POMADE_APP_KEY_FILE, "utf8").trim();
@@ -83,6 +89,16 @@ stayConnected(
           } finally {
             k.close();
           }
+        },
+        greetings: async () => GREETINGS,
+        // The answer's message is what Pomade shows; an error's message is shown as given.
+        greet: async ({ projectId, detail }) => {
+          const greeting = GREETINGS.find((g) => g.value === detail);
+          if (!greeting) throw new Error("This greeting is gone. Choose another in Settings.");
+          const { projects } = await host.project.list();
+          const name = projects.find((p) => p.id === projectId)?.name ?? "Workspace";
+          await host.events.publish("greeted", { from: "backend", greeting: detail });
+          return { message: `${greeting.label}, ${name}` };
         },
       });
       await host.events.subscribe("attachedTab.action", (payload) => {

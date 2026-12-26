@@ -287,6 +287,124 @@ describe("parseManifest — tabViews", () => {
   });
 });
 
+describe("parseManifest — a tab view with a tab of its own", () => {
+  const tabKinds = { page: { title: "Page" } };
+  const view = (id: string, tab?: unknown): Record<string, unknown> => ({ id, title: "Board", route: id, ...(tab !== undefined ? { tab } : {}) });
+  const parse = (...tabViews: unknown[]): ManifestParseResult => parseManifest({ ...valid, tabKinds, tabViews });
+
+  it("reads key and kind, ignores unknown keys, leaves a view without one as it is", () => {
+    const r = parse(view("board", { key: "board", kind: "page", title: "x" }), view("log", { key: "log:1" }), view("week"));
+    expect(r.ok && r.manifest.tabViews).toEqual([
+      { id: "board", title: "Board", route: "board", tab: { key: "board", kind: "page" } },
+      { id: "log", title: "Board", route: "log", tab: { key: "log:1" } },
+      { id: "week", title: "Board", route: "week" },
+    ]);
+  });
+
+  it.each<[string, unknown[], string[]]>([
+    ["tab not an object", [view("a", "a")], ["tabViews[0].tab"]],
+    ["tab null", [view("a", null)], ["tabViews[0].tab"]],
+    ["no key", [view("a", {})], ["tabViews[0].tab.key"]],
+    ["a malformed key", [view("a", { key: "a/b" })], ["tabViews[0].tab.key"]],
+    ["a key of 129 characters", [view("a", { key: "a".repeat(129) })], ["tabViews[0].tab.key"]],
+    ["one key on two views, on the later", [view("a", { key: "k" }), view("b", { key: "k" })], ["tabViews[1].tab.key"]],
+    ["a kind not declared", [view("a", { key: "a", kind: "output" })], ["tabViews[0].tab.kind"]],
+    ["a kind named as an object's own method", [view("a", { key: "a", kind: "toString" })], ["tabViews[0].tab.kind"]],
+    ["a kind not a string", [view("a", { key: "a", kind: 1 })], ["tabViews[0].tab.kind"]],
+    ["key and kind", [view("a", { kind: "output" })], ["tabViews[0].tab.key", "tabViews[0].tab.kind"]],
+  ])("%s → the error names the field", (_label, views, fields) => {
+    expect(errorFields(parse(...views))).toEqual(fields);
+  });
+
+  it("a kind without any tabKinds is an error; a declared kind with its own error is reported once", () => {
+    const tabViews = [view("a", { key: "a", kind: "page" })];
+    expect(errorFields(parseManifest({ ...valid, tabViews }))).toEqual(["tabViews[0].tab.kind"]);
+    expect(errorFields(parseManifest({ ...valid, tabViews, tabKinds: { page: {} } }))).toEqual(["tabKinds.page.title"]);
+  });
+
+  it("the messages", () => {
+    const r = parse(view("a", { key: "k", kind: "log" }), view("b", { key: "k" }));
+    expect(r.ok ? [] : r.errors.map((e) => e.message)).toEqual([
+      '"tabViews[0].tab.kind" must name one of "tabKinds" (got "log")',
+      '"tabViews[1].tab.key" repeats the key "k" of another view',
+    ]);
+  });
+});
+
+describe("parseManifest — quickActions", () => {
+  const api = ["jobs.list", "jobs.run"];
+  const overlay = { id: "note", title: "Create a quick note", action: "overlay", route: "note" };
+  const run = { id: "run-job", title: "Run a job", action: "run", method: "jobs.run" };
+  const parse = (quickActions: unknown): ManifestParseResult => parseManifest({ ...valid, api, quickActions });
+
+  it("absent: no quickActions on the manifest; an empty array is kept; a known key", () => {
+    expect(parseManifest(valid)).toMatchObject({ ok: true, manifest: expect.not.objectContaining({ quickActions: expect.anything() }) });
+    expect(parse([])).toMatchObject({ ok: true, manifest: { quickActions: [] }, unsupportedKeys: [] });
+  });
+
+  it("reads both kinds in manifest order, trims titles, ignores unknown keys", () => {
+    const detail = { title: " Job ", choices: "jobs.list", hint: "x" };
+    const r = parse([{ ...overlay, title: " Create a quick note ", icon: "img/note.svg", height: 228, color: "x" }, { ...run, detail }, { ...overlay, id: "blank", route: "" }]);
+    expect(r.ok && r.manifest.quickActions).toEqual([
+      { id: "note", title: "Create a quick note", icon: "img/note.svg", action: "overlay", route: "note", height: 228 },
+      { id: "run-job", title: "Run a job", detail: { title: "Job", choices: "jobs.list" }, action: "run", method: "jobs.run" },
+      { id: "blank", title: "Create a quick note", action: "overlay", route: "" },
+    ]);
+  });
+
+  it("a quick action may have the id of a strip icon", () => {
+    expect(parseManifest({ ...valid, strip: [{ id: "note", title: "Note", action: "panel" }], quickActions: [overlay] }).ok).toBe(true);
+  });
+
+  it.each<[string, unknown, string[]]>([
+    ["not an array", { note: overlay }, ["quickActions"]],
+    ["null", null, ["quickActions"]],
+    ["an action that is no object", ["note"], ["quickActions[0]"]],
+    ["no id", [{ ...overlay, id: undefined }], ["quickActions[0].id"]],
+    ["a malformed id", [{ ...overlay, id: "Note" }], ["quickActions[0].id"]],
+    ["an id of 33 characters", [{ ...overlay, id: "a".repeat(33) }], ["quickActions[0].id"]],
+    ["a repeated id, on the later action", [overlay, { ...run, id: "note" }], ["quickActions[1].id"]],
+    ["no title", [{ ...overlay, title: undefined }], ["quickActions[0].title"]],
+    ["a blank title", [{ ...overlay, title: " " }], ["quickActions[0].title"]],
+    ["an icon outside the build", [{ ...overlay, icon: "../note.svg" }], ["quickActions[0].icon"]],
+    ["an icon that is no .svg", [{ ...overlay, icon: "note.png" }], ["quickActions[0].icon"]],
+    ["an icon that is no string", [{ ...overlay, icon: 1 }], ["quickActions[0].icon"]],
+    ["no action", [{ id: "note", title: "Note", route: "note" }], ["quickActions[0].action"]],
+    ["an unknown action", [{ ...overlay, action: "tab" }], ["quickActions[0].action"]],
+    ["overlay without a route", [{ ...overlay, route: undefined }], ["quickActions[0].route"]],
+    ["overlay with a route that is no string", [{ ...overlay, route: 1 }], ["quickActions[0].route"]],
+    ["overlay with a height of 0", [{ ...overlay, height: 0 }], ["quickActions[0].height"]],
+    ["overlay with a height that is no number", [{ ...overlay, height: "228" }], ["quickActions[0].height"]],
+    ["method on overlay", [{ ...overlay, method: "jobs.run" }], ["quickActions[0].method"]],
+    ["run without a method", [{ ...run, method: undefined }], ["quickActions[0].method"]],
+    ["run with a method missing from api", [overlay, { ...run, method: "jobs.stop" }], ["quickActions[1].method"]],
+    ["route on run", [{ ...run, route: "note" }], ["quickActions[0].route"]],
+    ["height on run", [{ ...run, height: 200 }], ["quickActions[0].height"]],
+    ["detail not an object", [{ ...run, detail: "Job" }], ["quickActions[0].detail"]],
+    ["detail null", [{ ...run, detail: null }], ["quickActions[0].detail"]],
+    ["detail with a blank title", [{ ...run, detail: { title: "", choices: "jobs.list" } }], ["quickActions[0].detail.title"]],
+    ["detail.choices missing from api", [{ ...overlay, detail: { title: "Job", choices: "jobs" } }], ["quickActions[0].detail.choices"]],
+    ["an empty detail", [{ ...run, detail: {} }], ["quickActions[0].detail.title", "quickActions[0].detail.choices"]],
+    ["every bad field of every action", [{}, run, 3], ["quickActions[0].id", "quickActions[0].title", "quickActions[0].action", "quickActions[2]"]],
+  ])("%s → the error names the field", (_label, quickActions, fields) => {
+    expect(errorFields(parse(quickActions))).toEqual(fields);
+  });
+
+  it("the messages name the field and the value received", () => {
+    const r = parse([{ ...run, route: "x", method: "jobs.stop" }, { ...overlay, action: "tab" }, { ...run, id: "run-job" }]);
+    expect(r.ok ? [] : r.errors.map((e) => e.message)).toEqual([
+      '"quickActions[0].method" must name a method of "api" (got "jobs.stop")',
+      '"quickActions[0].route" is only for action "overlay" (got "x")',
+      '"quickActions[1].action" must be one of overlay, run (got "tab")',
+      '"quickActions[2].id" repeats the quick action id "run-job"',
+    ]);
+  });
+
+  it("without an api, no method can be named", () => {
+    expect(errorFields(parseManifest({ ...valid, quickActions: [run] }))).toEqual(["quickActions[0].method"]);
+  });
+});
+
 describe("parseManifest — tabKinds", () => {
   it("absent: no tabKinds on the manifest", () => {
     const r = parseManifest(valid);

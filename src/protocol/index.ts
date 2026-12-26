@@ -17,6 +17,7 @@ export * from "./popups.js";
 export * from "./app-tabs.js";
 export * from "./app-page.js";
 export * from "./shortcuts.js";
+export * from "./quick-actions.js";
 export * from "./git.js";
 export * from "./events.js";
 export * from "./bus.js";

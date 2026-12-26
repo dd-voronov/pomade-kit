@@ -86,8 +86,9 @@ export interface DataContext {
   project(id: string | undefined): ProjectRef;
   /** Make `id` the active project (emits `project.changed` when it changes). */
   activate(id: string): void;
-  /** Open or focus the app's own tab in project `id` (checked params of `tabs.openApp`) and bring it in front as far as `bring` says. */
-  openApp(id: string, params: CheckedOpenAppParams, bring: BringTab): void;
+  /** Open or focus the app's own tab in project `id` (checked params of `tabs.openApp`) and bring it in front as far as `bring` says.
+   *  `callerTabId`: the app tab whose frame calls. */
+  openApp(id: string, params: CheckedOpenAppParams, bring: BringTab, callerTabId?: string): void;
   /** The manifest's `tabKinds`. */
   readonly tabKinds: Readonly<Record<string, AppTabKind>> | undefined;
   readonly openedTabs: FakeOpenedTab[];
@@ -364,8 +365,8 @@ export type TabDataMethod = Extract<
   "tabs.openFile" | "tabs.openTerminal" | "tabs.openAttached" | "tabs.openLink" | "tabs.openApp"
 >;
 
-/** `ownProject`: the project of the calling frame's own tab, where a `tabs.openApp` that names no project acts. */
-export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj, ownProject?: string): unknown {
+/** `ownTab`: the app tab whose frame calls; in its project a `tabs.openApp` that names no project acts. */
+export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj, ownTab?: { tabId: string; projectId: string }): unknown {
   const ws = ctx.workspace;
   switch (method) {
     case "tabs.openFile": {
@@ -427,7 +428,7 @@ export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj, ow
       const checked = checkOpenAppParams(p, ctx.tabKinds);
       if (!checked.ok) throw new CallError("invalid-params", checked.message);
       const { route, projectId, key, title, kind, background } = checked.value;
-      const project = ctx.project(projectId ?? ownProject);
+      const project = ctx.project(projectId ?? ownTab?.projectId);
       ctx.openedTabs.push({
         kind: "app",
         projectId: project.id,
@@ -437,8 +438,8 @@ export function dispatchTabs(ctx: DataContext, method: TabDataMethod, p: Obj, ow
         ...(kind !== undefined ? { tabKind: kind } : {}),
         ...(background === true ? { background } : {}),
       });
-      const inOwn = projectId === undefined && ownProject !== undefined;
-      ctx.openApp(project.id, checked.value, background === true ? "background" : inOwn ? "strip" : "front");
+      const inOwn = projectId === undefined && ownTab !== undefined;
+      ctx.openApp(project.id, checked.value, background === true ? "background" : inOwn ? "strip" : "front", ownTab?.tabId);
       return {};
     }
   }

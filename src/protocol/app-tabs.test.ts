@@ -1,8 +1,25 @@
 import { describe, expect, it } from "vitest";
 
-import { APP_TAB_KEY_RE, checkOpenAppParams, checkTabRoute, checkTabTitle, checkUpdateAppTab } from "./app-tabs.js";
+import { APP_TAB_KEY_RE, checkOpenAppParams, checkTabRoute, checkTabTitle, checkUpdateAppTab, ownTabForRoute } from "./app-tabs.js";
 
 const KINDS = { output: { title: "Output", icon: "output.svg" } };
+
+describe("ownTabForRoute", () => {
+  const board = { id: "board", title: "Board", route: "board", tab: { key: "board", kind: "output" } };
+
+  it("the own tab of the view at exactly that route", () => {
+    expect(ownTabForRoute([{ id: "week", title: "Week", route: "week" }, board], "board")).toEqual({ key: "board", kind: "output" });
+    expect(ownTabForRoute([board], "board/T-1")).toBeUndefined();
+    expect(ownTabForRoute([{ ...board, route: "" }], "")).toEqual({ key: "board", kind: "output" });
+  });
+
+  it("none for a view without one, or without views; of several at the route, the first that has one", () => {
+    expect(ownTabForRoute([{ id: "week", title: "Week", route: "week" }], "week")).toBeUndefined();
+    expect(ownTabForRoute(undefined, "board")).toBeUndefined();
+    const second = { ...board, id: "again", tab: { key: "again" } };
+    expect(ownTabForRoute([{ id: "plain", title: "Plain", route: "board" }, second, board], "board")).toEqual({ key: "again" });
+  });
+});
 
 describe("tabs.openApp params", () => {
   it("without key: route defaulted, projectId kept, unknown keys dropped", () => {

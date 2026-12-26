@@ -2,13 +2,18 @@
 // `tabs.setTitle`, `tabs.setRoute` and `tabs.update`. Pure; Pomade and the fake host both check calls with these.
 
 import { LIVE_AGENT_STATES } from "./agent-sessions.js";
-import type { AppTabKind, OpenAppParams, UpdateAppTabParams } from "./types.js";
+import type { AppOwnTab, AppTabKind, AppTabView, OpenAppParams, UpdateAppTabParams } from "./types.js";
 
 /** A keyed tab's key: one per (app, key, project). */
 export const APP_TAB_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 /** An app tab kind's id (manifest `tabKinds`). */
 export const TAB_KIND_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** The tab of its own the view at `route` has (manifest `tabViews[].tab`), if any; of several such views, the first. */
+export function ownTabForRoute(tabViews: readonly AppTabView[] | undefined, route: string): AppOwnTab | undefined {
+  return tabViews?.find((v) => v.tab !== undefined && v.route === route)?.tab;
+}
 
 /** Why `title` is not a valid tab title (a string that is not blank), or null when it is. */
 export function checkTabTitle(title: unknown): string | null {

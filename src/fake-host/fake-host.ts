@@ -73,6 +73,7 @@ import {
   panelShowNotFound,
   checkTabRoute,
   checkTabTitle,
+  ownTabForRoute,
   type CheckedOpenAppParams,
   checkOverlayHeight,
   checkStateKey,
@@ -322,11 +323,12 @@ export interface FakeBadge {
 }
 
 /** One of the app's own tabs in Pomade's tab strip (`tabs.openApp`, `fake.openAppTab`): one per
- *  strip icon per project, one icon-less tab per project, and one keyed tab per key per project. */
+ *  strip icon per project, one keyed tab per key per project, and any number of main tabs — those with
+ *  neither an icon nor a key. */
 export interface FakeAppTab {
   tabId: string;
   projectId: string;
-  /** The strip icon the tab is for; absent for the icon-less tab and keyed tabs. */
+  /** The strip icon the tab is for; absent for main tabs and keyed tabs. */
   icon?: string;
   /** The route the tab renders now. */
   route: string;
@@ -479,6 +481,8 @@ export class FakeHost {
   private active: ProjectRef;
   /** Each project's active tab, when it is one of the app's: its id. */
   private readonly activeTabs = new Map<string, string>();
+  /** The app's tabs in the order they were in front of their projects, the one used last at the end: their ids. */
+  private tabHistory: string[] = [];
   /** A screen, this app's or another's, is in front of the project. */
   private screenShown = false;
   private themeNow: Theme;
@@ -572,9 +576,9 @@ export class FakeHost {
         return { ...project };
       },
       activate: (id) => this.setActiveProject(id === WORKSPACE_PROJECT_ID ? null : id),
-      openApp: (projectId, params, bring) => {
+      openApp: (projectId, params, bring, callerTabId) => {
         if (params.key !== undefined) this.openKeyedTab(projectId, params.key, params, bring);
-        else this.openOwnTab(projectId, this.iconForRoute(params.route), params.route, bring);
+        else this.openRoute(projectId, params.route, bring, callerTabId);
       },
       tabKinds: parsed.manifest.tabKinds,
       openedTabs: this.openedTabs,
@@ -1023,17 +1027,18 @@ export class FakeHost {
     return () => this.appTabListeners.delete(listener);
   }
 
-  /** The user opens the app's tab in a project (default the active one) — from the new-tab menu
-   *  (no `icon`; at `route`, default `""`) or a strip icon whose action opens a tab — as Pomade
-   *  does: an open one is focused (the icon-less one navigated to `route` when given), and the
-   *  project becomes active. Returns the tab. */
+  /** The user opens the app's tab in a project (default the active one), as Pomade does: from the new-tab
+   *  menu (neither `icon` nor `route`), a new main tab at the default view every time; by a strip icon whose
+   *  action opens a tab (`icon`), that icon's tab, only focused when open; at a page (`route`: a quick action,
+   *  a notice, a shortcut), the tab `tabs.openApp({ route })` goes to. The project becomes active. Returns the tab. */
   openAppTab(open: { projectId?: string; icon?: string; route?: string } = {}): FakeAppTab {
     if (open.icon !== undefined) {
       const icon = this.strip.find((s) => s.id === open.icon);
       if (!icon || icon.action === "panel") throw new Error(`fake host: no strip icon ${JSON.stringify(open.icon)} that opens a tab`);
     }
     const projectId = this.data.project(open.projectId).id;
-    return publicTab(this.openOwnTab(projectId, open.icon, open.icon === undefined ? open.route : undefined));
+    if (open.icon !== undefined) return publicTab(this.openIconTab(projectId, open.icon));
+    return publicTab(open.route === undefined ? this.addTab({ projectId, route: "" }, "front") : this.openRoute(projectId, open.route, "front"));
   }
 
   /** The user renames one of the app's tabs: its title is theirs, and `tabs.setTitle` / `tabs.openApp` `title` no longer change it. */
@@ -1532,7 +1537,7 @@ export class FakeHost {
       case "tabs.openAttached":
       case "tabs.openLink":
       case "tabs.openApp":
-        return dispatchTabs(this.data, method, params, frame.tab?.projectId);
+        return dispatchTabs(this.data, method, params, frame.tab ?? undefined);
       case "browsers.take":
       case "browsers.useSignIn":
         if (!frame.visible) throw new CallError("invalid-params", `${method} needs a visible frame: an active tab, the shown panel, the overlay or the shown screen`);
@@ -1817,30 +1822,60 @@ export class FakeHost {
     return this.strip.find((s) => s.action !== "panel" && s.route === route)?.id;
   }
 
-  /** Open or focus the app's tab for `icon` in `projectId`, as Pomade's tab strip does: an open tab
-   *  is navigated to `route` when given (`tabs.openApp`; a strip icon click gives none — a plain
-   *  focus); the tab and its project come in front as far as `bring` says. */
-  private openOwnTab(projectId: string, icon: string | undefined, route: string | undefined, bring: BringTab = "front"): AppTabRecord {
-    let tab = this.appTabList.find((t) => t.projectId === projectId && t.key === undefined && t.icon === icon);
-    const changes: FakeAppTabChange["change"][] = [];
-    if (tab) {
-      if (route !== undefined && tab.route !== route) {
-        tab.route = route;
-        changes.push("route");
-      }
-      if (bring !== "background") changes.push("focus");
-    } else {
-      const iconRoute = icon === undefined ? undefined : this.strip.find((s) => s.id === icon)?.route;
-      tab = {
-        tabId: `app-tab-${this.nextAppTab++}`,
-        projectId,
-        ...(icon !== undefined ? { icon } : {}),
-        route: iconRoute ?? route ?? "",
-        frames: new Set(),
-      };
-      this.appTabList.push(tab);
-      changes.push("open");
+  /** The one of `among` (one project's tabs) that was in front last; with none that ever was, the last opened. */
+  private usedLast(among: readonly AppTabRecord[]): AppTabRecord | undefined {
+    for (const id of [...this.tabHistory].reverse()) {
+      const tab = among.find((t) => t.tabId === id);
+      if (tab) return tab;
     }
+    return among.at(-1);
+  }
+
+  /** Bring the app's tab for `route` in front as far as `bring` says, navigated there when needed, or open one
+   *  — `tabs.openApp` without a `key` (HOST-API §4 "Own tab"). In this order: a tab of any kind that shows the
+   *  route, the one used last; the own tab of the view at `route` (manifest `tabViews[].tab`); the own tab of the strip
+   *  icon at `route`; the calling tab when it is a main one; the main tab used last; a new main tab. */
+  private openRoute(projectId: string, route: string, bring: BringTab, callerTabId?: string): AppTabRecord {
+    const tabs = this.appTabList.filter((t) => t.projectId === projectId);
+    const showing = this.usedLast(tabs.filter((t) => t.route === route));
+    if (showing) return this.bringOpenTab(showing, undefined, bring);
+    const own = ownTabForRoute(this.manifest.tabViews, route);
+    if (own) return this.openKeyedTab(projectId, own.key, { ...own, route }, bring);
+    const icon = this.iconForRoute(route);
+    const main = tabs.filter((t) => t.icon === undefined && t.key === undefined);
+    const tab = icon === undefined ? (main.find((t) => t.tabId === callerTabId) ?? this.usedLast(main)) : tabs.find((t) => t.icon === icon);
+    if (tab) return this.bringOpenTab(tab, route, bring);
+    return this.addTab({ projectId, ...(icon !== undefined ? { icon } : {}), route }, bring);
+  }
+
+  /** A click on a strip icon whose action opens a tab: the icon's tab is focused and stays where the app is, or opens. */
+  private openIconTab(projectId: string, icon: string): AppTabRecord {
+    const tab = this.appTabList.find((t) => t.projectId === projectId && t.icon === icon);
+    if (tab) return this.bringOpenTab(tab, undefined, "front");
+    return this.addTab({ projectId, icon, route: this.strip.find((s) => s.id === icon)?.route ?? "" }, "front");
+  }
+
+  private addTab(open: Omit<AppTabRecord, "tabId" | "frames">, bring: BringTab): AppTabRecord {
+    const tab: AppTabRecord = { tabId: `app-tab-${this.nextAppTab++}`, ...open, frames: new Set() };
+    this.appTabList.push(tab);
+    this.bringTab(tab, bring);
+    this.tabChanged("open", tab);
+    return tab;
+  }
+
+  /** Bring an open tab in front as far as `bring` says, navigated to `route` and retitled when given. */
+  private bringOpenTab(tab: AppTabRecord, route: string | undefined, bring: BringTab, title?: string): AppTabRecord {
+    const changes: FakeAppTabChange["change"][] = [];
+    if (route !== undefined && tab.route !== route) {
+      tab.route = route;
+      changes.push("route");
+    }
+    if (title !== undefined && !tab.renamed && tab.title !== title) {
+      tab.title = title;
+      tab.appTitled = true;
+      changes.push("title");
+    }
+    if (bring !== "background") changes.push("focus");
     this.bringTab(tab, bring);
     for (const change of changes) {
       if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
@@ -1853,54 +1888,39 @@ export class FakeHost {
    *  `title`, else its kind's title, else the app's name; an open one navigated to `route` and retitled to
    *  `title` (unless the user renamed it). The tab and its project come in front as far as `bring` says. */
   private openKeyedTab(projectId: string, key: string, params: CheckedOpenAppParams, bring: BringTab): AppTabRecord {
-    let tab = this.appTabList.find((t) => t.projectId === projectId && t.key === key);
-    const changes: FakeAppTabChange["change"][] = [];
-    if (tab) {
-      if (tab.route !== params.route) {
-        tab.route = params.route;
-        changes.push("route");
-      }
-      if (params.title !== undefined && !tab.renamed && tab.title !== params.title) {
-        tab.title = params.title;
-        tab.appTitled = true;
-        changes.push("title");
-      }
-      if (bring !== "background") changes.push("focus");
-    } else {
-      const kind = params.kind === undefined ? undefined : this.manifest.tabKinds?.[params.kind];
-      tab = {
-        tabId: `app-tab-${this.nextAppTab++}`,
+    const tab = this.appTabList.find((t) => t.projectId === projectId && t.key === key);
+    if (tab) return this.bringOpenTab(tab, params.route, bring, params.title);
+    const kind = params.kind === undefined ? undefined : this.manifest.tabKinds?.[params.kind];
+    return this.addTab(
+      {
         projectId,
         route: params.route,
         key,
         ...(params.kind !== undefined ? { kind: params.kind } : {}),
         title: params.title ?? kind?.title ?? this.manifest.name.trim(),
         appTitled: params.title !== undefined,
-        frames: new Set(),
-      };
-      this.appTabList.push(tab);
-      changes.push("open");
-    }
-    this.bringTab(tab, bring);
-    for (const change of changes) {
-      if (change === "route") for (const frame of tab.frames) this.navigateFrame(frame, tab.route);
-      this.tabChanged(change, tab);
-    }
-    return tab;
+      },
+      bring,
+    );
   }
 
   /** The tab comes in front as far as `bring` says. In a project that is not in front and has no active tab, one in the
    *  background becomes the active one there. */
   private bringTab(tab: AppTabRecord, bring: BringTab): void {
-    const { projectId, tabId } = tab;
+    const { projectId } = tab;
     if (bring !== "background" || (projectId !== this.active.id && !this.activeTabs.has(projectId))) {
-      this.activeTabs.set(projectId, tabId);
+      this.setActiveTab(tab);
       this.browserModel.tabLeftFront(projectId);
     }
     // The change that brings it in front says that it is read.
     if (bring === "front" || this.inFront(tab)) delete tab.unread;
     if (bring === "front") this.setActiveProject(projectId === WORKSPACE_PROJECT_ID ? null : projectId);
     else this.look();
+  }
+
+  private setActiveTab({ projectId, tabId }: AppTabRecord): void {
+    this.activeTabs.set(projectId, tabId);
+    this.tabHistory = [...this.tabHistory.filter((id) => id !== tabId), tabId];
   }
 
   private inFront(tab: AppTabRecord): boolean {
@@ -1935,9 +1955,10 @@ export class FakeHost {
 
   private closeTab(tab: AppTabRecord): void {
     this.appTabList.splice(this.appTabList.indexOf(tab), 1);
+    this.tabHistory = this.tabHistory.filter((id) => id !== tab.tabId);
     if (this.activeTabs.get(tab.projectId) === tab.tabId) {
-      const next = this.appTabList.filter((t) => t.projectId === tab.projectId).at(-1);
-      if (next) this.activeTabs.set(next.projectId, next.tabId);
+      const next = this.usedLast(this.appTabList.filter((t) => t.projectId === tab.projectId));
+      if (next) this.setActiveTab(next);
       else this.activeTabs.delete(tab.projectId);
     }
     this.tabChanged("close", tab);

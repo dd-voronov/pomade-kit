@@ -603,7 +603,7 @@ describe("tabs.openApp and navigate", () => {
 });
 
 describe("the app's own tabs (tabs.openApp)", () => {
-  it("opens one icon-less tab per project, focuses it again, and navigates it to a new route", async () => {
+  it("goes to the project's main tab, focuses it at the same route, and navigates it to a new one", async () => {
     const host = fake({ activeProject: "pomade", manifest: STRIP_MANIFEST });
     const changes: string[] = [];
     host.onAppTab(({ change, tab }) => changes.push(`${change} ${tab.tabId} ${tab.route}`));
@@ -668,7 +668,7 @@ describe("the app's own tabs (tabs.openApp)", () => {
     expect(got[0]).toMatchObject({ type: "welcome", surface: "tab", icon: "board", route: "board" });
   });
 
-  it("openAppTab: the user opens the app's tab from the new-tab menu or a strip icon, as tabs.openApp does", () => {
+  it("openAppTab: the user opens the app from the new-tab menu, at a page or by a strip icon", () => {
     const host = fake({ activeProject: "pomade", manifest: STRIP_MANIFEST });
     expect(host.openAppTab()).toEqual({ tabId: "app-tab-1", projectId: "pomade", route: "" });
     expect(host.openAppTab({ route: "today" })).toEqual({ tabId: "app-tab-1", projectId: "pomade", route: "today" });
@@ -693,6 +693,155 @@ describe("the app's own tabs (tabs.openApp)", () => {
   });
 });
 
+describe("which of several tabs a route goes to (tabs.openApp without a key)", () => {
+  const MANIFEST = {
+    ...STRIP_MANIFEST,
+    tabKinds: { page: { title: "Page" } },
+    tabViews: [
+      { id: "week", title: "Week", route: "week" },
+      { id: "plan", title: "Plan", route: "plan", tab: { key: "plan", kind: "page" } },
+      { id: "log", title: "Log", route: "log", tab: { key: "log" } },
+    ],
+  };
+
+  /** A host with the main tabs `m1` at "today" and `m2` at "month", `m2` in front; an opener with no tab of its own. */
+  function several() {
+    const host = fake({ activeProject: "pomade", manifest: MANIFEST });
+    const open = (route: string): string => {
+      const { tabId } = host.openAppTab();
+      host.attach(() => undefined, { tabId }).navigate(route);
+      return tabId;
+    };
+    const m1 = open("today");
+    const m2 = open("month");
+    const opener = raw(host);
+    opener.hello();
+    host.appTabChanges.length = 0;
+    const changes = () => host.appTabChanges.map((c) => `${c.change} ${c.tab.tabId}`);
+    const routes = () => Object.fromEntries(host.appTabs.map((t) => [t.tabId, t.route]));
+    return { host, m1, m2, changes, routes, openApp: (params: unknown) => opener.call("tabs.openApp", params) };
+  }
+
+  /** A frame of the app tab `tabId` that calls `tabs.openApp`. */
+  function callFrom(host: FakeHost, tabId: string, params: unknown) {
+    const frame = host.attach(() => undefined, { tabId });
+    frame.receive({ channel: "pomade", type: "hello", hostApi: 0 });
+    frame.receive({ channel: "pomade", type: "call", id: "1", method: "tabs.openApp", params });
+  }
+
+  it("the new-tab menu opens a new main tab every time", () => {
+    const { host, m1, m2, routes } = several();
+    const third = host.openAppTab();
+    expect(third.route).toBe("");
+    expect(routes()).toEqual({ [m1]: "today", [m2]: "month", [third.tabId]: "" });
+    expect(host.appTabInFront?.tabId).toBe(third.tabId);
+  });
+
+  it("a tab that shows the route comes in front as it is", () => {
+    const { m1, m2, openApp, changes, routes } = several();
+    openApp({ route: "today" });
+    expect(changes()).toEqual([`focus ${m1}`]);
+    expect(routes()).toEqual({ [m1]: "today", [m2]: "month" });
+  });
+
+  it("of several that show it, the one used last", () => {
+    const { host, m1, m2, openApp } = several();
+    host.attach(() => undefined, { tabId: m2 }).navigate("today");
+    openApp({ route: "today" });
+    expect(host.appTabInFront?.tabId).toBe(m2);
+    host.focusAppTab(m1);
+    openApp({ key: "k" });
+    openApp({ route: "today" });
+    expect(host.appTabInFront?.tabId).toBe(m1);
+  });
+
+  it("a keyed tab that shows it counts too, also before the route's icon", () => {
+    const { host, openApp } = several();
+    openApp({ key: "a", route: "output/a" });
+    openApp({ key: "b", route: "board" });
+    const [, , a, b] = host.appTabs;
+    openApp({ route: "output/a" });
+    expect(host.appTabInFront?.tabId).toBe(a?.tabId);
+    openApp({ route: "board" });
+    expect(host.appTabInFront?.tabId).toBe(b?.tabId);
+    expect(host.appTabs).toHaveLength(4);
+  });
+
+  it("else the main tab used last is navigated, never a keyed one", () => {
+    const { host, m1, m2, openApp, routes } = several();
+    host.focusAppTab(m1);
+    openApp({ key: "k", route: "output/k" });
+    openApp({ route: "week" });
+    expect(routes()).toEqual({ [m1]: "week", [m2]: "month", "app-tab-3": "output/k" });
+    expect(host.appTabInFront?.tabId).toBe(m1);
+  });
+
+  it("the calling frame's own tab goes before the main tab used last, when it is a main one", () => {
+    const { host, m1, m2, openApp, routes } = several();
+    callFrom(host, m1, { route: "week" });
+    expect(routes()).toEqual({ [m1]: "week", [m2]: "month" });
+    openApp({ key: "k", route: "output/k" });
+    callFrom(host, "app-tab-3", { route: "year" });
+    expect(routes()).toEqual({ [m1]: "year", [m2]: "month", "app-tab-3": "output/k" });
+  });
+
+  it("a tab opened in the background was not used", () => {
+    const { host, m1, m2, openApp, routes } = several();
+    host.focusAppTab(m1);
+    openApp({ route: "month", background: true });
+    openApp({ route: "week" });
+    expect(routes()).toEqual({ [m1]: "week", [m2]: "month" });
+  });
+
+  it("a view with a tab of its own: that keyed tab opens, of its kind, and no main tab moves", () => {
+    const { host, m1, m2, openApp, routes } = several();
+    openApp({ route: "plan" });
+    expect(host.appTabs[2]).toEqual({ tabId: "app-tab-3", projectId: "pomade", route: "plan", key: "plan", kind: "page", title: "Page" });
+    expect(routes()).toEqual({ [m1]: "today", [m2]: "month", "app-tab-3": "plan" });
+    callFrom(host, m1, { route: "plan" });
+    expect(host.appTabs).toHaveLength(3);
+    expect(host.appTabInFront?.tabId).toBe("app-tab-3");
+  });
+
+  it("its own tab is navigated back to the view; a main tab that shows the view goes first", () => {
+    const { host, m1, openApp, changes } = several();
+    openApp({ route: "plan" });
+    host.attach(() => undefined, { tabId: "app-tab-3" }).navigate("plan/7");
+    host.appTabChanges.length = 0;
+    openApp({ route: "plan" });
+    expect(changes()).toEqual(["route app-tab-3", "focus app-tab-3"]);
+    host.attach(() => undefined, { tabId: "app-tab-3" }).navigate("plan/7");
+    host.attach(() => undefined, { tabId: m1 }).navigate("plan");
+    openApp({ route: "plan" });
+    expect(host.appTabInFront?.tabId).toBe(m1);
+  });
+
+  it("a view's own tab goes before the icon of the same route; the icon still opens its own", () => {
+    const { host, openApp } = several();
+    openApp({ route: "log" });
+    expect(host.appTabInFront).toMatchObject({ key: "log" });
+    expect(host.openAppTab({ icon: "log" })).toMatchObject({ icon: "log", route: "log" });
+  });
+
+  it("one own tab per project, in the background as in front", () => {
+    const { host, m2, openApp } = several();
+    openApp({ route: "plan", background: true });
+    expect(host.appTabInFront?.tabId).toBe(m2);
+    openApp({ route: "plan", projectId: "kit" });
+    expect(host.appTabs.filter((t) => t.key === "plan").map((t) => t.projectId)).toEqual(["pomade", "kit"]);
+  });
+
+  it("closing the tab in front brings back the one used before it", () => {
+    const { host, m1, m2, openApp } = several();
+    host.focusAppTab(m1);
+    openApp({ key: "k" });
+    host.closeAppTab("app-tab-3");
+    expect(host.appTabInFront?.tabId).toBe(m1);
+    host.closeAppTab(m1);
+    expect(host.appTabInFront?.tabId).toBe(m2);
+  });
+});
+
 describe("keyed tabs (tabs.openApp key, tabs.setTitle, tabs.close)", () => {
   const KEYED_MANIFEST = { ...STRIP_MANIFEST, tabKinds: { output: { title: "Output", icon: "output.svg" } } };
 
@@ -704,7 +853,7 @@ describe("keyed tabs (tabs.openApp key, tabs.setTitle, tabs.close)", () => {
     await app.tabs.openApp({ key: "c", route: "today" });
     await app.tabs.openApp({ key: "a", route: "output/a2", title: "Scraper · done" });
     await app.tabs.openApp({ key: "a", route: "output/a", projectId: "kit" });
-    // The icon-less tab is not a keyed tab.
+    // In that project no tab shows the route: a main tab opens, no keyed one is taken.
     await app.tabs.openApp({ route: "today" });
     expect(host.appTabs).toEqual([
       { tabId: "app-tab-1", projectId: "pomade", route: "output/a2", key: "a", kind: "output", title: "Scraper · done" },
@@ -840,7 +989,7 @@ describe("tabs.setRoute", () => {
     return { call, routes };
   }
 
-  it("records the icon-less tab's route with no route.changed back; openApp to the old route navigates again; host.info answers it", () => {
+  it("records a main tab's route with no route.changed back; openApp to the old route navigates again; host.info answers it", () => {
     const host = fake({ manifest: STRIP_MANIFEST });
     const opener = raw(host);
     opener.hello();

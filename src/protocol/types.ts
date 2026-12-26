@@ -116,8 +116,17 @@ export interface FrameTarget {
   screen?: string;
 }
 
+/** The tab of its own a view has (manifest `tabViews[].tab`): the app's keyed tab `key`, as
+ *  `tabs.openApp({ key, kind, route })` opens it. */
+export interface AppOwnTab {
+  /** `APP_TAB_KEY_RE`; one view per key. */
+  key: string;
+  /** A manifest `tabKinds` id: the tab's icon and default title. */
+  kind?: string;
+}
+
 /** One tab view (manifest `tabViews[]`, HOST-API §1): a view of the app that the tab its strip icon
- *  opens may show in place of the default view. */
+ *  opens, or a quick action, may show in place of the default view. */
 export interface AppTabView {
   /** `STRIP_ICON_ID_RE`, unique within the app. */
   id: string;
@@ -125,6 +134,9 @@ export interface AppTabView {
   title: string;
   /** The route the tab renders; `""` = the app's default view, which this view then names. */
   route: string;
+  /** The view has a tab of its own: with no tab at `route` open, the view opens in that keyed tab
+   *  (`ownTabForRoute`). Absent = in one of the app's main tabs. */
+  tab?: AppOwnTab;
 }
 
 /** One app tab kind (manifest `tabKinds`, HOST-API §1): the default title and the icon of the
@@ -196,6 +208,51 @@ export interface AppShortcut {
    *  rounded and clamped by Pomade); absent = 220. */
   height?: number;
 }
+
+/** What an app's quick action does when clicked: open the app's overlay frame at a route, or have
+ *  Pomade call a method of the app's `api`. */
+export type QuickActionAction = "overlay" | "run";
+
+export const QUICK_ACTION_ACTIONS: readonly QuickActionAction[] = ["overlay", "run"];
+
+/** The one thing the user sets for a quick action in Settings (manifest `quickActions[].detail`). */
+export interface AppQuickActionDetail {
+  /** What is chosen, for people: "Job". Trimmed, non-empty. */
+  title: string;
+  /** The method of the app's `api` that answers the choices (`checkQuickActionChoices`); called with `{}`. */
+  choices: string;
+}
+
+interface AppQuickActionBase {
+  /** `STRIP_ICON_ID_RE`, unique among the app's quick actions. */
+  id: string;
+  /** What it does, for people: "Create a quick note". Trimmed, non-empty. */
+  title: string;
+  /** An `.svg` inside the build folder; falls back to the app's icon. */
+  icon?: string;
+  /** Absent = the action asks for nothing. */
+  detail?: AppQuickActionDetail;
+}
+
+/** A quick action that opens the app's overlay frame, a small form. */
+export interface AppOverlayQuickAction extends AppQuickActionBase {
+  action: "overlay";
+  /** The route the overlay renders; with a detail chosen, as `quickActionRoute` gives it. */
+  route: string;
+  /** The frame's height in px when it opens, as `OpenOverlayParams.height`; absent = 220. */
+  height?: number;
+}
+
+/** A quick action that runs at once: Pomade calls the method with `QuickActionRunParams`. */
+export interface AppRunQuickAction extends AppQuickActionBase {
+  action: "run";
+  /** A method of the app's `api`; its answer is read by `checkQuickActionRun`. */
+  method: string;
+}
+
+/** One quick action an app offers (manifest `quickActions[]`, HOST-API §1): the user adds it to the icon
+ *  strip in Settings. */
+export type AppQuickAction = AppOverlayQuickAction | AppRunQuickAction;
 
 /** `ProjectRef.id` of the Workspace scope (Pomade's pseudo-project). */
 export const WORKSPACE_PROJECT_ID = "__workspace__";
@@ -684,7 +741,8 @@ export interface StateSetParams {
   value: JsonValue;
 }
 
-/** `tabs.openApp` — open or focus the calling app's tab at a route. */
+/** `tabs.openApp` — open or focus the calling app's tab at a route. Without `key`: the tab that shows the route,
+ *  else the route's own tab (a view's `tab`, a strip icon's), else a main tab, opened when there is none. */
 export interface OpenAppParams {
   /** What the tab renders; default "" (the app's default view). */
   route?: string;
@@ -693,7 +751,7 @@ export interface OpenAppParams {
    *  overlay's is the active project; a backend's, a command's and a screen frame's the Workspace scope. */
   projectId?: string;
   /** A keyed tab: one per (app, key, project), opened right of the active tab or focused (`APP_TAB_KEY_RE`).
-   *  Without it the call opens the icon-less tab or an icon's tab. */
+   *  Without it the route decides which tab it is. */
   key?: string;
   /** The keyed tab's title exactly as given (trimmed, non-empty); needs `key`. Default: the kind's title, else the app's name. */
   title?: string;

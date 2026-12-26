@@ -14,6 +14,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { connectSocket } from "../src/node/index.js";
 import { createFakeHost, type FakeHost } from "../src/fake-host/index.js";
+import { checkQuickActionChoices, checkQuickActionRun, quickActionRunParams } from "../src/protocol/index.js";
 import { serveFakeHost, serveFrameRelay, type FakeSocket, type FrameRelay } from "../src/fake-host/node/index.js";
 import manifest from "../examples/hello/public/manifest.json" with { type: "json" };
 import { APP_ORIGIN } from "./ports.js";
@@ -161,6 +162,36 @@ test("the app's own tab: opened from the UI, focused again, and moved to a new r
   expect(world.fake.appTabs.map((t) => t.projectId)).toEqual(["alpha", "__workspace__"]);
   await expect(frame(page, "tab-app-tab-2").getByTestId("route")).toHaveText("Route: today");
   host.close();
+});
+
+test("quick actions: Pomade reads the choices and runs the action; the backend answers with the message, or why not", async () => {
+  startBackend();
+  await expect.poll(() => world.fake.callApi("greetings").then(checkQuickActionChoices, () => null)).toEqual({
+    ok: true,
+    choices: [
+      { value: "hello", label: "Hello" },
+      { value: "good-morning", label: "Good morning" },
+    ],
+  });
+  const answer = await world.fake.callApi("greet", quickActionRunParams("beta", "good-morning"));
+  expect(checkQuickActionRun(answer)).toEqual({ ok: true, answer: { message: "Good morning, Beta" } });
+  expect(world.fake.published).toEqual([{ name: "greeted", payload: { from: "backend", greeting: "good-morning" } }]);
+  await expect(world.fake.callApi("greet", quickActionRunParams("beta", "ahoy"))).rejects.toThrow("This greeting is gone. Choose another in Settings.");
+});
+
+test("the About view opens in its own tab, beside the main one", async ({ page }) => {
+  await frame(page, "panel").getByTestId("open-tab").click();
+  world.fake.openAppTab({ route: "about" });
+  await expect.poll(() => world.fake.appTabs).toEqual([
+    { tabId: "app-tab-1", projectId: "alpha", route: "roadmap" },
+    { tabId: "app-tab-2", projectId: "alpha", route: "about", key: "about", kind: "about", title: "About Hello" },
+  ]);
+  const about = frame(page, "tab-app-tab-2");
+  await expect(about.getByTestId("about")).toBeVisible();
+  await expect(about.getByTestId("keyed")).toBeHidden();
+  await page.screenshot({ path: process.env.KIT_SCREENSHOT_DIR ? join(process.env.KIT_SCREENSHOT_DIR, "T-435-about-own-tab.png") : test.info().outputPath("about-own-tab.png") });
+  await frame(page, "panel").getByTestId("open-tab").click();
+  await expect.poll(() => world.fake.appTabInFront?.tabId).toBe("app-tab-1");
 });
 
 test("keyed output tabs: one per run, retitled and closed from inside the tab", async ({ page }) => {

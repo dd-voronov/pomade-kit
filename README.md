@@ -22,7 +22,7 @@ tags (`vX.Y.Z`); pin one. A breaking change is a major version.
 
 | Import | What | Runs in |
 |---|---|---|
-| `pomade-kit/protocol` | Host API v0 in code: messages, `ProjectRef`, `FileEntry`, `FileChange`, error codes, `Manifest` + `parseManifest`, strip icons (`StripIcon`, `resolveFrameTarget`), app tabs (`AppTabKind`, `APP_TAB_KEY_RE`, `checkOpenAppParams`, `checkTabTitle`), shortcuts (`AppShortcut`, `parseChord`, `formatChord`, `chordMatches`), app state rules, the event bus (`PLATFORM_EVENTS`, event name and payload rules, `parseManifestEvents`, the `EventBus` both hosts run), `HOST_API_VERSION`, message guards, workspace path rules, `readFrontmatter` | browser and Node |
+| `pomade-kit/protocol` | Host API v0 in code: messages, `ProjectRef`, `FileEntry`, `FileChange`, error codes, `Manifest` + `parseManifest`, strip icons (`StripIcon`, `resolveFrameTarget`), app tabs (`AppTabKind`, `AppTabView`, `ownTabForRoute`, `APP_TAB_KEY_RE`, `checkOpenAppParams`, `checkTabTitle`), shortcuts (`AppShortcut`, `parseChord`, `formatChord`, `chordMatches`), quick actions (`AppQuickAction`, `checkQuickActionChoices`, `checkQuickActionRun`, `quickActionRunParams`, `quickActionRoute`, `quickActionDetail`), app state rules, the event bus (`PLATFORM_EVENTS`, event name and payload rules, `parseManifestEvents`, the `EventBus` both hosts run), `HOST_API_VERSION`, message guards, workspace path rules, `readFrontmatter` | browser and Node |
 | `pomade-kit/sdk` | `connect()` and the typed client | browser (any `Transport` elsewhere) |
 | `pomade-kit/fake-host` | the Host API in memory, for standalone runs and tests | browser and Node |
 | `pomade-kit/fake-host/node` | the fake host's socket side: an app's backend and commands connect to it as to Pomade (`serveFakeHost`); the frame relay: a page hosting the app's frames against it (`serveFrameRelay`) | Node |
@@ -115,9 +115,12 @@ else if (result.status === "rejected") {
   (default `""`) in `projectId` (a `ProjectRef.id`, the Workspace scope included; an unknown id is
   `not-found`), and brings the user there. Without `projectId` a tab frame's call acts in its own tab's
   project, also while another project is in front, and that one stays in front; a panel's or an overlay's
-  acts in the active project; a backend's, a command's and a screen frame's in the Workspace scope. A route equal to a strip
-  icon's `route` (an icon with action `tab` or `both`) is that icon's tab; any other route is the
-  app's one icon-less tab, navigated to the route. A frame already showing that tab gets
+  acts in the active project; a backend's, a command's and a screen frame's in the Workspace scope. Which tab
+  it is, in this order: a tab that shows the route already, of several the one used last; the own tab of the
+  view at that route (manifest `tabViews[].tab`); the tab of the strip icon at that route (an icon with action
+  `tab` or `both`); a **main tab** — one with neither icon nor key, of which a project holds any number —
+  navigated to the route: the calling frame's own, else the one used last; else a new main tab. A frame
+  showing a tab that is navigated gets
   `route.changed` (`host.onRouteChange`); `host.welcome.route` stays the route the frame opened
   with, `host.info()` answers the current one. A `route.changed` that arrives before the app
   subscribed (a tab restored while the app still mounts) is not lost: the client keeps the latest
@@ -131,7 +134,8 @@ else if (result.status === "rejected") {
   app's name. `kind` names one of the manifest's `tabKinds` (`{ "output": { "title": "Output",
   "icon": "output.svg" } }`): the tab shows its icon (else the app's). `title` or `kind` without
   `key`, a bad key, a blank title or an undeclared kind is `invalid-params`. Without `key`, `openApp`
-  is as above — a notice's `openApp` action and an app shortcut never open a keyed tab.
+  is as above, and so are a notice's `openApp` action and an app shortcut: they reach a keyed tab only when it
+  shows the route or is the own tab of the view there.
 - **In the background** — `openApp({ …, background: true })` opens or updates the tab, keyed or not, without
   coming in front: the active tab and the active project stay. An older Pomade does not know it and opens the
   tab in front.
@@ -160,7 +164,7 @@ else if (result.status === "rejected") {
   what only matters while someone looks: streaming, polling, marking read. `visible` is
   absent for a backend and a command, and from an older Pomade.
 - `host.tabs.setRoute(route)` tells Pomade the route the frame's own tab is at after the app navigated
-  by itself (a card closed): Pomade records it for that tab — icon-less, keyed or an icon's — and
+  by itself (a card closed): Pomade records it for that tab — a main one, keyed or an icon's — and
   sends no `route.changed` back. From then on `host.info()`, a reload and a restart use it, and a
   later `openApp`, notice or app shortcut to any other route navigates the tab (`route.changed`) —
   the route Pomade last sent included. An icon's tab clicked from its strip icon is only focused: it
@@ -1012,7 +1016,7 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.openedLinks` | — (every `tabs.openLink`, in order: `{ url, place, projectId }` — the address normalized (`checkWebLink`), `place` the `webLinksOpenIn` option it followed, the target project; `place: "pomade"` switches the active project like Pomade, `"default-browser"` moves nothing) |
 | `fake.reveals` | — (every `files.reveal`, in order: `{ projectId, path }` — the project whose Files panel shows the path, the Workspace scope's when the path lies outside the target project's folder; the call switches the active project like Pomade) |
 | `fake.gitReveals` | — (every `git.reveal`, in order: `{ projectId, path }` — the project whose Git panel shows the repo, the Workspace scope's when the repo is outside the target project's scope, and `path` as passed; the call switches the active project like Pomade) |
-| `fake.openAppTab({ projectId?, icon?, route? })` | `project.changed` when the project changes (the user opens the app's tab from the new-tab menu, or a strip icon whose action opens a tab; an open one is focused — the icon-less one navigated to `route`; returns the tab) |
+| `fake.openAppTab({ projectId?, icon?, route? })` | `project.changed` when the project changes (the user opens the app: with neither `icon` nor `route` from the new-tab menu, a new main tab at the default view every time; with `icon` by a strip icon whose action opens a tab, that icon's tab, only focused when open; with `route` at a page — a quick action, a notice, a shortcut — the tab `tabs.openApp({ route })` goes to; returns the tab) |
 | `fake.appTabs` · `fake.appTabChanges` · `fake.onAppTab(listener)` | — (the app's own tabs as Pomade's tab strip keeps them, below: the open tabs `{ tabId, projectId, icon?, route, key?, kind?, title?, renamed?, state?, unread?, quiet? }`, every `{ change: "open" \| "focus" \| "route" \| "title" \| "update" \| "close", tab }` in order, and a listener for each as it happens; returns its unsubscribe) |
 | `fake.focusAppTab(tabId)` · `fake.appTabInFront` | — (the user picks one of the app's tabs: it comes in front with its project, and is read · the app's tab in front: the active one of the active project with no screen over it, else `null`. It decides `unread` and the `visible` of the tab's frames, attached or not. The fake host knows the app's own tabs only: a file or terminal opened leaves the app's tab in front) |
 | `fake.renameAppTab(tabId, title)` · `fake.closeAppTab(tabId)` | — (the user renames one of the app's tabs — `tabs.setTitle` and `openApp`'s `title` then leave it — or closes it: it leaves `fake.appTabs`, and the frames showing it get `onClose`) |
@@ -1026,12 +1030,12 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.groupRowCounts` | — (the numbers the app set with `groupRow.setCount`, by top-level group id; a cleared group is absent) |
 | `fake.browsers` | `browsers.*` (the user and the pages behind the app's browsers: "Browser pages for an app's agents" below) |
 
-**The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab`)
-opens or focuses the app's tab as Pomade does: a route that a strip icon's tab renders (an icon with
-action `tab` or `both` whose `route` equals it) is that icon's tab — one per icon per project, navigated
-back to that route only when `tabs.setRoute` moved it (a strip icon click, `fake.openAppTab({ icon })`,
-only focuses it); any other route is the app's one icon-less tab per project, opened at that route or
-navigated to it (`route` change, then `focus`). With `key`, it is that keyed tab — one per key per
+**The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab({ route })`)
+opens or focuses the app's tab as Pomade does, by the order "Connect to Pomade" gives: the tab that shows the route, used last;
+the view's own keyed tab; the strip icon's tab, one per icon per project; the calling frame's main tab; the
+main tab used last; a new main tab. An open tab is navigated when it is elsewhere (`route` change, then `focus`);
+a strip icon click (`fake.openAppTab({ icon })`) only focuses. Used last = in front of its project last. For
+several main tabs, open them as the user does: `fake.openAppTab()` per tab. With `key`, it is that keyed tab — one per key per
 project, opened at `route` with its title (`title`, else its kind's, else the app's name), or
 navigated (`route`), retitled (`title`) and focused. The project becomes active. `tabs.setRoute`,
 `tabs.setTitle` and `tabs.close` from a frame attached with `{ tabId }` record that tab's route
@@ -1215,6 +1219,60 @@ views, in this order, where the user chooses what an app's icon opens:
 `id` follows a strip icon's rule and is unique (a repeat is reported on the later view), `title` is
 non-empty (kept trimmed), `route` is a string; other keys inside a view are ignored. Errors name the
 field (`"tabViews[1].route"`). The parsed list is `r.manifest.tabViews` (`AppTabView[] | undefined`).
+
+A view may have **a tab of its own**, so opening it never takes over a tab the user has at another page:
+
+```jsonc
+{ "id": "board", "title": "Board", "route": "board", "tab": { "key": "board", "kind": "page" } }
+```
+
+With no tab at `route` open, the view opens in the app's keyed tab `key` (`APP_TAB_KEY_RE`; one view per key), of
+the tab kind `kind` when given (one of `tabKinds`): exactly `host.tabs.openApp({ key, kind, route })`. So the tab's
+title is the kind's, else the app's name. It holds for every way to the route — `openApp` without a `key`, a
+notice, a shortcut, a quick action. `ownTabForRoute(tabViews, route)` is the lookup both hosts use: the view's
+route must equal `route`.
+
+`quickActions` offers buttons for the user's own part of the icon strip. The user adds one in Pomade's Settings;
+a click acts in the project in front and never asks:
+
+```jsonc
+"api": ["jobs.list", "jobs.run"],
+"quickActions": [
+  { "id": "note", "title": "Create a quick note", "icon": "note.svg", "action": "overlay", "route": "note", "height": 228 },
+  { "id": "run-job", "title": "Run a job", "action": "run", "method": "jobs.run",
+    "detail": { "title": "Job", "choices": "jobs.list" } }
+]
+```
+
+- `id` follows a strip icon's rule, unique among the quick actions; `title` is non-empty (kept trimmed); `icon` is an
+  `.svg` in the build, default the app's icon.
+- `action` `"overlay"` opens the app's overlay at `route` (required, a string), `height` px high (as a shortcut's);
+  the form learns its project as any overlay does. `action` `"run"` has Pomade call `method`, one of `api`, with
+  `{ projectId }`. `method` on `overlay`, and `route` or `height` on `run`, are errors.
+- `detail` is the one thing the user sets in Settings, called `title` there. `choices`, one of `api`, is called with
+  `{}` and answers `[{ value, label }]`. The chosen `value` reaches a `run` method as `detail`, and an overlay
+  in its route: `quickActionDetail(host.welcome.route)`.
+- Errors name the field (`"quickActions[1].method"`). The parsed list is `r.manifest.quickActions`
+  (`AppQuickAction[] | undefined`).
+
+```ts
+await host.api.serve({
+  "jobs.list": async () => (await jobs()).map((j) => ({ value: j.id, label: j.name })),
+  "jobs.run": async (params) => {
+    const { projectId, detail } = params as unknown as QuickActionRunParams;
+    const job = await start(detail, projectId);        // throw an Error to say why not: its message is shown as given
+    return { message: `${job.name} started` };         // or {} : Pomade then says the button's name + " — done"
+  },
+});
+```
+
+The host's half: `quickActionRunParams(projectId, detail?)` and `quickActionRoute(route, detail?)` are what it sends;
+`checkQuickActionChoices(answer)` (`{ ok, choices }`) and `checkQuickActionRun(answer)` (`{ ok, answer }`) read the
+answers, or say in words what is wrong (`{ ok: false, message }`). Choices need a non-blank `value`, unique in the
+list, and a non-blank `label`; one bad entry refuses the list, an empty list is fine. A run may answer `{}`,
+`null` or `{ message }` with a non-blank message. In the fake host a test plays Pomade:
+`fake.callApi("jobs.run", quickActionRunParams("alpha", "backup"))`, and
+`mountApp(fake, { src, surface: "overlay", route: quickActionRoute("note", value) })` for a form.
 
 `shortcuts` declares the app's Pomade-wide shortcuts — they work from any tab, terminal and editor
 included, and from inside any app frame:
@@ -2941,7 +2999,7 @@ outside the repo and runs the backend, its keeper and the ticker from there.
 shows the project's git repos, and follows project, file and git events. On the bus it shows the
 last platform event it heard (Pomade ready, a project renamed or removed) and publishes `greeted` from a
 button that is enabled only while another app listens; "Notify me" posts a notice whose click opens
-its roadmap tab in the project the notice is about. "Open Scraper output" / "Open Deploy output" open keyed tabs of its `output` tab kind, which retitle and close themselves. "Quick note…" opens its Cmd+Shift+J overlay
+its roadmap tab in the project the notice is about. "Open Scraper output" / "Open Deploy output" open keyed tabs of its `output` tab kind, which retitle and close themselves. Its About view has a tab of its own (`tabViews[].tab`). It offers two quick actions: "Create a quick note" (the overlay below) and "Greet the project", which the backend runs with the greeting chosen in Settings (`greetings`, `greet`). "Quick note…" opens its Cmd+Shift+J overlay
 from the panel or tab (`overlay.open`); "New scratch file" / "Trash scratch files" make files in the
 project's `scratch/` folder and move them all to the Trash in one `files.delete`. Its always-on backend (`backend/`) keeps the app's keeper running with a
 demo ticker in it; "Open the ticker" opens that session in an attached tab, and the tab's Restart

@@ -6,20 +6,24 @@ import { parseManifestEvents, type ManifestEvents } from "./events.js";
 import { BROWSER_COMMAND_RE, type AppBrowsers } from "./browsers.js";
 import { PLATFORM_CLIENT_ID } from "./socket.js";
 import { API_METHOD_MAX_LENGTH, API_METHOD_RE } from "./broker.js";
-import { TAB_KIND_ID_RE } from "./app-tabs.js";
+import { APP_TAB_KEY_RE, TAB_KIND_ID_RE } from "./app-tabs.js";
 import { checkOverlayHeight } from "./overlay.js";
 import { SCREEN_ID_RE } from "./screen.js";
 import {
   CAPABILITIES,
+  QUICK_ACTION_ACTIONS,
   SHORTCUT_ACTIONS,
   STRIP_ACTIONS,
   type AppGroupRow,
+  type AppOwnTab,
+  type AppQuickAction,
   type AppScreen,
   type AppShortcut,
   type AppTabKind,
   type AppTabView,
   type Capability,
   type FrameTarget,
+  type QuickActionAction,
   type ShortcutAction,
   type StripAction,
   type StripIcon,
@@ -43,8 +47,8 @@ export interface Manifest {
   capabilities: Capability[];
   /** The app's left-strip icons, in manifest order; absent when the manifest declares none. */
   strip?: StripIcon[];
-  /** The views the tab of the app's strip icon may open, in the order Pomade offers them; one with route
-   *  `""` names the default view. Absent when the manifest declares none. */
+  /** The views the tab of the app's strip icon, or a quick action, may open, in the order Pomade offers them; one
+   *  with route `""` names the default view, one with `tab` has a tab of its own. Absent when the manifest declares none. */
   tabViews?: AppTabView[];
   /** The app's tab kinds (`tabs.openApp` `kind`), by id; absent when the manifest declares none. */
   tabKinds?: Record<string, AppTabKind>;
@@ -78,6 +82,8 @@ export interface Manifest {
   groupRow?: AppGroupRow;
   /** The app opens web pages for its agents (`browsers.*`); absent when the manifest does not say so. */
   browsers?: AppBrowsers;
+  /** The quick actions the app offers for the icon strip, in manifest order; absent when the manifest declares none. */
+  quickActions?: AppQuickAction[];
 }
 
 /** One command an app ships (manifest `commands[]`, HOST-API §1). */
@@ -170,6 +176,7 @@ const KNOWN_KEYS = new Set([
   "screens",
   "groupRow",
   "browsers",
+  "quickActions",
 ]);
 
 /** One invalid field. */
@@ -251,7 +258,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
     }
   }
   const strip = m.strip === undefined ? undefined : parseStrip(m.strip, errors);
-  const tabViews = m.tabViews === undefined ? undefined : parseTabViews(m.tabViews, errors);
+  const tabViews = m.tabViews === undefined ? undefined : parseTabViews(m.tabViews, m.tabKinds, errors);
   const tabKinds = m.tabKinds === undefined ? undefined : parseTabKinds(m.tabKinds, errors);
   const symlinks = m.symlinks === undefined ? undefined : parseSymlinkScopes(m.symlinks, errors);
   if (m.startOnLaunch !== undefined) {
@@ -272,6 +279,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   const screens = m.screens === undefined ? undefined : parseScreens(m.screens, errors);
   const groupRow = m.groupRow === undefined ? undefined : parseGroupRow(m.groupRow, screens, errors);
   const browsers = m.browsers === undefined ? undefined : parseBrowsers(m.browsers, errors);
+  const quickActions = m.quickActions === undefined ? undefined : parseQuickActions(m.quickActions, api ?? [], errors);
 
   if (errors.length > 0) return { ok: false, errors, ...errors[0]! };
 
@@ -300,6 +308,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   if (screens !== undefined) manifest.screens = screens;
   if (groupRow !== undefined) manifest.groupRow = groupRow;
   if (browsers !== undefined) manifest.browsers = browsers;
+  if (quickActions !== undefined) manifest.quickActions = quickActions;
   const unsupportedKeys = Object.keys(m).filter((k) => !KNOWN_KEYS.has(k));
   return { ok: true, manifest, unsupportedKeys };
 }
@@ -360,14 +369,16 @@ function parseStrip(raw: unknown, errors: ManifestError[]): StripIcon[] {
 }
 
 /** `tabViews` (HOST-API §1): an array of views. Errors name the view by index; keys a view carries
- *  beyond the known ones are ignored. A repeated id is reported on the later view. */
-function parseTabViews(raw: unknown, errors: ManifestError[]): AppTabView[] {
+ *  beyond the known ones are ignored. A repeated id, or a repeated key of an own tab, is reported on the
+ *  later view. `rawKinds`: the manifest's `tabKinds` as written, whose own errors are reported there. */
+function parseTabViews(raw: unknown, rawKinds: unknown, errors: ManifestError[]): AppTabView[] {
   if (!Array.isArray(raw)) {
     errors.push({ field: "tabViews", message: `"tabViews" must be an array of views ${received(raw)}` });
     return [];
   }
   const out: AppTabView[] = [];
   const seen = new Set<string>();
+  const keys = new Set<string>();
   (raw as unknown[]).forEach((item, i) => {
     const at = `tabViews[${i}]`;
     const fail = (key: string, rule: string, value: unknown): void => {
@@ -387,8 +398,97 @@ function parseTabViews(raw: unknown, errors: ManifestError[]): AppTabView[] {
     }
     if (typeof item.title !== "string" || item.title.trim() === "") fail("title", "must be a non-empty string", item.title);
     if (typeof item.route !== "string") fail("route", "must be a string", item.route);
+    const { tab } = item;
+    if (tab !== undefined && !isObject(tab)) {
+      fail("tab", "must be an object", tab);
+    } else if (tab !== undefined) {
+      if (typeof tab.key !== "string" || !APP_TAB_KEY_RE.test(tab.key)) {
+        fail("tab.key", `must match ${APP_TAB_KEY_RE.source}`, tab.key);
+      } else if (keys.has(tab.key)) {
+        errors.push({ field: `${at}.tab.key`, message: `"${at}.tab.key" repeats the key ${JSON.stringify(tab.key)} of another view` });
+      } else {
+        keys.add(tab.key);
+      }
+      if (tab.kind !== undefined && (typeof tab.kind !== "string" || !isObject(rawKinds) || !Object.hasOwn(rawKinds, tab.kind))) {
+        fail("tab.kind", 'must name one of "tabKinds"', tab.kind);
+      }
+    }
     if (errors.length > before) return;
-    out.push({ id: item.id as string, title: (item.title as string).trim(), route: item.route as string });
+    const view: AppTabView = { id: item.id as string, title: (item.title as string).trim(), route: item.route as string };
+    if (isObject(tab)) {
+      const own: AppOwnTab = { key: tab.key as string };
+      if (tab.kind !== undefined) own.kind = tab.kind as string;
+      view.tab = own;
+    }
+    out.push(view);
+  });
+  return out;
+}
+
+/** `quickActions` (HOST-API §1): an array of actions. Errors name the action by index; keys an action carries
+ *  beyond the known ones are ignored, but one of the other `action` is an error. A repeated id is reported on
+ *  the later action. `api`: the manifest's valid methods. */
+function parseQuickActions(raw: unknown, api: readonly string[], errors: ManifestError[]): AppQuickAction[] {
+  if (!Array.isArray(raw)) {
+    errors.push({ field: "quickActions", message: `"quickActions" must be an array of quick actions ${received(raw)}` });
+    return [];
+  }
+  const out: AppQuickAction[] = [];
+  const seen = new Set<string>();
+  (raw as unknown[]).forEach((item, i) => {
+    const at = `quickActions[${i}]`;
+    const fail = (key: string, rule: string, value: unknown): void => {
+      errors.push({ field: `${at}.${key}`, message: `"${at}.${key}" ${rule} ${received(value)}` });
+    };
+    const checkMethod = (key: string, value: unknown): void => {
+      if (typeof value !== "string" || !api.includes(value)) fail(key, 'must name a method of "api"', value);
+    };
+    if (!isObject(item)) {
+      errors.push({ field: at, message: `"${at}" must be an object ${received(item)}` });
+      return;
+    }
+    const before = errors.length;
+    const { id, title, icon, detail, action, route, height, method } = item;
+    if (typeof id !== "string" || !STRIP_ICON_ID_RE.test(id)) {
+      fail("id", `must match ${STRIP_ICON_ID_RE.source}`, id);
+    } else if (seen.has(id)) {
+      errors.push({ field: `${at}.id`, message: `"${at}.id" repeats the quick action id ${JSON.stringify(id)}` });
+    } else {
+      seen.add(id);
+    }
+    if (typeof title !== "string" || title.trim() === "") fail("title", "must be a non-empty string", title);
+    if (icon !== undefined && (typeof icon !== "string" || !isInnerPath(icon) || !icon.endsWith(".svg"))) {
+      fail("icon", "must be a relative path of an .svg inside the build folder", icon);
+    }
+    if (detail !== undefined && !isObject(detail)) {
+      fail("detail", "must be an object", detail);
+    } else if (detail !== undefined) {
+      if (typeof detail.title !== "string" || detail.title.trim() === "") fail("detail.title", "must be a non-empty string", detail.title);
+      checkMethod("detail.choices", detail.choices);
+    }
+    if (typeof action !== "string" || !QUICK_ACTION_ACTIONS.includes(action as QuickActionAction)) {
+      fail("action", `must be one of ${QUICK_ACTION_ACTIONS.join(", ")}`, action);
+    } else if (action === "overlay") {
+      if (typeof route !== "string") fail("route", "must be a string", route);
+      if (height !== undefined && checkOverlayHeight(height) !== null) fail("height", "must be a positive number", height);
+      if (method !== undefined) fail("method", 'is only for action "run"', method);
+    } else {
+      checkMethod("method", method);
+      if (route !== undefined) fail("route", 'is only for action "overlay"', route);
+      if (height !== undefined) fail("height", 'is only for action "overlay"', height);
+    }
+    if (errors.length > before) return;
+    const base = {
+      id: id as string,
+      title: (title as string).trim(),
+      ...(icon !== undefined ? { icon: icon as string } : {}),
+      ...(isObject(detail) ? { detail: { title: (detail.title as string).trim(), choices: detail.choices as string } } : {}),
+    };
+    out.push(
+      action === "overlay"
+        ? { ...base, action, route: route as string, ...(height !== undefined ? { height: height as number } : {}) }
+        : { ...base, action: "run", method: method as string },
+    );
   });
   return out;
 }

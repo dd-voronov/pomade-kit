@@ -18,6 +18,9 @@
 // key per project; opened again, focused); inside such a tab the app retitles it (`tabs.setTitle`) and
 // closes it (`tabs.close`). "Back to board" in a tab returns it to the default view and tells Pomade
 // (`tabs.setRoute`), so the roadmap notice or shortcut takes it to the roadmap again.
+// Its About view has a tab of its own (manifest `tabViews`, the keyed tab `about`). It offers two quick
+// actions for Pomade's icon strip: the quick note (the same overlay) and "Greet the project", which the
+// backend runs with the greeting chosen in Settings.
 // "Add to project scope" / "Remove from project scope" put the typed folder in the active project's
 // scope or take it out (app scope folders) and list the app's folders for the project.
 // "New scratch file" makes a file in the project's scratch/ folder; "Trash scratch files" moves
@@ -196,7 +199,7 @@ function useOutputTabs(host: HostClient): void {
     );
   }
   const { key, kind } = host.welcome;
-  if (key === undefined) return;
+  if (!key?.startsWith("output:")) return;
   el("keyed").hidden = false;
   el("tab-key").textContent = `Keyed tab ${key}${kind !== undefined ? ` · kind ${kind}` : ""}`;
   const run = key.replace(/^output:/, "");
@@ -242,6 +245,7 @@ function startApp(host: HostClient): void {
   useScopeFolders(host);
   const showRoute = (route: string): void => {
     el("route").textContent = `Route: ${route === "" ? "(default)" : route}`;
+    if (route === "about") el("about").hidden = false;
   };
   showRoute(host.welcome.route);
   host.onRouteChange(showRoute);
