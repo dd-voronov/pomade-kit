@@ -34,7 +34,8 @@ tags (`vX.Y.Z`); pin one. A breaking change is a major version.
 | `pomade-kit/cards/node` | the card files and threads on disk | Node |
 | `pomade-kit/cards/react` | the chart of a merge card's risk ratings, `RiskChart`. Needs React 18 or 19 (an optional peer dependency) | browser |
 | `pomade-kit/page-comments` | comments on the text of a rendered page: the script that reports a selection in a page or a frame and draws the marks (`pageCommentsScript`), and the host's side of talking to it (`readPageMessages`) | browser and Node; the script in a page |
-| `pomade-kit/node` | the Host API over Pomade's socket for backends and commands (`connectSocket`, `stayConnected`, `launchPomade`), `resolveWorkspace()`, `appStateDir()`; `postNotice()`, `withdrawNotice()` — a notice from a backend or command, and taking it back, with Pomade open or closed; the attach protocol's client (`connectKeeper`, `followSession`, `startKeeper`) | Node |
+| `pomade-kit/node` | the Host API over Pomade's socket for backends and commands (`connectSocket`, `stayConnected`, `launchPomade`), `resolveWorkspace()`, `appStateDir()`; `postNotice()`, `withdrawNotice()` — a notice from a backend or command, and taking it back, with Pomade open or closed; the attach protocol's client (`connectKeeper`, `followSession`, `startKeeper`, `endKeeper`) | Node |
+| `pomade-kit/agent-run` | an agent run in the app's keeper with no visible tab, from the app's backend: following the agent's turns (`createAgentTurns`, `turnTracker`), how the run ended (`agentEnd`, `answeredEnd`), the keychain check (`checkKeychain`), the agent's argv. Needs no `node-pty` | Node |
 | `pomade-kit/keeper` | the keeper: holds an app's terminal sessions so they outlive Pomade, and serves the attach protocol (`runKeeper`). Needs `node-pty` (a peer dependency) | Node |
 
 ## Connect to Pomade
@@ -1899,8 +1900,14 @@ pty.onExit(() => agent.dispose());
   title of the turn claude starts on its own. The footer is claude's live status of the work; the turn's
   closing line ("✻ Cooked for 4s · done 10:14 PM · 1 shell still running") is not read — it is
   transcript text written when the turn ends, later turns leave it above their own, and the
-  command menu covers it while a command is typed. Background sub-agents or other tasks counted
-  under another word are not read. codex: always `false`.
+  command menu covers it while a command is typed. Other tasks counted under another word are not
+  read. codex: always `false`.
+- **A lead that waits for background sub-agents is `working`,** though it has answered and its prompt
+  is empty: claude keeps its spinner title under "✻ Waiting for 1 background agent to finish", and
+  takes a further turn by itself when they report. Idle comes after its last answer.
+- **A scanner that starts from a snapshot** of a session it has not read from the start takes
+  `sawWorking: true` when the agent is known to have worked: codex's idle title reads as `idle` only
+  after a spinner, which the snapshot no longer shows.
 - **Exiting with background work going:** claude answers an exit command with its "Background
   work is running" dialog — `waiting` with prompt `background`; its rows list the work that
   would stop and the choices, which vary ("1. Exit and stop tasks · 2. Stay", or with "2. Move
@@ -1940,7 +1947,8 @@ pty.onExit(() => agent.dispose());
   claude 2.1.356 and codex-cli 0.153.2 interrupted with Esc while working, at a permission or
   question prompt, with a queued message, a draft, and (claude) a message not yet answered that
   comes back into the input box (`*-interrupt-*`), of claude 2.1.356 typed into an interactive zsh resting
-  with a background shell until its pty is killed (`claude-background-close`), and
+  with a background shell until its pty is killed (`claude-background-close`), of claude 2.1.358
+  leading a background sub-agent to its last answer (`claude-subagent-background`), and
   Runner's pty log of claude's consent screen (`src/scanners/fixtures/`, provenance in each
   file), replay in the unit suite with their recorded timing (`claude-background-exit`'s,
   `claude-question-form`'s and `claude-bypass-consent`'s are reconstructed, as their provenance
@@ -2967,6 +2975,134 @@ its own channel (Pomade publishes `attachedTab.action` to the owner), never over
 - **One per socket:** a keeper refuses a socket another keeper serves; a stale socket file is replaced.
 - `node-pty` is a peer dependency of `pomade-kit/keeper` only. Its prebuilt `spawn-helper` sometimes
   loses its executable bit on install; the keeper restores it before the first spawn.
+
+### Run an agent in the keeper
+
+An app runs an agent with no visible tab: the agent works in a session of the app's keeper, the
+backend follows its turns, types the exit command when the turn is done, and reads how the run
+ended. `pomade-kit/agent-run` holds what that takes above the keeper.
+
+```ts
+import { connectKeeper, endKeeper, startKeeper } from "pomade-kit/node";
+import {
+  AGENT_EXIT_WAIT_MS, agentArgv, agentEnd, answeredEnd, checkKeychain, createAgentTurns, loginShell,
+} from "pomade-kit/agent-run";
+
+// 1. The keeper, and the owner's connection to it.
+await startKeeper({ entry, socketPath, app });
+const r = await connectKeeper({ socketPath, app, role: "owner", key });
+if (r.status !== "connected") throw new Error("no keeper");
+const k = r.keeper;
+
+// 2. A keeper can lose the macOS keychain while it runs; an agent started there finds no login. Such a
+//    keeper is ended and started afresh — once none of its sessions runs — and checked again.
+if ((await checkKeychain(k)).status === "unreachable") {
+  const ended = await endKeeper({ socketPath, app, key });      // then from step 1 again
+}
+
+// 3. The run: `line` is the Agents app's launch spec, `exit` its exit command ("/exit").
+const session = `run:${id}`;
+await k.watch();                                                // every session's end, as an event
+await k.spawn({ id: session, title, argv: agentArgv(loginShell(process.env), line), cwd, log });
+
+// 4. Follow it. `run` is the app's own record, saved at every change: it outlives the backend.
+const run = { worked: false, exitSent: false, backgroundAsked: false, worksOn: false };
+const turns = createAgentTurns({ socketPath, app, log: (text) => console.log(text) });
+let exitWait: NodeJS.Timeout | undefined;
+const waitForExit = () => {
+  clearTimeout(exitWait);
+  exitWait = setTimeout(() => void k.stop(session, { reason: "stopped" }), AGENT_EXIT_WAIT_MS);
+};
+const exitVoid = () => { clearTimeout(exitWait); run.exitSent = run.backgroundAsked = run.worksOn = false; save(run); };
+const follow = () => turns.watch(session, "claude", {
+  onWorking() { run.worked = true; save(run); },
+  onTurnDone() {                                                // save first, then type
+    run.exitSent = true; run.backgroundAsked = run.worksOn = false; save(run);
+    turns.type(session, exit);
+    waitForExit();
+  },
+  onWaiting(prompt, highlighted) { /* a prompt waits for the person; null: none does any more */ },
+  onPromptLines(lines) { /* the rows of that prompt, for the app's own page */ },
+  onBackground(going) { if (going) exitVoid(); },               // it stays for its background work
+  onBackgroundQuestion() {                                      // "Background work is running": decline
+    run.backgroundAsked = true; save(run);
+    turns.press(session, "\x1b");
+  },
+  onWorksAgain(by) {
+    if (by === "prompt") return exitVoid();                     // it did not take the command
+    clearTimeout(exitWait); run.worksOn = true; save(run);      // a slow exit, or a new turn: no stop
+  },
+}, { worked: run.worked });
+follow();
+
+// 5. How it ended.
+k.onEvent((e) => {
+  if (e.type !== "exit" || e.session !== session) return;
+  clearTimeout(exitWait);
+  turns.unwatch(session);
+  let end = agentEnd(e.exit, run, "QuizLab");                   // { state, reason }
+  end = answeredEnd(end, answer);                               // "answered" | "none" | "unknown", from the Agents app's sessions.lastMessage
+  void k.forget(session);
+});
+```
+
+- **After the backend restarts,** connect, `watch()`, and go through the runs the app has on record. A
+  session with an `exit` ended meanwhile: step 5. One that runs is followed again — with
+  `worked: true` when the agent was seen working, so a turn that ended while nobody followed it is
+  told as done at once; without it, an agent idle at its empty prompt has not started yet, and
+  nothing is told. One whose exit command was typed (`exitSent`, and not `worksOn`) is not followed:
+  start the exit wait again. No session in the list: `agentEnd(null, …)`.
+- **In a tab, when the person asks:** `host.tabs.openAttached({ session: { app, session } })`
+  ("Open tabs" above). The follower and the tab are two viewers of one session; what the person types
+  there goes to the agent.
+- **The turn is done** when the agent, having worked, is idle at its empty prompt with no background
+  work counted on its screen. A prompt is a wait, never an end; a lead that waits for background
+  sub-agents works. Background work that never ends — a server the agent left running — holds the
+  turn open: that is the app's time limit to end (`stop` with reason `time-limit`).
+- **The background-work question** is declined with Escape, and the exit command is void: `onBackground(true)`,
+  then the turn's end is told afresh. When the work ended just then, and the agent took a turn of its
+  own before it was seen idle, `onBackground(true)`, `onBackground(false)` and `onTurnDone()` come
+  together. An agent that rests after the question with no work counted is told as done again after
+  `EXIT_AGAIN_MS` (30 s), once its input box is empty.
+- **After the exit command** the agent has `AGENT_EXIT_WAIT_MS` (15 s) to end; past it the app stops the
+  session, and the run is done all the same. An agent that works on for `WORKS_AGAIN_MS` (3 s) may be
+  in a slow exit hook or in a new turn: `onWorksAgain("working")` — do not stop it; its exit is still
+  the command's, and a new turn's end is told by `onTurnDone()`. `onWorksAgain("prompt")`: it did not
+  take the command.
+- **An agent that never works** — a login, an onboarding step no rule of the scanner names — tells no wait. When
+  `onWorking` has not come within `NOT_STARTED_MS` (20 s) and no prompt waits, the run waits for the
+  person; `onPromptLines` has told the screen's rows.
+- **`agentEnd(exit, { exitSent, backgroundAsked }, app)`** gives `done`, `failed` with a reason in words, or
+  `stopped-by-you`:
+
+  | The session's exit | Before the exit command | After it |
+  |---|---|---|
+  | `exited` | failed: "the agent exited before its turn was done" | done |
+  | `stopped` | failed: "stopped by QuizLab" | done — with the background-work question still up, failed: "the agent still had background work when QuizLab ended it" |
+  | `stopped-by-you` | stopped-by-you | stopped-by-you |
+  | `crashed`, `time-limit`, `lost-in-keeper-crash`, `null` (no such session) | failed | failed |
+
+  `answeredEnd` turns a done run whose agent never answered (an API error ends a turn so) into a failed
+  one; `lastLinesEnd(end, exitLogBytes)` then says where in the run's log its screen at the turn's end
+  stops — the log's size when the exit command was typed.
+- **A provider that cannot take a session id** from the app: `lookupWindow(startedAt, now)` is the
+  window for the Agents app's `sessions.find`, `pickSession(found, startedAt)` the session that started
+  nearest.
+- **`checkKeychain(k, { command?, timeoutMs? })`** runs `security list-keychains` as a session
+  `check:keychain-<hex>` and forgets it; a `watch`ing connection sees it come and go. `reachable`,
+  `unreachable`, or `unknown` when the check could not run, which should hold nothing back. It never
+  throws. `processStartedAt(pid)` is for the log line about a keeper that failed. `command` is a
+  stand-in for tests.
+- **`endKeeper({ socketPath?, app?, key, graceMs? })`** (`pomade-kit/node`) sends SIGTERM to the process
+  that answers on the socket, SIGKILL after `graceMs` (5 s), and resolves once it is gone: `ended`,
+  `not-running` (no error), or `failed` with a reason — it does not take the key, does not answer, or
+  did not end. It works on a keeper of any earlier kit. Stop the running sessions first: one left
+  running loses its terminal but may run on until the next keeper starts, which ends it and reports it
+  `lost-in-keeper-crash`.
+
+`pomade-kit/agent-run` needs no `node-pty`; it loads the headless terminal of `pomade-kit/scanners`.
+`turnTracker` is its pure part, from the scanner's states to the handlers, for an app that reads the
+session's output itself.
 
 ### Ship a backend that uses the kit — bundle it
 

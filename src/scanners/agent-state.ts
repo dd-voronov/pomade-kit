@@ -11,7 +11,9 @@
 //
 //   claude   working — title starts with a spinner glyph ◐ ◓ ◑ ◒; the title's idle — it starts
 //            with ✳. Background work goes while the footer (the last non-blank row) counts it:
-//            "⏵⏵ bypass permissions on · 1 shell · ← for agents · ↓ to manage".
+//            "⏵⏵ bypass permissions on · 1 shell · ← for agents · ↓ to manage". While background
+//            sub-agents run, the lead waits for them ("✻ Waiting for 1 background agent to finish")
+//            under its spinner title: working, until its last answer.
 //            The empty prompt — the composer: a "❯" row with nothing typed in it, alone between
 //            two rules "────…"; its placeholder is faint, or gray (2.1.354), its first letter under
 //            claude's cursor, an inverse cell (2.1.355).
@@ -79,7 +81,7 @@
 // screen now, whatever the agent does (a working claude takes a message too), and does it hold a
 // draft. It reads the screen when asked, so it needs no title and holds nothing back.
 //
-// Probe evidence (claude 2.1.321, 2.1.331, 2.1.332, 2.1.354, 2.1.355 and 2.1.356, codex-cli 0.153.2, and a
+// Probe evidence (claude 2.1.321, 2.1.331, 2.1.332, 2.1.354, 2.1.355, 2.1.356 and 2.1.358, codex-cli 0.153.2, and a
 // pomade-runner pty log of the consent screen) is in ./fixtures — an interrupt with Esc among it
 // (`*-interrupt-*`); the provenance of each capture is recorded in the fixture itself.
 
@@ -134,6 +136,10 @@ export interface AgentStateScannerOptions {
   rows: number;
   /** How long idle must hold before it is reported. Default 500 ms. */
   idleAfterMs?: number;
+  /** The agent is known to have worked in this session — the scanner starts from a snapshot of its
+   *  screen, not from its first byte. codex's idle title reads as idle only once a spinner has been
+   *  seen; with `sawWorking` it does from the start. Default `false`. */
+  sawWorking?: boolean;
 }
 
 interface Dialog {
@@ -375,6 +381,7 @@ export class AgentStateScanner {
   ) {
     this.rules = RULES[options.agent];
     this.idleAfterMs = options.idleAfterMs ?? 500;
+    this.sawWorking = options.sawWorking ?? false;
     // `buffer` (the screen read below) is a proposed API in the headless build.
     this.term = new Terminal({ cols: options.cols, rows: options.rows, scrollback: 0, allowProposedApi: true });
     this.term.onTitleChange((title) => {

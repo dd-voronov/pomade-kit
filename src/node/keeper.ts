@@ -20,6 +20,7 @@ import {
   type SessionInfo,
   type SpawnSpec,
 } from "../protocol/index.js";
+import { processStamps } from "../keeper/proc.js";
 
 /** A keeper's refusal of a request. */
 export class KeeperError extends Error {
@@ -302,6 +303,83 @@ export async function startKeeper(options: StartKeeperOptions): Promise<StartKee
     await new Promise((r) => setTimeout(r, 50));
   }
   return { status: "failed", reason: `the keeper (pid ${pid ?? "?"}) did not answer in time` };
+}
+
+export interface EndKeeperOptions {
+  /** Default `POMADE_KEEPER_SOCKET`. */
+  socketPath?: string;
+  /** The keeper's app id. Default `POMADE_APP_ID`. */
+  app?: string;
+  /** The app's key: only a keeper that takes the caller as its owner is ended. */
+  key: string;
+  /** How long the keeper has to end after SIGTERM, and again after SIGKILL. Default 5000 ms. */
+  graceMs?: number;
+}
+
+export type EndKeeperResult =
+  | { status: "ended"; pid: number }
+  /** Nothing listens on the socket. */
+  | { status: "not-running" }
+  /** It runs, or may run, and was not ended: it refused the key, did not answer, or did not end. */
+  | { status: "failed"; reason: string };
+
+/** What connecting to a socket that no process listens on fails with. */
+const NOBODY_LISTENS: readonly string[] = ["ENOENT", "ECONNREFUSED"];
+
+/** Send `pid` a signal; whether it was there to take it. */
+function signal(pid: number, name: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(pid, name);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw err;
+  }
+}
+
+/** Wait until process `pid` is gone; whether it went within `ms`. */
+async function gone(pid: number, ms: number): Promise<boolean> {
+  const deadline = performance.now() + ms;
+  while (signal(pid, 0)) {
+    if (performance.now() > deadline) return false;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return true;
+}
+
+/**
+ * End the app's keeper: SIGTERM to the process that answers on its socket, SIGKILL when it is still
+ * there after `graceMs`; resolves once it is gone. Stop its running sessions first: one left running
+ * loses its terminal but may run on, until the next keeper ends it and reports it
+ * `lost-in-keeper-crash`. The pid is the keeper's own
+ * (`welcome`), so a keeper of any earlier kit is ended too; it is signalled only while it provably
+ * names that process: the keeper still answers after `ps` told when the pid's process started, and a
+ * SIGKILL goes only to a process with that start. Never throws.
+ */
+export async function endKeeper(options: EndKeeperOptions): Promise<EndKeeperResult> {
+  const failed = (reason: string): EndKeeperResult => ({ status: "failed", reason });
+  const { key, graceMs = 5000, socketPath = process.env[POMADE_ENV.keeperSocket], app = process.env[POMADE_ENV.appId] } = options;
+  if (!socketPath) return failed(`no socket — pass "socketPath" or set ${POMADE_ENV.keeperSocket}`);
+  if (!app) return failed(`no app id — pass "app" or set ${POMADE_ENV.appId}`);
+  const r = await connectKeeper({ socketPath, app, role: "owner", key });
+  if (r.status === "not-running") return NOBODY_LISTENS.includes(r.reason) ? { status: "not-running" } : failed(r.reason);
+  if (r.status === "rejected") return failed(r.message);
+  const { pid } = r.keeper.keeper;
+  try {
+    if (pid === process.pid) return failed("the keeper runs in this process");
+    const started = processStamps([pid]).get(pid)?.startSec;
+    if (started === undefined) return failed(`ps does not show the keeper's process (pid ${pid})`);
+    await r.keeper.list();
+    signal(pid, "SIGTERM");
+    if (await gone(pid, graceMs)) return { status: "ended", pid };
+    if (processStamps([pid]).get(pid)?.startSec !== started) return { status: "ended", pid };
+    signal(pid, "SIGKILL");
+    return (await gone(pid, graceMs)) ? { status: "ended", pid } : failed(`the keeper (pid ${pid}) did not end`);
+  } catch (err) {
+    return failed((err as Error).message);
+  } finally {
+    r.keeper.close();
+  }
 }
 
 /** Where a followed session stands. */

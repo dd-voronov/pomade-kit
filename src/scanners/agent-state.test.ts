@@ -261,6 +261,11 @@ REAL.push(...INTERRUPTS);
 // + Enter 6402; the pty is killed at 16000 (Pomade's close of the tab), and nothing more is read.
 REAL.push({ name: "claude-background-close", agent: "claude", timeline: ["1443 idle", "6428 working", "8239 idle:background"] });
 
+// A lead with a background sub-agent, claude 2.1.358. Input: Down 1835, Enter 2439 (trust), "/exit"
+// 65141 + Enter 65942. The sub-agent runs from 4638 to 27986; the lead has answered at 5287 and waits for
+// it at its empty prompt, its title still the spinner: working until its last answer, idle once.
+REAL.push({ name: "claude-subagent-background", agent: "claude", timeline: ["332 waiting:trust", "2445 unknown", "2563 working", "29154 idle", "66252 unknown"] });
+
 // input: Esc 4001 (the turn ends), Esc 7001 and 7301 at the empty prompt: the second opens codex's
 // transcript to edit a past message, a screen no rule names — read in pieces, a few ms later.
 const CODEX_ESC_TWICE_AT_PROMPT = ["275 working", "4512 idle", "7801 waiting:unknown"];
@@ -1472,6 +1477,18 @@ describe("AgentStateScanner — codex", () => {
 
   it("reads working from the braille spinner and idle from the plain title", async () => {
     expect(await run("codex", [CODEX_COMPOSER, title("repo"), spin("⠋"), spin("⠙"), title("repo")])).toEqual(["working", "idle"]);
+  });
+
+  it("known to have worked, the plain title is idle from the first snapshot on; not known to, it stays unknown", async () => {
+    const first = async (sawWorking: boolean): Promise<AgentState> => {
+      const scanner = new AgentStateScanner({ agent: "codex", cols: 80, rows: 24, sawWorking }, () => {});
+      scanner.push(CODEX_COMPOSER + title("repo"));
+      await vi.advanceTimersByTimeAsync(1000);
+      scanner.dispose();
+      return scanner.state;
+    };
+    expect(await first(true)).toEqual({ kind: "idle", background: false });
+    expect(await first(false)).toEqual({ kind: "unknown" });
   });
 
   it("stays unknown under a title without the spinner (a custom terminal_title)", async () => {

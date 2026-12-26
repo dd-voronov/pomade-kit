@@ -16,8 +16,11 @@ export { launchPomade, type LaunchOptions, type LaunchResult } from "./launch.js
 export {
   KeeperError,
   connectKeeper,
+  endKeeper,
   followSession,
   startKeeper,
+  type EndKeeperOptions,
+  type EndKeeperResult,
   type FollowHandlers,
   type FollowOptions,
   type FollowState,
