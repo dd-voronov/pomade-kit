@@ -1201,6 +1201,21 @@ is reported on the later icon), `title` is non-empty (kept trimmed), `action` is
 `both`, `route` defaults to `""`, `panelRoute` only with `both`; other keys inside an icon are
 ignored. `resolveFrameTarget(strip, surface, icon)` is the route rule `welcome` uses.
 
+`tabViews` names the views the tab of a strip icon may show. Pomade always offers the app's default view
+(route `""`): declare it only to give it its name, else Pomade calls it "Main tab". Pomade lists the
+views, in this order, where the user chooses what an app's icon opens:
+
+```jsonc
+"tabViews": [
+  { "id": "sessions", "title": "Sessions", "route": "" },
+  { "id": "roster", "title": "Roster", "route": "roster" }
+]
+```
+
+`id` follows a strip icon's rule and is unique (a repeat is reported on the later view), `title` is
+non-empty (kept trimmed), `route` is a string; other keys inside a view are ignored. Errors name the
+field (`"tabViews[1].route"`). The parsed list is `r.manifest.tabViews` (`AppTabView[] | undefined`).
+
 `shortcuts` declares the app's Pomade-wide shortcuts — they work from any tab, terminal and editor
 included, and from inside any app frame:
 

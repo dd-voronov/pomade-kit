@@ -17,6 +17,7 @@ import {
   type AppScreen,
   type AppShortcut,
   type AppTabKind,
+  type AppTabView,
   type Capability,
   type FrameTarget,
   type ShortcutAction,
@@ -42,6 +43,9 @@ export interface Manifest {
   capabilities: Capability[];
   /** The app's left-strip icons, in manifest order; absent when the manifest declares none. */
   strip?: StripIcon[];
+  /** The views the tab of the app's strip icon may open, in the order Pomade offers them; one with route
+   *  `""` names the default view. Absent when the manifest declares none. */
+  tabViews?: AppTabView[];
   /** The app's tab kinds (`tabs.openApp` `kind`), by id; absent when the manifest declares none. */
   tabKinds?: Record<string, AppTabKind>;
   /** Folder patterns where the app may create and remove symlinks (`files.symlink`): workspace-
@@ -151,6 +155,7 @@ const KNOWN_KEYS = new Set([
   "icon",
   "capabilities",
   "strip",
+  "tabViews",
   "tabKinds",
   "symlinks",
   "startOnLaunch",
@@ -246,6 +251,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
     }
   }
   const strip = m.strip === undefined ? undefined : parseStrip(m.strip, errors);
+  const tabViews = m.tabViews === undefined ? undefined : parseTabViews(m.tabViews, errors);
   const tabKinds = m.tabKinds === undefined ? undefined : parseTabKinds(m.tabKinds, errors);
   const symlinks = m.symlinks === undefined ? undefined : parseSymlinkScopes(m.symlinks, errors);
   if (m.startOnLaunch !== undefined) {
@@ -279,6 +285,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   if (m.entry !== undefined) manifest.entry = m.entry as string;
   if (m.icon !== undefined) manifest.icon = m.icon as string;
   if (strip !== undefined) manifest.strip = strip;
+  if (tabViews !== undefined) manifest.tabViews = tabViews;
   if (tabKinds !== undefined) manifest.tabKinds = tabKinds;
   if (symlinks !== undefined) manifest.symlinks = symlinks;
   if (m.startOnLaunch !== undefined) manifest.startOnLaunch = m.startOnLaunch as boolean;
@@ -348,6 +355,40 @@ function parseStrip(raw: unknown, errors: ManifestError[]): StripIcon[] {
     if (item.icon !== undefined) icon.icon = item.icon as string;
     if (item.panelRoute !== undefined) icon.panelRoute = item.panelRoute as string;
     out.push(icon);
+  });
+  return out;
+}
+
+/** `tabViews` (HOST-API §1): an array of views. Errors name the view by index; keys a view carries
+ *  beyond the known ones are ignored. A repeated id is reported on the later view. */
+function parseTabViews(raw: unknown, errors: ManifestError[]): AppTabView[] {
+  if (!Array.isArray(raw)) {
+    errors.push({ field: "tabViews", message: `"tabViews" must be an array of views ${received(raw)}` });
+    return [];
+  }
+  const out: AppTabView[] = [];
+  const seen = new Set<string>();
+  (raw as unknown[]).forEach((item, i) => {
+    const at = `tabViews[${i}]`;
+    const fail = (key: string, rule: string, value: unknown): void => {
+      errors.push({ field: `${at}.${key}`, message: `"${at}.${key}" ${rule} ${received(value)}` });
+    };
+    if (!isObject(item)) {
+      errors.push({ field: at, message: `"${at}" must be an object ${received(item)}` });
+      return;
+    }
+    const before = errors.length;
+    if (typeof item.id !== "string" || !STRIP_ICON_ID_RE.test(item.id)) {
+      fail("id", `must match ${STRIP_ICON_ID_RE.source}`, item.id);
+    } else if (seen.has(item.id)) {
+      errors.push({ field: `${at}.id`, message: `"${at}.id" repeats the view id ${JSON.stringify(item.id)}` });
+    } else {
+      seen.add(item.id);
+    }
+    if (typeof item.title !== "string" || item.title.trim() === "") fail("title", "must be a non-empty string", item.title);
+    if (typeof item.route !== "string") fail("route", "must be a string", item.route);
+    if (errors.length > before) return;
+    out.push({ id: item.id as string, title: (item.title as string).trim(), route: item.route as string });
   });
   return out;
 }

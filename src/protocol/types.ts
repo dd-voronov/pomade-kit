@@ -116,6 +116,17 @@ export interface FrameTarget {
   screen?: string;
 }
 
+/** One tab view (manifest `tabViews[]`, HOST-API §1): a view of the app that the tab its strip icon
+ *  opens may show in place of the default view. */
+export interface AppTabView {
+  /** `STRIP_ICON_ID_RE`, unique within the app. */
+  id: string;
+  /** The view's name in Pomade's Settings. Trimmed, non-empty. */
+  title: string;
+  /** The route the tab renders; `""` = the app's default view, which this view then names. */
+  route: string;
+}
+
 /** One app tab kind (manifest `tabKinds`, HOST-API §1): the default title and the icon of the
  *  keyed tabs opened with it. */
 export interface AppTabKind {

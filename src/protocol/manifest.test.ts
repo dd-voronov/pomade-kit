@@ -218,6 +218,75 @@ describe("parseManifest — strip", () => {
   });
 });
 
+describe("parseManifest — tabViews", () => {
+  const view = { id: "roster", title: "Roster", route: "roster" };
+  const errorsOf = (tabViews: unknown): string[] => errorFields(parseManifest({ ...valid, tabViews }));
+
+  it("absent: no tabViews on the manifest", () => {
+    const r = parseManifest(valid);
+    expect(r.ok && r.manifest).not.toHaveProperty("tabViews");
+  });
+
+  it("reads views in manifest order, trims titles, keeps routes as written, ignores unknown keys", () => {
+    const r = parseManifest({
+      ...valid,
+      tabViews: [
+        { id: "sessions", title: " Sessions ", route: "sessions", icon: "s.svg" },
+        { id: "roster", title: "Roster", route: "agents/all?sort=name" },
+        { id: "home", title: "Home", route: "" },
+      ],
+    });
+    expect(r.ok && r.manifest.tabViews).toEqual([
+      { id: "sessions", title: "Sessions", route: "sessions" },
+      { id: "roster", title: "Roster", route: "agents/all?sort=name" },
+      { id: "home", title: "Home", route: "" },
+    ]);
+  });
+
+  it("an empty array is kept, and tabViews is a known key", () => {
+    const r = parseManifest({ ...valid, tabViews: [] });
+    expect(r.ok && r.manifest.tabViews).toEqual([]);
+    expect(r.ok && r.unsupportedKeys).toEqual([]);
+  });
+
+  it("two views may share a title and a route", () => {
+    expect(parseManifest({ ...valid, tabViews: [view, { ...view, id: "again" }] }).ok).toBe(true);
+  });
+
+  it.each<[string, unknown, string[]]>([
+    ["not an array", { roster: view }, ["tabViews"]],
+    ["null", null, ["tabViews"]],
+    ["view not an object", ["roster"], ["tabViews[0]"]],
+    ["view an array", [[view]], ["tabViews[0]"]],
+    ["missing id", [{ title: "R", route: "r" }], ["tabViews[0].id"]],
+    ["id with a capital", [{ ...view, id: "Roster" }], ["tabViews[0].id"]],
+    ["id starting with a digit", [{ ...view, id: "1st" }], ["tabViews[0].id"]],
+    ["id of 33 characters", [{ ...view, id: "a".repeat(33) }], ["tabViews[0].id"]],
+    ["repeated id, on the later view", [view, view], ["tabViews[1].id"]],
+    ["missing title", [{ id: "r", route: "r" }], ["tabViews[0].title"]],
+    ["blank title", [{ ...view, title: " " }], ["tabViews[0].title"]],
+    ["missing route", [view, { id: "r", title: "R" }], ["tabViews[1].route"]],
+    ["route not a string", [view, { id: "r", title: "R", route: 1 }], ["tabViews[1].route"]],
+    ["every bad field of every view", [{}, view, 3], ["tabViews[0].id", "tabViews[0].title", "tabViews[0].route", "tabViews[2]"]],
+  ])("%s → the error names the field", (_label, tabViews, fields) => {
+    expect(errorsOf(tabViews)).toEqual(fields);
+  });
+
+  it("an id of 32 characters is the longest", () => {
+    expect(parseManifest({ ...valid, tabViews: [{ ...view, id: "a".repeat(32) }] }).ok).toBe(true);
+  });
+
+  it("the message names the field and the value received", () => {
+    const messages = (tabViews: unknown): string[] => {
+      const r = parseManifest({ ...valid, tabViews });
+      return r.ok ? [] : r.errors.map((e) => e.message);
+    };
+    expect(messages([view, { id: "r", title: "R", route: 4 }])).toEqual(['"tabViews[1].route" must be a string (got 4)']);
+    expect(messages([view, view])).toEqual(['"tabViews[1].id" repeats the view id "roster"']);
+    expect(messages(1)).toEqual(['"tabViews" must be an array of views (got 1)']);
+  });
+});
+
 describe("parseManifest — tabKinds", () => {
   it("absent: no tabKinds on the manifest", () => {
     const r = parseManifest(valid);
