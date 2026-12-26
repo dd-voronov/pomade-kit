@@ -46,7 +46,9 @@
 // a command and Enter) must never do it into a dialog, where the Enter picks the highlighted
 // option. Text typed into the prompt (by the person, or a consumer's own command on its way) keeps
 // an idle already reported, and a change of its background work under way; before one, the prompt
-// with text in it is a wait at `unknown` too.
+// with text in it is a wait at `unknown` too, marked `draft`: the turn is over and nothing is asked of
+// the person, yet a command typed now would go out with their text. A row that may as well be an
+// option of a dialog no rule names (codex: "› 1. …") is no draft.
 //
 // A dialog counts only while its footer is the last non-blank row on screen: that is where both
 // CLIs draw a live prompt, and it keeps transcript text that merely quotes a prompt (with the
@@ -101,11 +103,13 @@ export type AgentPrompt = "permission" | "trust" | "background" | "question" | "
  *  footer (prompt `unknown`: the screen's last `UNKNOWN_ROWS` rows, from its first non-blank one),
  *  right-trimmed, their common indent removed; `[]` while only the title says the agent waits
  *  (codex's "Action Required"). `waiting.highlighted` (prompts `question` and `consent`): the
- *  option the screen highlights — the one Enter picks — without its marker and number. */
+ *  option the screen highlights — the one Enter picks — without its marker and number.
+ *  `waiting.draft` (prompt `unknown`): no dialog but the agent's own prompt with unsent text in it — its
+ *  turn is over, as at `idle`, and a text typed now would join the one that stands there. */
 export type AgentState =
   | { kind: "working" }
   | { kind: "idle"; background: boolean }
-  | { kind: "waiting"; prompt: AgentPrompt; lines: string[]; highlighted?: string }
+  | { kind: "waiting"; prompt: AgentPrompt; lines: string[]; highlighted?: string; draft?: true }
   | { kind: "unknown" };
 
 /** How many of the screen's last rows a wait at prompt `unknown` carries. */
@@ -162,6 +166,8 @@ interface AgentRules {
   stash(rows: string[]): AgentInputBox["stash"];
   /** A row shown while a prompt waits for the person although the input box is on screen. */
   besideInput?: RegExp;
+  /** The row read as the prompt with text in it may as well be a dialog's highlighted option. */
+  mayBeOption?(rows: string[]): boolean;
   /** The footer (the last non-blank row, trimmed) says background work is going. */
   background(footer: string): boolean;
 }
@@ -287,6 +293,7 @@ const RULES: Record<AgentKind, AgentRules> = {
       return sawWorking ? { kind: "idle", background: false } : null;
     },
     stash: () => "none",
+    mayBeOption: (rows) => HIGHLIGHTED_OPTION.test(rows.filter((row) => /^›(?:\s|$)/.test(row)).at(-1) ?? ""),
     background: () => false,
   },
 };
@@ -312,7 +319,7 @@ function asked(lines: string[]): string {
 
 function sameState(a: AgentState, b: AgentState): boolean {
   if (a.kind === "waiting") {
-    if (b.kind !== "waiting" || a.prompt !== b.prompt) return false;
+    if (b.kind !== "waiting" || a.prompt !== b.prompt || a.draft !== b.draft) return false;
     return a.prompt !== "question" || asked(a.lines) === asked(b.lines);
   }
   if (a.kind === "idle") return b.kind === "idle" && a.background === b.background;
@@ -388,10 +395,15 @@ export class AgentStateScanner {
     const shown = this.screen();
     if (this.dialogOn(shown)) return null;
     const rows = shown.map((row) => row.trim());
-    const { besideInput } = this.rules;
-    if (besideInput && rows.some((row) => besideInput.test(row))) return null;
+    if (this.asksBesideInput(rows)) return null;
     const prompt = this.rules.prompt(rows, (y) => this.solid(y));
     return prompt === null ? null : { typed: prompt === "typed", stash: this.rules.stash(rows) };
+  }
+
+  /** A prompt waits for the person although the input box is on screen. */
+  private asksBesideInput(rows: string[]): boolean {
+    const { besideInput } = this.rules;
+    return besideInput !== undefined && rows.some((row) => besideInput.test(row));
   }
 
   push(data: string): void {
@@ -438,7 +450,8 @@ export class AgentStateScanner {
   }
 
   /** What the title's idle means on this screen: idle at the empty prompt; at a prompt with text
-   *  typed in it, the idle already reported stands (`keep`); elsewhere a wait at `unknown`. */
+   *  typed in it, the idle already reported stands (`keep`), and without one it is a wait at `unknown`
+   *  marked `draft`; elsewhere a wait at `unknown`. */
   private atIdle(shown: string[]): AgentState | "keep" {
     const rows = shown.map((row) => row.trim());
     const prompt = this.rules.prompt(rows, (y) => this.solid(y));
@@ -447,7 +460,8 @@ export class AgentStateScanner {
     const last = lastNonBlank(shown);
     const tail = shown.slice(Math.max(0, last + 1 - UNKNOWN_ROWS), last + 1);
     const first = tail.findIndex((row) => row.trim() !== "");
-    return { kind: "waiting", prompt: "unknown", lines: first < 0 ? [] : dedent(tail.slice(first)) };
+    const draft = prompt === "typed" && !this.asksBesideInput(rows) && !this.rules.mayBeOption?.(rows);
+    return { kind: "waiting", prompt: "unknown", lines: first < 0 ? [] : dedent(tail.slice(first)), ...(draft ? { draft } : {}) };
   }
 
   private report(state: AgentState | "keep"): void {

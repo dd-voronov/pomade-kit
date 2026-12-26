@@ -391,6 +391,21 @@ describe("strip.setBadge", () => {
     expect(host.badges).toEqual({ planner: { count: 2, urgent: false } });
   });
 
+  it("`waiting` is an amber badge; `urgent` wins over it", async () => {
+    const host = fake({ manifest: STRIP_MANIFEST });
+    const app = await client(host);
+    await app.strip.setBadge({ icon: "board", count: 2, waiting: true });
+    await app.strip.setBadge({ icon: "planner", count: 1, urgent: true, waiting: true });
+    await app.strip.setBadge({ icon: "log", count: 4, waiting: false });
+    expect(host.badges).toEqual({
+      board: { count: 2, urgent: false, waiting: true },
+      planner: { count: 1, urgent: true },
+      log: { count: 4, urgent: false },
+    });
+    await app.strip.setBadge({ icon: "board", count: 2 });
+    expect(host.badges.board).toEqual({ count: 2, urgent: false });
+  });
+
   it("any frame of the app badges any of its icons", async () => {
     const host = fake({ manifest: STRIP_MANIFEST });
     const panel = await connect({ transport: host.createTransport({ surface: "panel", icon: "planner" }), keySource: null });
@@ -422,6 +437,7 @@ describe("strip.setBadge", () => {
     ["count infinite", { icon: "board", count: Number.POSITIVE_INFINITY }],
     ["urgent not a boolean", { icon: "board", count: 1, urgent: "yes" }],
     ["urgent null", { icon: "board", count: 1, urgent: null }],
+    ["waiting not a boolean", { icon: "board", count: 1, waiting: "yes" }],
   ])("invalid-params: %s", (_label, params) => {
     const f = welcomed();
     expect(f.errorOf("strip.setBadge", params)).toBe("invalid-params");

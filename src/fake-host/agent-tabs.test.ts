@@ -474,6 +474,36 @@ describe("agent tabs in the fake host", () => {
     ]);
   });
 
+  it("the end of a turn not seen is an event of its own after the state's; focus shows the tab, so it is seen", async () => {
+    const { host, fake } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s1", state: "working", seen: true }] });
+    const heard = await changes(host);
+    fake.updateAgentTab("t1", { state: "idle", seen: false });
+    fake.updateAgentTab("t1", { seen: false });
+    await host.agentTabs.resume({ agentId: "claude", sessionId: "s1", projectId: "p-beta", background: true });
+    await host.agentTabs.focus("t1");
+    await host.agentTabs.focus("t1");
+    fake.updateAgentTab("t1", { seen: false });
+    await host.agentTabs.resume({ agentId: "claude", sessionId: "s1", projectId: "p-beta" });
+    await tick();
+    expect(heard.map((h) => [h.changes, h.tab.state, h.tab.seen])).toEqual([
+      [["state"], "idle", false],
+      [["seen"], "idle", false],
+      [["seen"], "idle", true],
+      [["seen"], "idle", false],
+      [["seen"], "idle", true],
+    ]);
+  });
+
+  it("a tab whose seen mark no test set says nothing of it, as with a Pomade that does not", async () => {
+    const { host, fake } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude" }] });
+    const heard = await changes(host);
+    await host.agentTabs.focus("t1");
+    fake.updateAgentTab("t1", { state: "working" });
+    await tick();
+    expect(heard.map((h) => h.changes)).toEqual([["state"]]);
+    expect((await host.agentTabs.list())[0]).not.toHaveProperty("seen");
+  });
+
   it("sendText records the message; the tab in front and the active project stay", async () => {
     const { host, fake } = await client({ agentTabs: [{ tabId: "t1", projectId: "p-beta", agentId: "claude", sessionId: "s1", state: "working" }] });
     expect(await host.agentTabs.sendText({ tabId: "t1", text: "One\nTwo" })).toEqual({ sent: true });
@@ -600,12 +630,12 @@ describe("agent tabs in the fake host", () => {
     expect(await host.agentTabs.close(a)).toEqual({ closed: true });
   });
 
-  it("interrupt with text the person typed in the input box: the turn ends, the text stays — a wait, so close refuses it", async () => {
+  it("interrupt with text the person typed in the input box: the turn ends, the agent is idle, and close refuses the text as a draft", async () => {
     const { host, fake } = await client({ agentTabs: [{ tabId: "mine", projectId: "p-alpha", agentId: "claude", state: "working", openedByApp: true }] });
     fake.setAgentDraft("mine", true);
     expect(await host.agentTabs.interrupt("mine")).toEqual({ interrupted: true });
-    expect(fake.agentTabs[0]?.state).toBe("needs-you");
-    expect(await host.agentTabs.close("mine")).toEqual({ closed: false, reason: "needs-you" });
+    expect(fake.agentTabs[0]?.state).toBe("idle");
+    expect(await host.agentTabs.close("mine")).toEqual({ closed: false, reason: "draft" });
   });
 
   it("interrupt refuses another's tab, an unknown one, an idle or exited agent, and a set refusal; nothing changes", async () => {

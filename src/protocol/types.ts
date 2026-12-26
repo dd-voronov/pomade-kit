@@ -316,6 +316,12 @@ export interface SetBadgeParams {
   /** An integer ≥ 0. */
   count: number;
   urgent?: boolean;
+  /**
+   * pomade-agents:T-068 — paints the badge amber and hollow: something waits for the person, nothing is held
+   * up by it. `urgent` wins when both are set. A Pomade that does not know it accepts the call and shows the
+   * plain badge.
+   */
+  waiting?: boolean;
 }
 
 // ── Workspace data: file writes (pomade:E-030) ─────────────────────────────
