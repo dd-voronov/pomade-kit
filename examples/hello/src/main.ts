@@ -474,6 +474,8 @@ async function main(): Promise<void> {
   switch (result.status) {
     case "connected":
       followTheme(result.host);
+      // What the frame is opened for, for the styles: a side panel leaves its page unpainted (index.html).
+      document.documentElement.dataset.surface = result.host.welcome.surface;
       if (result.host.welcome.surface === "overlay") startQuickNote(result.host);
       else startApp(result.host);
       return;

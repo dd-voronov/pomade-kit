@@ -146,6 +146,8 @@ export async function serveFrameRelay(fake: FakeHost, options: FrameRelayOptions
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
     const writeTab = (change: FakeAppTabChange): void => session.write({ type: "appTab", change, front: fake.appTabInFront?.tabId ?? null });
     const unfollow = fake.onAppTab(writeTab);
+    const writeTheme = (): void => session.write({ type: "theme", theme: fake.themeInfo ?? fake.theme });
+    const unfollowTheme = fake.onTheme(writeTheme);
     const session: Session = {
       id: randomUUID(),
       frames: new Map(),
@@ -155,6 +157,7 @@ export async function serveFrameRelay(fake: FakeHost, options: FrameRelayOptions
       end() {
         if (!sessions.delete(session.id)) return;
         unfollow();
+        unfollowTheme();
         for (const frame of session.frames.values()) frame.detach();
         session.frames.clear();
         if (!res.writableEnded) res.end();
@@ -164,6 +167,7 @@ export async function serveFrameRelay(fake: FakeHost, options: FrameRelayOptions
     req.on("close", () => session.end());
     const { id, name, icon, strip } = fake.manifest;
     session.write({ type: "ready", session: session.id, app: { id, name, icon: icon ?? null, strip: strip ?? [], url: appUrl } });
+    writeTheme();
     // The tabs open before the page connected, as Pomade restores them at launch.
     for (const tab of fake.appTabs) writeTab({ change: "open", tab });
   };

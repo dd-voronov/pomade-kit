@@ -15,6 +15,7 @@ import {
   type ScopeFolderResult,
   type ScopeFoldersResult,
   type Theme,
+  type ThemeInfo,
   type ReadFolderParams,
   type ReadFolderResult,
   type SetBadgeParams,
@@ -144,8 +145,10 @@ export interface Welcome extends FrameTarget {
   appId: string;
   /** The project the frame was opened in. */
   project: ProjectRef;
-  /** Pomade's theme at the handshake; `host.theme` follows it. */
+  /** Whether Pomade's theme was light or dark at the handshake; `host.theme` follows it. */
   theme: Theme;
+  /** The theme itself then, with its colours. Absent from an older Pomade. */
+  themeInfo?: ThemeInfo;
 }
 
 /** Serves one API method: `params` as the caller sent them; `from` is the calling app's id
@@ -460,10 +463,14 @@ export interface HostClient {
     serve(handlers: Record<string, ApiHandler>): Promise<ApiServeResult>;
   };
   readonly theme: {
-    /** Pomade's theme now: the welcome's, then each `theme.changed`. */
+    /** Whether Pomade's theme is light or dark now: the welcome's, then each `theme.changed`. */
     get(): Theme;
-    /** Called with the new theme on every `theme.changed`; returns an unsubscribe function. */
-    onChange(callback: (theme: Theme) => void): () => void;
+    /** The theme itself now, with its colours, for what the app draws itself (a canvas); `null` in a Pomade that
+     *  says only light or dark. */
+    info(): ThemeInfo | null;
+    /** Called on every change of the theme, with what `get()` and `info()` now answer: `theme` may be what it was
+     *  (one dark theme after another). Returns an unsubscribe function. */
+    onChange(callback: (theme: Theme, info: ThemeInfo | null) => void): () => void;
   };
   /** Called with the new route when Pomade navigates this frame's tab (`welcome.route` is the first); returns an unsubscribe function.
    *  A `route.changed` that arrived while no listener was subscribed is kept (the latest one) and handed to
@@ -531,8 +538,9 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
   // A `route.changed` that arrived while nobody listened (the app still mounting): the first
   // `onRouteChange` listener gets it, so the tab never stays on a route it was moved away from.
   let unheardRoute: string | null = null;
-  const themeListeners = new Set<(theme: Theme) => void>();
+  const themeListeners = new Set<(theme: Theme, info: ThemeInfo | null) => void>();
   let theme = welcome.theme;
+  let themeInfo = welcome.themeInfo ?? null;
   const gitWatches = new Map<string, (repos: GitRepoState[]) => void>();
   // Bus subscriptions: handlers by event name, and the host subscription each name rides.
   const busHandlers = new Map<string, Set<(payload: unknown) => void>>();
@@ -597,7 +605,8 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
           break;
         case "theme.changed":
           theme = msg.payload.theme;
-          for (const cb of [...themeListeners]) cb(theme);
+          themeInfo = msg.payload.themeInfo ?? null;
+          for (const cb of [...themeListeners]) cb(theme, themeInfo);
           break;
         case "git.changed":
           gitWatches.get(msg.payload.watchId)?.(msg.payload.repos);
@@ -933,6 +942,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
     },
     theme: {
       get: () => theme,
+      info: () => themeInfo,
       onChange(callback) {
         themeListeners.add(callback);
         return () => themeListeners.delete(callback);

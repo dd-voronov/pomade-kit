@@ -1,5 +1,6 @@
 // Host API v0 — the data types and messages of Pomade's docs/HOST-API.md, transcribed.
 
+import type { ThemeInfo } from "./theme.js";
 import type { GitChangedPayload, GitRevealParams, GitStateParams, GitStateResult } from "./git.js";
 import type {
   AgentTabExitedPayload,
@@ -90,8 +91,8 @@ export function clientKindOf(surface: Surface): ClientKind {
   return surface === "backend" || surface === "command" ? surface : "frame";
 }
 
-/** Pomade's theme (HOST-API §3 `welcome`, §4 `theme.changed`). Pomade's design tokens key each
- *  theme by `data-theme` on the root element (`pomade-kit/tokens.css`, `followTheme`). */
+/** Whether Pomade's theme is light or dark (HOST-API §3 `welcome`, §4 `theme.changed`); `ThemeInfo` says which
+ *  theme it is. `pomade-kit/tokens.css` keys its two sets by it: `data-theme` on the root element (`followTheme`). */
 export type Theme = "light" | "dark";
 
 export const THEMES: readonly Theme[] = ["light", "dark"];
@@ -1244,9 +1245,11 @@ export interface RouteChangedPayload {
   route: string;
 }
 
-/** `theme.changed` — Pomade's theme changed. */
+/** `theme.changed` — Pomade's theme changed; `theme` may be what it was (one dark theme after another). */
 export interface ThemeChangedPayload {
   theme: Theme;
+  /** The theme itself, with its colours. Absent from an older Pomade. */
+  themeInfo?: ThemeInfo;
 }
 
 /** Event name → payload. */
@@ -1289,6 +1292,15 @@ export interface HelloMessage {
   hostApi: number;
   /** Socket only: who is calling. A frame never sends it (Pomade knows a frame by the frame itself). */
   client?: SocketClient;
+  /** A frame that will say `drawn` after the welcome. */
+  drawn?: true;
+}
+
+/** The page has painted since the welcome, in Pomade's theme if it follows it: Pomade shows a loading frame from
+ *  then on (HOST-API §5). Frames only; an older Pomade ignores it. */
+export interface DrawnMessage {
+  channel: Channel;
+  type: "drawn";
 }
 
 /** The identity a socket client presents in `hello` (HOST-API §3 "Socket"). */
@@ -1311,8 +1323,10 @@ export interface WelcomeMessage extends FrameTarget {
   pomadeVersion: string;
   appId: string;
   project: ProjectRef;
-  /** Pomade's theme now; `theme.changed` follows each change. */
+  /** Whether Pomade's theme is light or dark now; `theme.changed` follows each change. */
   theme: Theme;
+  /** The theme itself, with its colours. Absent from an older Pomade. */
+  themeInfo?: ThemeInfo;
 }
 
 /** `unauthorized` — socket only: the app id, key or role is not one Pomade issued (HOST-API §3 "Socket"). */
@@ -1386,5 +1400,5 @@ export type ResponseMessage =
   | { channel: Channel; type: "response"; id: string; ok: true; value: JsonValue }
   | { channel: Channel; type: "response"; id: string; ok: false; error: ErrorPayload };
 
-export type AppToHostMessage = HelloMessage | CallMessage | KeyMessage | ResponseMessage;
+export type AppToHostMessage = HelloMessage | DrawnMessage | CallMessage | KeyMessage | ResponseMessage;
 export type HostToAppMessage = WelcomeMessage | RejectMessage | ResultMessage | EventMessage | RequestMessage;

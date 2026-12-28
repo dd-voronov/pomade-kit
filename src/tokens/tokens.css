@@ -1,6 +1,7 @@
 /* Pomade's design tokens (pomade-kit/tokens.css). Generated from Pomade's src/renderer/tokens.css
-   by its scripts/kit-tokens.mjs — never edit by hand. Each theme is keyed by `data-theme` on the
-   root element; pomade-kit/sdk `followTheme` puts Pomade's theme there. */
+   and src/shared/themes.ts by its scripts/kit-tokens.mjs — never edit by hand. Diamond light, and
+   Diamond dark under `data-theme="dark"` on the root element; pomade-kit/sdk `followTheme` sets
+   that and, inside Pomade, writes the theme's own colours over these. */
 
 :root {
   color-scheme: light;
@@ -30,6 +31,10 @@
   --warning-soft: rgba(217, 138, 31, 0.14);
   --warning-tint-strong: rgba(217, 138, 31, 0.28);
   --ok: #2f9e6f;
+  --ok-soft: #e4f2ec;
+  --danger-text: #ba4151;
+  --warning-text: #986116;
+  --ok-text: #247a55;
   --git-modified: #a5660f;
   --git-new: #23845a;
   --git-conflict: #c0374b;
@@ -135,4 +140,81 @@
   --row-tint-purple-strong: #bda4de;
   --row-active-bg: #fbfcfd;
   --row-active-border: #cdd6dc;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --accent: #4fb8d8;
+  --accent-hover: #68c2dd;
+  --accent-active: #4fb8d8;
+  --accent-soft: #263c46;
+  --accent-contrast: #0b1a1e;
+  --accent-tint-strong: rgba(79, 184, 216, 0.45);
+  --selection: rgba(79, 184, 216, 0.26);
+  --badge-bg: #263c46;
+  --badge-fg: #4fb8d8;
+  --focus-ring: rgba(79, 184, 216, 0.55);
+  --bg: #171b1f;
+  --panel: #111417;
+  --panel-raised: #1e2328;
+  --border: #32363a;
+  --border-strong: #4a4f53;
+  --text: #e4e9ed;
+  --text-muted: #979ca0;
+  --text-faint: #6f7479;
+  --hover-bg: rgba(228, 233, 237, 0.06);
+  --active-bg: rgba(228, 233, 237, 0.11);
+  --overlay: rgba(0, 0, 0, 0.5);
+  --danger: #ec6a7c;
+  --danger-soft: #433037;
+  --danger-text: #ee7989;
+  --warning: #e5a445;
+  --warning-soft: #423a2d;
+  --warning-text: #e5a445;
+  --warning-tint-strong: rgba(229, 164, 69, 0.36);
+  --ok: #4fc08d;
+  --ok-soft: #273f3a;
+  --ok-text: #4fc08d;
+  --git-modified: #e5a445;
+  --git-new: #4fc08d;
+  --git-conflict: #ec6a7c;
+  --git-deleted: #ec6a7c;
+  --git-renamed: #4b90db;
+  --syntax-property: #4b90db;
+  --syntax-type: #a071e8;
+  --syntax-function: #7c7fe1;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 6px 22px rgba(0, 0, 0, 0.5);
+  --row-active-bg: #24272a;
+  --row-active-border: #54595d;
+  --tab-tint-red: #3a2028;
+  --tab-tint-red-active: #4b252f;
+  --row-tint-red-soft: #3a2028;
+  --row-tint-red-medium: #5c2a35;
+  --row-tint-red-strong: #8d3949;
+  --tab-tint-amber: #3a2f1a;
+  --tab-tint-amber-active: #4b3a1b;
+  --row-tint-amber-soft: #3a2f1a;
+  --row-tint-amber-medium: #5c441c;
+  --row-tint-amber-strong: #8d6420;
+  --tab-tint-green: #183227;
+  --tab-tint-green-active: #1b3d2e;
+  --row-tint-green-soft: #183227;
+  --row-tint-green-medium: #1e4935;
+  --row-tint-green-strong: #276d48;
+  --tab-tint-teal: #143134;
+  --tab-tint-teal-active: #163c40;
+  --row-tint-teal-soft: #143134;
+  --row-tint-teal-medium: #17474c;
+  --row-tint-teal-strong: #1b6a6f;
+  --tab-tint-blue: #1c2a3f;
+  --tab-tint-blue-active: #21334f;
+  --row-tint-blue-soft: #1c2a3f;
+  --row-tint-blue-medium: #263c5f;
+  --row-tint-blue-strong: #335690;
+  --tab-tint-purple: #2a243c;
+  --tab-tint-purple-active: #342a4b;
+  --row-tint-purple-soft: #2a243c;
+  --row-tint-purple-medium: #3e305a;
+  --row-tint-purple-strong: #5d4386;
 }

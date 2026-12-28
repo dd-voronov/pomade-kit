@@ -3,6 +3,7 @@
 
 export * from "./types.js";
 export * from "./guards.js";
+export * from "./theme.js";
 export * from "./manifest.js";
 export * from "./paths.js";
 export * from "./frontmatter.js";

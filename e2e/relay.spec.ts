@@ -168,6 +168,19 @@ test("a page that goes away detaches its frames; the relay closing tells the pag
   await expect(page.locator("html")).toHaveAttribute("data-relay", "closed");
 });
 
+test("the page around the frames follows the fake host's theme", async ({ page }) => {
+  await page.goto(world.relay.url);
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-theme", "light");
+  world.fake.setTheme("dark");
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(23, 27, 31)");
+  world.fake.setTheme({ id: "neon-club", name: "Neon club", base: "dark", tokens: { "--bg": "#120b1f" } });
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(18, 11, 31)");
+  world.fake.setTheme("light");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(250, 251, 252)");
+});
+
 test("the relay serves only the built kit's scripts and styles, and refuses posts outside a session", async () => {
   const at = (path: string, init?: RequestInit): Promise<number> => fetch(new URL(path, world.relay.url), init).then((r) => r.status);
   expect(await at("kit/fake-host/relay-shell.js")).toBe(200);

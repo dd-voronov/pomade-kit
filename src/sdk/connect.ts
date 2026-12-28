@@ -45,7 +45,9 @@ export function connect(options: ConnectOptions = {}): Promise<ConnectResult> {
 
   return new Promise((resolve) => {
     let settled = false;
-    const sendHello = (): void => transport.send({ channel: CHANNEL, type: "hello", hostApi: HOST_API_VERSION });
+    // A page says when it has painted after the welcome; a backend or a command has nothing to paint.
+    const isPage = typeof requestAnimationFrame === "function";
+    const sendHello = (): void => transport.send({ channel: CHANNEL, type: "hello", hostApi: HOST_API_VERSION, ...(isPage ? { drawn: true } : {}) });
 
     const settle = (result: ConnectResult): void => {
       settled = true;
@@ -61,7 +63,7 @@ export function connect(options: ConnectOptions = {}): Promise<ConnectResult> {
       if (msg?.type === "reject") {
         settle({ status: "rejected", reason: msg.reason, hostApi: msg.hostApi });
       } else if (msg?.type === "welcome") {
-        const { hostApi, pomadeVersion, appId, surface, icon, route, key, kind, screen, project, theme } = msg;
+        const { hostApi, pomadeVersion, appId, surface, icon, route, key, kind, screen, project, theme, themeInfo } = msg;
         const welcome = {
           hostApi,
           pomadeVersion,
@@ -74,11 +76,15 @@ export function connect(options: ConnectOptions = {}): Promise<ConnectResult> {
           ...(screen !== undefined ? { screen } : {}),
           project,
           theme,
+          ...(themeInfo !== undefined ? { themeInfo } : {}),
         };
         const forward = { escape: surface === "overlay" };
         const stopKeys = keySource ? installKeyForwarder(keySource, (m) => transport.send(m), forward) : undefined;
         const host = createClient(transport, welcome, stopKeys);
         settle({ status: "connected", host });
+        // The app takes the theme as soon as `connect` answers: before the first of these two frames, so the
+        // second comes once a frame in that theme is painted.
+        if (isPage) requestAnimationFrame(() => requestAnimationFrame(() => transport.send({ channel: CHANNEL, type: "drawn" })));
       }
     });
 

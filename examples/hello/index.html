@@ -7,6 +7,8 @@
     <!-- Pomade's design tokens (pomade-kit/tokens.css) come in through src/main.ts. -->
     <style>
       body { font: var(--fs-base)/var(--lh) var(--font-ui); margin: var(--space-4); color: var(--text); background: var(--bg); }
+      /* In the side panel Pomade's own background shows through. */
+      :root[data-surface="panel"] body { background: none; }
       h1 { font-size: var(--fs-xl); font-weight: var(--fw-semibold); margin: 0 0 var(--space-3); }
       p { margin: var(--space-2) 0; }
       button { font: inherit; color: var(--text); background: var(--panel-raised); border: 1px solid var(--border-strong);
@@ -15,6 +17,9 @@
       button:active:not(:disabled) { background: var(--active-bg); }
       button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
       button:disabled { color: var(--text-faint); cursor: default; }
+      input { font: inherit; color: var(--text); background: var(--panel-raised); border: 1px solid var(--border-strong);
+        border-radius: var(--radius-md); padding: 2px var(--space-2); min-height: var(--hit-target); box-sizing: border-box; }
+      input::placeholder { color: var(--text-muted); }
       table { border-collapse: collapse; }
       th, td { text-align: left; padding: 2px var(--space-3) 2px 0; }
       th { color: var(--text-muted); font-weight: var(--fw-medium); }

@@ -6,6 +6,7 @@
 import type { HostToAppMessage } from "../protocol/index.js";
 import type { FakeAppTab, FakeAppTabChange, FrameConnection, FrameOptions } from "./fake-host.js";
 import { mountApp, type MountedApp } from "./mount.js";
+import { applyTheme } from "../sdk/theme.js";
 import type { RelayApp, RelayFrameId, RelayToShell, ShellToRelay } from "./relay-wire.js";
 
 
@@ -217,6 +218,9 @@ events.addEventListener("message", (event: MessageEvent<string>) => {
       session = message.session;
       onAppTab = build(message.app);
       if (outbox.length > 0) void flush();
+      return;
+    case "theme":
+      applyTheme(message.theme);
       return;
     case "post":
       posts.get(message.frame)?.(message.message as HostToAppMessage);

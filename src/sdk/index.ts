@@ -20,6 +20,7 @@ export type {
   HostInfo,
   ProjectRef,
   Theme,
+  ThemeInfo,
   SetBadgeParams,
   Surface,
   ReadFolderParams,

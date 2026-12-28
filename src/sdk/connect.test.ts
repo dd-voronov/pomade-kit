@@ -18,6 +18,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("connect — a page says when it has painted", () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("promises it in hello and says it in the second frame after the welcome, once the app had its turn", async () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: () => void) => frames.push(cb));
+    const mock = mockTransport();
+    const h = start(mock);
+    expect(mock.sent).toEqual([{ ...HELLO, drawn: true }]);
+    mock.deliver(WELCOME);
+    await h.promise;
+    expect(frames).toHaveLength(1);
+    frames.shift()?.();
+    expect(mock.sent).toHaveLength(1);
+    frames.shift()?.();
+    expect(mock.sent.slice(1)).toEqual([{ channel: "pomade", type: "drawn" }]);
+  });
+});
+
 describe("connect — handshake", () => {
   it("sends hello at once, then resends every 250 ms until answered", async () => {
     const mock = mockTransport();

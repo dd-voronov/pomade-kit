@@ -76,6 +76,25 @@ describe("handshake", () => {
     ]);
   });
 
+  it("a whole theme travels beside its base; one after another of the same base is a change", () => {
+    const neon = { id: "neon-club", name: "Neon club", base: "dark" as const, tokens: { "--bg": "#120b1f" } };
+    const espresso = { ...neon, id: "espresso", name: "Espresso" };
+    const host = fake({ theme: neon });
+    const a = raw(host);
+    a.hello();
+    expect(a.got[0]).toMatchObject({ type: "welcome", theme: "dark", themeInfo: neon });
+    let heard = 0;
+    const off = host.onTheme(() => heard++);
+    host.setTheme(neon);
+    host.setTheme(espresso);
+    host.setTheme("dark");
+    expect(a.events().map((e) => (e as { payload: unknown }).payload)).toEqual([{ theme: "dark", themeInfo: espresso }, { theme: "dark" }]);
+    expect(host.themeInfo).toBeNull();
+    off();
+    host.setTheme("light");
+    expect(heard).toBe(2);
+  });
+
   it("welcome carries the theme (default light); setTheme reaches every frame unsubscribed, once per change", () => {
     const host = fake({ theme: "dark" });
     const a = raw(host);

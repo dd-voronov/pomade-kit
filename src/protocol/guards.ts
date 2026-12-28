@@ -10,6 +10,7 @@ import {
   type ClientKind,
   type ErrorCode,
   type ErrorPayload,
+  type DrawnMessage,
   type HelloMessage,
   type HostToAppMessage,
   type KeyMessage,
@@ -19,6 +20,7 @@ import {
   type FileChange,
   type SocketClient,
   type Surface,
+  type Theme,
 } from "./types.js";
 import { isJsonValue } from "./state.js";
 import { isGitRepoState } from "./git.js";
@@ -28,12 +30,18 @@ import { commandTabOf } from "./socket.js";
 import { isAppBackendPayload } from "./app-life.js";
 import { parseBrowserChanged, parseBrowserReturned, parseBrowserSlotFree, parseBrowserUnanswered } from "./browsers.js";
 import { parsePopupsState } from "./popups.js";
+import { pickThemeInfo, type ThemeInfo } from "./theme.js";
 import { isAgentTabChanged, isAgentTabPromptDropped, pickAgentTabChanged } from "./agent-tabs.js";
 
 type Obj = Record<string, unknown>;
 
 function isObj(v: unknown): v is Obj {
   return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function withThemeInfo(v: unknown, theme: Theme): { themeInfo?: ThemeInfo } {
+  const themeInfo = pickThemeInfo(v, theme);
+  return themeInfo ? { themeInfo } : {};
 }
 
 /** True for any object carrying `channel: "pomade"` and a string `type`. */
@@ -133,7 +141,7 @@ export interface IncomingResponse {
   error?: ErrorPayload;
 }
 
-export type IncomingAppMessage = HelloMessage | IncomingCall | KeyMessage | IncomingResponse;
+export type IncomingAppMessage = HelloMessage | DrawnMessage | IncomingCall | KeyMessage | IncomingResponse;
 
 /** Host side: parse an app → host message, or `null` to ignore it. */
 export function parseAppMessage(v: unknown): IncomingAppMessage | null {
@@ -145,8 +153,11 @@ export function parseAppMessage(v: unknown): IncomingAppMessage | null {
       const hello: HelloMessage = { channel: CHANNEL, type: "hello", hostApi: m.hostApi };
       // A malformed identity is dropped here; the socket host then refuses the hello as unauthorized.
       if (isSocketClient(m.client)) hello.client = { appId: m.client.appId, key: m.client.key, role: m.client.role, ...commandTabOf(m.client) };
+      if (m.drawn === true) hello.drawn = true;
       return hello;
     }
+    case "drawn":
+      return { channel: CHANNEL, type: "drawn" };
     case "call":
       return typeof m.id === "string" && typeof m.method === "string"
         ? { channel: CHANNEL, type: "call", id: m.id, method: m.method, params: m.params }
@@ -219,6 +230,7 @@ export function parseHostMessage(v: unknown): HostToAppMessage | null {
             project: m.project,
             // A Pomade that names no theme has only its light one.
             theme: m.theme ?? "light",
+            ...withThemeInfo(m.themeInfo, m.theme ?? "light"),
           }
         : null;
     case "request":
@@ -336,7 +348,7 @@ function parseBusEvent(name: unknown, payload: unknown): HostToAppMessage | null
       return isProjectRef(payload) ? { channel: CHANNEL, type: "event", name: bus.name, payload } : null;
     case "theme.changed":
       return isObj(payload) && isTheme(payload.theme)
-        ? { channel: CHANNEL, type: "event", name: bus.name, payload: { theme: payload.theme } }
+        ? { channel: CHANNEL, type: "event", name: bus.name, payload: { theme: payload.theme, ...withThemeInfo(payload.themeInfo, payload.theme) } }
         : null;
     case "project.renamed":
       return isObj(payload) && isProjectRef(payload.project) && isProjectRef(payload.previous)

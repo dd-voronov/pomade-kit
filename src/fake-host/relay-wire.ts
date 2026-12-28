@@ -3,7 +3,7 @@
 // (server-sent events, one JSON message per event, in order); the page posts its messages to the
 // server in order, batched (`POST /send?session=<id>`, a JSON array).
 
-import type { StripIcon } from "../protocol/index.js";
+import type { StripIcon, Theme, ThemeInfo } from "../protocol/index.js";
 import type { FakeAppTabChange, FakeOpenedOverlay, FrameOptions } from "./fake-host.js";
 
 /** A frame of the page, named by the page: unique within its session. */
@@ -44,6 +44,8 @@ export interface RelayApp {
 export type RelayToShell =
   /** First on a stream: the page's session and the app it hosts. The app's open tabs follow as `open` changes. */
   | { type: "ready"; session: string; app: RelayApp }
+  /** Pomade's theme, for the page itself: after `ready`, then on each change. */
+  | { type: "theme"; theme: Theme | ThemeInfo }
   /** A message for the frame, to deliver with postMessage. */
   | { type: "post"; frame: RelayFrameId; message: unknown }
   /** `FrameOptions.onClose`. */

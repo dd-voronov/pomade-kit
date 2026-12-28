@@ -100,6 +100,7 @@ import {
   type ProjectIcon,
   type ProjectRef,
   type Theme,
+  type ThemeInfo,
   type RosterAgent,
   type StripIcon,
   type Surface,
@@ -181,8 +182,9 @@ export interface FakeHostOptions {
   pomadeVersion?: string;
   /** This launch's id (`host.info`, `pomade.ready`). Default "fake-start". */
   startId?: string;
-  /** Pomade's theme at start (`welcome.theme`). Default "light". */
-  theme?: Theme;
+  /** Pomade's theme at start (`welcome.theme`): `"light"` or `"dark"` as a Pomade that says no more, or a
+   *  `ThemeInfo`, which the welcome carries beside its base. Default "light". */
+  theme?: Theme | ThemeInfo;
   /** The Host API version this host speaks. Default `HOST_API_VERSION`. */
   hostApi?: number;
   /** Entry names hidden from `readFolder` and watches. Default Pomade's tree ignore list. */
@@ -428,6 +430,10 @@ function isMethod(name: string): name is MethodName {
   return Object.hasOwn(METHOD_CAPABILITY, name);
 }
 
+function themeFields(theme: Theme | ThemeInfo): { theme: Theme; themeInfo?: ThemeInfo } {
+  return typeof theme === "string" ? { theme } : { theme: theme.base, themeInfo: theme };
+}
+
 export class FakeHost {
   readonly manifest: Manifest;
   readonly pomadeVersion: string;
@@ -485,7 +491,8 @@ export class FakeHost {
   private tabHistory: string[] = [];
   /** A screen, this app's or another's, is in front of the project. */
   private screenShown = false;
-  private themeNow: Theme;
+  private themeNow: { theme: Theme; themeInfo?: ThemeInfo };
+  private readonly themeListeners = new Set<() => void>();
   private readonly frames = new Set<Frame>();
   private nextWatchId = 1;
   private batched: FileChange[] | null = null;
@@ -538,7 +545,7 @@ export class FakeHost {
     this.shortcuts = parsed.manifest.shortcuts ?? [];
     this.pomadeVersion = options.pomadeVersion ?? "0.0.0-fake";
     this.startId = options.startId ?? "fake-start";
-    this.themeNow = options.theme ?? "light";
+    this.themeNow = themeFields(options.theme ?? "light");
     this.hostApi = options.hostApi ?? HOST_API_VERSION;
     this.workspace = new Workspace(options.files ?? {}, options.ignore ?? DEFAULT_IGNORE, options.now ?? Date.now);
     this.groupList = (options.groups ?? []).map((g) => ({ ...g }));
@@ -811,16 +818,29 @@ export class FakeHost {
     this.look();
   }
 
-  /** Change Pomade's theme; emits `theme.changed` when it changes. */
-  setTheme(theme: Theme): void {
-    if (theme === this.themeNow) return;
-    this.themeNow = theme;
-    this.bus.publish("theme.changed", { theme });
+  /** Change Pomade's theme, as the `theme` option names one; emits `theme.changed` when it changes. */
+  setTheme(theme: Theme | ThemeInfo): void {
+    const next = themeFields(theme);
+    if (JSON.stringify(next) === JSON.stringify(this.themeNow)) return;
+    this.themeNow = next;
+    this.bus.publish("theme.changed", next as unknown as JsonValue);
+    for (const cb of [...this.themeListeners]) cb();
   }
 
-  /** Pomade's theme now. */
+  /** Whether Pomade's theme is light or dark now. */
   get theme(): Theme {
-    return this.themeNow;
+    return this.themeNow.theme;
+  }
+
+  /** The theme itself; `null` when it was set as `"light"` or `"dark"`. */
+  get themeInfo(): ThemeInfo | null {
+    return this.themeNow.themeInfo ?? null;
+  }
+
+  /** Hear each change of the theme, for a page around the app's frames; returns the stop function. */
+  onTheme(callback: () => void): () => void {
+    this.themeListeners.add(callback);
+    return () => void this.themeListeners.delete(callback);
   }
 
   /** Rename, move or regroup a project, or change its visible agents or its icon, as the user does in
@@ -1218,6 +1238,9 @@ export class FakeHost {
       case "hello":
         this.handshake(frame, msg.hostApi);
         return;
+      // Pomade shows a loading frame from then on; the fake host shows its frames at once.
+      case "drawn":
+        return;
       case "key":
         // A socket client has no keyboard: Pomade ignores its keys.
         if (isSocketSurface(frame.target.surface)) return;
@@ -1278,7 +1301,7 @@ export class FakeHost {
       ...frame.target,
       // A screen frame is in no project: it acts in the Workspace scope.
       project: frame.target.surface === "screen" ? { ...WORKSPACE_SCOPE } : { ...this.active },
-      theme: this.themeNow,
+      ...this.themeNow,
     });
   }
 

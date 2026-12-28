@@ -431,8 +431,18 @@ test("looks like Pomade on a dark Mac: Pomade's tokens and theme, not the Mac's 
   await expect(root()).toHaveCSS("color-scheme", "light");
   await page.screenshot({ path: process.env.HELLO_SHOTS ? `${process.env.HELLO_SHOTS}/theme-light-on-dark-mac.png` : test.info().outputPath("theme-light-on-dark-mac.png") });
 
+  // A Pomade that says only "dark": the kit's own dark set.
   await page.evaluate(() => window.fakeHost.setTheme("dark"));
   await expect(root()).toHaveAttribute("data-theme", "dark");
+  await expect(root()).toHaveCSS("color-scheme", "dark");
+  await expect(app(page).locator("body")).toHaveCSS("background-color", "rgb(23, 27, 31)");
+  // A theme with colours of its own: they win, and the next theme leaves none of them.
+  await page.evaluate(() => window.fakeHost.setTheme({ id: "neon-club", name: "Neon club", base: "dark", tokens: { "--bg": "#120b1f", "--text": "#f1e9ff" } }));
+  await expect(app(page).locator("body")).toHaveCSS("background-color", "rgb(18, 11, 31)");
+  await expect(app(page).locator("body")).toHaveCSS("color", "rgb(241, 233, 255)");
   await page.evaluate(() => window.fakeHost.setTheme("light"));
   await expect(root()).toHaveAttribute("data-theme", "light");
+  await expect(root()).toHaveCSS("color-scheme", "light");
+  await expect(app(page).locator("body")).toHaveCSS("background-color", "rgb(250, 251, 252)");
+  expect(await root().evaluate((el) => (el as HTMLElement).style.length)).toBe(0);
 });
