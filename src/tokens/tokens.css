@@ -10,6 +10,8 @@
   --accent-active: #2f92b2;
   --accent-soft: #eaf6fa;
   --accent-contrast: #ffffff;
+  --accent-button: #297e9a;
+  --accent-button-hover: #25728b;
   --selection: rgba(79, 184, 216, 0.18);
   --badge-bg: var(--accent-soft);
   --badge-fg: #256d84;
@@ -146,6 +148,8 @@
   color-scheme: dark;
   --accent: #4fb8d8;
   --accent-hover: #68c2dd;
+  --accent-button: #4fb8d8;
+  --accent-button-hover: #68c2dd;
   --accent-active: #4fb8d8;
   --accent-soft: #263c46;
   --accent-contrast: #0b1a1e;
