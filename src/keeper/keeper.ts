@@ -6,7 +6,8 @@
 // Per session the keeper keeps the PTY (through the exit-status shim), a headless xterm that is the
 // terminal of record — it parses every byte and answers the program's terminal queries — and a
 // bounded ring of recent raw output for clients resuming after a gap. Attaching sends the
-// serialized screen, never a replay of recorded bytes.
+// serialized screen, never a replay of recorded bytes. What programs ask about the theme is answered
+// ahead of the headless xterm, with the theme the owner told last (`pomade-kit/terminal-theme`).
 //
 // An update hands the open PTY masters to a new keeper process (`upgrade`): the old one stops
 // reading, drains what it already read, writes the sessions' state to a hand-off file and starts
@@ -39,6 +40,7 @@ import {
   ATTACH_PROTOCOL,
   OWNER_ONLY,
   POMADE_ENV,
+  checkTerminalTheme,
   createLineDecoder,
   encodeLine,
   parseKeeperRequest,
@@ -52,10 +54,12 @@ import {
   type SessionExit,
   type SessionInfo,
   type SpawnSpec,
+  type TerminalTheme,
 } from "../protocol/index.js";
+import { TerminalThemeTalk, answeredByThemeTalk, type ThemeTalkState } from "../terminal-theme/index.js";
 import { SHIM, loginShell, sessionEnv } from "./env.js";
 import { adoptLifeline, createLifeline, releaseLifeline } from "./lifeline.js";
-import { processStamps } from "./proc.js";
+import { groupRuns, processStamps, programInFront } from "./proc.js";
 import { adoptPty, isAlive, openPtyCount, spawnPty, type PtyHold, type SpawnedPty } from "./pty.js";
 import { Screen } from "./screen.js";
 
@@ -140,6 +144,8 @@ interface Session {
   /** Its program ended and its log is flushing: the exit, reported once the log is complete. */
   ending: SessionExit | null;
   screen: Screen;
+  /** Answers what its programs ask about the theme, and tells the one that asked of a change. */
+  themeTalk: TerminalThemeTalk;
   hold: PtyHold | null;
   /** The keeper's hold on its lifeline while it runs; `null` when it has none. */
   lifeline: number | null;
@@ -183,6 +189,16 @@ interface HandoffSession {
   /** The inherited fd holding its lifeline; absent or `null` for a session that has none (an ended
    *  one, or one an older keeper started). */
   lifelineIndex?: number | null;
+  /** What its programs said to it about the theme; absent in a record of an older keeper. */
+  themeTalk?: ThemeTalkState | undefined;
+}
+
+/** The hand-off file. */
+interface Handoff {
+  from: number;
+  sessions: HandoffSession[];
+  /** The theme the owner told; absent when it told none, and from an older keeper. */
+  theme?: TerminalTheme;
 }
 
 interface SessionRecord {
@@ -347,6 +363,8 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
   const clients = new Set<Client>();
   /** Owner connections that asked for every session's `info` and `exit` (`watch`). */
   const watchers = new Set<Client>();
+  /** The theme the owner told last; `null` = none yet. */
+  let theme: TerminalTheme | null = null;
   let server: Server | null = null;
   let handingOff = false;
   /** Sessions that ended while a hand-off was under way: handed over as ended, or finished here if
@@ -447,6 +465,8 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
   };
 
   const onOutput = (s: Session, data: string): void => {
+    // Ahead of the terminal of record, whose answers follow once it has parsed the data.
+    s.themeTalk.push(data);
     s.screen.write(data);
     s.seq += data.length;
     s.ring.push(data);
@@ -493,16 +513,36 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     for (const c of audience(s)) send(c, { type: "info", session: s.id, info: info(s) });
   };
 
+  /** The owner tells the theme: answers follow it from now on, and whoever asked hears of a change. */
+  const setTheme = (next: TerminalTheme): void => {
+    const told = theme;
+    theme = next;
+    if (told && JSON.stringify(told) === JSON.stringify(next)) return;
+    for (const s of sessions.values()) void s.themeTalk.themeChanged(told?.base !== next.base);
+  };
+
   // ── session lifecycle ───────────────────────────────────────────────────────
   const newSession = (
     fields: Pick<Session, "id" | "title" | "command" | "cwd" | "pid" | "spawnedWithin" | "startedAt" | "actions" | "status" | "exit" | "log">,
     cols: number,
     rows: number,
     hold: PtyHold | null,
+    themeTalk?: ThemeTalkState | undefined,
   ): Session => {
     const s: Session = {
       ...fields,
       screen: new Screen(cols, rows, scrollback),
+      themeTalk: new TerminalThemeTalk(
+        {
+          write: (answer) => {
+            if (!s.exit && s.hold) s.hold.write(answer);
+          },
+          frontGroup: () => (s.pid === null ? Promise.resolve(null) : programInFront(s.pid)),
+          groupRuns,
+        },
+        () => theme,
+        themeTalk,
+      ),
       hold,
       lifeline: null,
       seq: 0,
@@ -518,7 +558,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     };
     // The terminal of record answers the program's queries; clients never send their own answers.
     s.screen.onAnswer((answer) => {
-      if (!s.restoring && !s.exit && s.hold) s.hold.write(answer);
+      if (!s.restoring && !s.exit && s.hold && !answeredByThemeTalk(answer)) s.hold.write(answer);
     });
     if (s.log && !s.exit) {
       mkdirSync(dirname(s.log), { recursive: true });
@@ -565,6 +605,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
     }
     const exit = exitOf(s, code, signal);
     s.ending = exit;
+    s.themeTalk.end();
     if (s.killTimer) clearTimeout(s.killTimer);
     s.killTimer = null;
     s.hold?.close();
@@ -667,6 +708,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       rec.cols,
       rec.rows,
       pty?.hold ?? null,
+      rec.themeTalk,
     );
     if (pty) s.lifeline = typeof rec.lifelineIndex === "number" ? adoptLifeline(rec.lifelineIndex) : null;
     else dropLifeline(rec.id, null);
@@ -853,6 +895,9 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
         removeRecord(s.id);
         return send(c, { type: "result", rid: m.rid, value: {} });
       }
+      case "theme":
+        setTheme(m.theme);
+        return send(c, { type: "result", rid: m.rid, value: {} });
       case "upgrade":
         if (handingOff) return fail(c, m.rid, "upgrade-failed", "an update is already under way");
         send(c, { type: "result", rid: m.rid, value: {} });
@@ -933,6 +978,7 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
       ...live.map((s) => new Promise<void>((resolve) => (s.logStream ? s.logStream.end(() => resolve()) : resolve()))),
       ...flushing,
     ]);
+    const themeTalks = new Map(await Promise.all(live.map(async (s) => [s, await s.themeTalk.state()] as const)));
     const fds: number[] = [];
     const recs: HandoffSession[] = [...sessions.values()].map((s) => {
       const ended = endedDuringHandoff.get(s);
@@ -959,10 +1005,11 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
         log: s.log,
         fdIndex: held ? inherit(held.fd) : null,
         lifelineIndex: held && s.lifeline !== null ? inherit(s.lifeline) : null,
+        ...(held ? { themeTalk: themeTalks.get(s) } : {}),
       };
     });
     const file = join(stateDir, `handoff-${Date.now()}.json`);
-    writeFileSync(file, JSON.stringify({ from: process.pid, sessions: recs }));
+    writeFileSync(file, JSON.stringify({ from: process.pid, sessions: recs, ...(theme ? { theme } : {}) } satisfies Handoff));
     for (const c of clients) {
       send(c, { type: "keeper-restarting", reconnectAfterMs: 100 });
       c.sock.end();
@@ -1028,7 +1075,9 @@ export async function runKeeper(options: KeeperOptions = {}): Promise<Keeper> {
 
   // ── start ──────────────────────────────────────────────────────────────────
   if (adopting && handoffFile) {
-    const h = JSON.parse(readFileSync(handoffFile, "utf8")) as { from: number; sessions: HandoffSession[] };
+    const h = JSON.parse(readFileSync(handoffFile, "utf8")) as Handoff;
+    const told = checkTerminalTheme(h.theme);
+    if (told.ok) theme = told.value;
     for (const rec of h.sessions) sessions.set(rec.id, adoptSession(rec));
     rmSync(handoffFile, { force: true });
     log(`adopted ${h.sessions.length} sessions from pid ${h.from}`);

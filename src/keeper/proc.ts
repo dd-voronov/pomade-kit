@@ -1,8 +1,9 @@
-// Who a pid is now: its process group and when it started, as `ps` reports them. The keeper proves
+// What `ps` says of processes. Who a pid is now: its process group and when it started. The keeper proves
 // with them that a pid it recorded still names the same process before it signals that process's
-// group — a pid is reused once its process is gone.
+// group — a pid is reused once its process is gone. And which program of a session is in front.
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { basename } from "node:path";
 
 export interface ProcessStamp {
   /** Its process group. */
@@ -42,4 +43,43 @@ export function processStamps(pids: number[]): Map<number, ProcessStamp> {
     stamps.set(Number(m[1]), { pgid: Number(m[2]), startSec: startMs / 1000 });
   }
   return stamps;
+}
+
+/** One field `ps` tells of `pid`; `""` when it tells nothing. */
+function psField(field: string, pid: number): Promise<string> {
+  return new Promise((resolve) => {
+    execFile("/bin/ps", ["-o", `${field}=`, "-p", String(pid)], { timeout: 5000 }, (err, out) => resolve(err ? "" : out.trim()));
+  });
+}
+
+const SHELLS: readonly string[] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"];
+
+/** Whether a command line is a shell that reads its commands from the terminal: `-zsh`, `bash -l`,
+ *  `zsh --rcfile x -i`; not `bash script.sh`, not `zsh -ic "claude"`. */
+export function isPromptingShell(args: string): boolean {
+  const [program = "", ...rest] = args.trim().split(/\s+/);
+  if (!SHELLS.includes(basename(program).replace(/^-/, ""))) return false;
+  const short = rest.filter((a) => /^-[^-]/.test(a));
+  if (short.some((a) => a.includes("c"))) return false;
+  return short.some((a) => a.includes("i")) || rest.every((a) => a.startsWith("-"));
+}
+
+/** The process group in front on the terminal of the session `pid` leads; `null` when that is a shell at its
+ *  prompt, or not known. */
+export async function programInFront(pid: number): Promise<number | null> {
+  const group = Number(await psField("tpgid", pid));
+  if (!Number.isInteger(group) || group <= 0) return null;
+  // The session's own group is the program the owner started.
+  if (group === pid) return group;
+  return isPromptingShell(await psField("args", group)) ? null : group;
+}
+
+/** Whether any process of the group is left. One that may not be signalled (`sudo`) is there. */
+export function groupRuns(group: number): boolean {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
 }

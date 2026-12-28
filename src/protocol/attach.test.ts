@@ -145,6 +145,11 @@ describe("client → keeper requests", () => {
     [{ type: "forget", rid: "1", session: "s" }, true],
     [{ type: "upgrade", rid: "1", entry: "/k.mjs", args: ["v2"] }, true],
     [{ type: "upgrade", rid: "1", entry: "k.mjs" }, false],
+    [{ type: "theme", rid: "1", theme: { base: "dark", colours: ["#eeeeee", "#101418", "#4FB8D8"] } }, true],
+    [{ type: "theme", theme: { base: "dark", colours: ["#eeeeee", "#101418", "#4fb8d8"] } }, false],
+    [{ type: "theme", rid: "1", theme: { base: "blue", colours: ["#eeeeee", "#101418", "#4fb8d8"] } }, false],
+    [{ type: "theme", rid: "1", theme: { base: "dark", colours: ["#eeeeee", "#101418"] } }, false],
+    [{ type: "theme", rid: "1", theme: { base: "dark", colours: ["#eeeeee", "#101418", "red"] } }, false],
     [{ type: "nope", rid: "1" }, false],
     ["hello", false],
   ])("%j → %s", (raw, ok) => {
@@ -161,8 +166,8 @@ describe("client → keeper requests", () => {
   it("names the rid of a bad request so the keeper can answer it", () => {
     expect(parseKeeperRequest({ type: "attach", rid: "7", session: "a b" })).toEqual({ ok: false, rid: "7", message: '"session" must be a session id' });
   });
-  it("spawn, update, forget, upgrade and watch are the owner's", () => {
-    expect([...OWNER_ONLY].sort()).toEqual(["forget", "spawn", "update", "upgrade", "watch"]);
+  it("spawn, update, forget, upgrade, watch and theme are the owner's", () => {
+    expect([...OWNER_ONLY].sort()).toEqual(["forget", "spawn", "theme", "update", "upgrade", "watch"]);
   });
 });
 

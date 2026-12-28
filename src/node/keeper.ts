@@ -8,6 +8,7 @@ import { createConnection, type Socket } from "node:net";
 import {
   ATTACH_PROTOCOL,
   POMADE_ENV,
+  checkTerminalTheme,
   createLineDecoder,
   encodeLine,
   parseKeeperMessage,
@@ -19,6 +20,7 @@ import {
   type SessionExit,
   type SessionInfo,
   type SpawnSpec,
+  type TerminalTheme,
 } from "../protocol/index.js";
 import { processStamps } from "../keeper/proc.js";
 
@@ -82,6 +84,11 @@ export interface KeeperClient {
   /** The owner only: hand the sessions to a new keeper running `entry` (absolute) with Pomade's
    *  runtime. This connection then closes; reconnect to reach the new keeper. */
   upgrade(entry: string, args?: string[]): Promise<void>;
+  /** The owner only: the theme in use, for every session, now and later. The keeper answers its programs'
+   *  questions about the theme with it and tells those that asked of a change; told none, it answers nothing.
+   *  Tell it on every connection before the first `spawn`, and on every change (`followTerminalTheme`).
+   *  `false`: a keeper older than this message, whose programs hear nothing. */
+  setTheme(theme: TerminalTheme): Promise<boolean>;
   onEvent(cb: (event: Event) => void): () => void;
   /** The connection ended (the keeper quit, restarted or crashed). */
   onClose(cb: () => void): () => void;
@@ -164,6 +171,17 @@ function clientOver(sock: Socket, decoder: ReturnType<typeof createLineDecoder>,
     },
     upgrade: async (entry, args) => {
       await request({ type: "upgrade", entry, ...(args ? { args } : {}) });
+    },
+    setTheme: async (theme) => {
+      const checked = checkTerminalTheme(theme);
+      if (!checked.ok) throw new KeeperError("bad-request", checked.message);
+      try {
+        await request({ type: "theme", theme: checked.value });
+        return true;
+      } catch (err) {
+        if (err instanceof KeeperError && err.code === "bad-request") return false;
+        throw err;
+      }
     },
     onEvent(cb) {
       events.add(cb);

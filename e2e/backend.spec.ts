@@ -181,6 +181,8 @@ test("quick actions: Pomade reads the choices and runs the action; the backend a
 
 test("the About view opens in its own tab, beside the main one", async ({ page }) => {
   await frame(page, "panel").getByTestId("open-tab").click();
+  // The page asks for its tab after the click; the other one is opened second.
+  await expect.poll(() => world.fake.appTabs).toHaveLength(1);
   world.fake.openAppTab({ route: "about" });
   await expect.poll(() => world.fake.appTabs).toEqual([
     { tabId: "app-tab-1", projectId: "alpha", route: "roadmap" },

@@ -17,6 +17,7 @@
     "src/schedule/**/*.ts",
     "src/dates/**/*.ts",
     "src/scanners/**/*.ts",
+    "src/terminal-theme/**/*.ts",
     "src/cards/**/*.ts",
     "src/cards/**/*.tsx",
     "src/page-comments/**/*.ts",

@@ -161,8 +161,9 @@ export function connectSocket(options: SocketConnectOptions = {}): Promise<Socke
           settle({ status: "rejected", reason: msg.reason, hostApi: msg.hostApi });
         } else if (msg?.type === "welcome") {
           unlisten();
-          const { hostApi, pomadeVersion, appId: id, surface, route, project, theme } = msg;
-          settle({ status: "connected", host: createClient(transport, { hostApi, pomadeVersion, appId: id, surface, route, project, theme }, () => socket.end()) });
+          const { hostApi, pomadeVersion, appId: id, surface, route, project, theme, themeInfo } = msg;
+          const welcome = { hostApi, pomadeVersion, appId: id, surface, route, project, theme, ...(themeInfo !== undefined ? { themeInfo } : {}) };
+          settle({ status: "connected", host: createClient(transport, welcome, () => socket.end()) });
         }
       });
       const client: SocketClient = { appId, key, role, ...tab };

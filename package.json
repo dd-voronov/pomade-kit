@@ -65,6 +65,10 @@
       "types": "./dist/keeper/index.d.ts",
       "default": "./dist/keeper/index.js"
     },
+    "./terminal-theme": {
+      "types": "./dist/terminal-theme/index.d.ts",
+      "default": "./dist/terminal-theme/index.js"
+    },
     "./agent-run": {
       "types": "./dist/agent-run/index.d.ts",
       "default": "./dist/agent-run/index.js"

@@ -1,6 +1,6 @@
 // Hello's always-on backend: keeps the app's keeper running with a demo service in it — a ticker
 // that prints a line a second and echoes what is typed — so an attached tab in Pomade shows it,
-// with Pomade open or closed. The ticker's Restart header action reaches this backend as the
+// with Pomade open or closed. It tells the keeper Pomade's theme, for programs that ask. The ticker's Restart header action reaches this backend as the
 // `attachedTab.action` event. It serves the app's API: `status` (the UI's "Ask the backend" goes
 // through Pomade's broker to here and back) and `tickerStatus` (sets or clears the ticker's status,
 // which its attached tab's header shows in place of "Running"). Its quick action "Greet the project" is
@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { connectKeeper, startKeeper, stayConnected } from "pomade-kit/node";
+import { connectKeeper, followTerminalTheme, startKeeper, stayConnected } from "pomade-kit/node";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SESSION = "ticker";
@@ -24,10 +24,14 @@ const GREETINGS = [
   { value: "good-morning", label: "Good morning" },
 ];
 
+/** Pomade's theme for the programs in the keeper, told on every connection to it; `null` until Pomade said it. */
+let theme = null;
+
 async function owner() {
   const key = readFileSync(process.env.POMADE_APP_KEY_FILE, "utf8").trim();
   const r = await connectKeeper({ socketPath, app: appId, role: "owner", key });
   if (r.status !== "connected") throw new Error(`keeper: ${r.status}`);
+  if (theme) await r.keeper.setTheme(theme);
   return r.keeper;
 }
 
@@ -105,6 +109,10 @@ stayConnected(
         if (payload.session.app === appId && payload.session.session === SESSION && payload.action === "restart") {
           void ensureTicker({ restart: true }).catch((err) => console.error(`hello backend: ${err.message}`));
         }
+      });
+      await followTerminalTheme(host, (now) => {
+        theme = now;
+        void owner().then((k) => k.close()).catch((err) => console.error(`hello backend: ${err.message}`));
       });
     },
   },

@@ -35,6 +35,7 @@ tags (`vX.Y.Z`); pin one. A breaking change is a major version.
 | `pomade-kit/cards/react` | the chart of a merge card's risk ratings, `RiskChart`. Needs React 18 or 19 (an optional peer dependency) | browser |
 | `pomade-kit/page-comments` | comments on the text of a rendered page: the script that reports a selection in a page or a frame and draws the marks (`pageCommentsScript`), and the host's side of talking to it (`readPageMessages`) | browser and Node; the script in a page |
 | `pomade-kit/node` | the Host API over Pomade's socket for backends and commands (`connectSocket`, `stayConnected`, `launchPomade`), `resolveWorkspace()`, `appStateDir()`; `postNotice()`, `withdrawNotice()` — a notice from a backend or command, and taking it back, with Pomade open or closed; the attach protocol's client (`connectKeeper`, `followSession`, `startKeeper`, `endKeeper`) | Node |
+| `pomade-kit/terminal-theme` | what programs in a terminal hear about Pomade's theme, for the process that holds the terminal: `TerminalThemeTalk` (their questions and mode 2031), `terminalThemeOf`. The keeper has it built in | browser and Node |
 | `pomade-kit/agent-run` | an agent run in the app's keeper with no visible tab, from the app's backend: following the agent's turns (`createAgentTurns`, `turnTracker`), how the run ended (`agentEnd`, `answeredEnd`), the keychain check (`checkKeychain`), the agent's argv. Needs no `node-pty` | Node |
 | `pomade-kit/keeper` | the keeper: holds an app's terminal sessions so they outlive Pomade, and serves the attach protocol (`runKeeper`). Needs `node-pty` (a peer dependency) | Node |
 
@@ -2885,6 +2886,7 @@ await startKeeper({ entry: new URL("./keeper.mjs", import.meta.url).pathname });
 const r = await connectKeeper({ socketPath: process.env.POMADE_KEEPER_SOCKET, app: "pomade-runner", role: "owner", key });
 if (r.status === "connected") {
   const k = r.keeper;
+  if (theme) await k.setTheme(theme);          // Pomade's theme for the programs in the sessions, before any starts ("The theme" below)
   await k.spawn({
     id: "svc:coda-web", title: "Coda web",
     command: "npm run dev",                    // run by the user's login shell (`$SHELL -l -c`); or argv: [...]
@@ -2937,6 +2939,7 @@ socket — the Host API socket's framing (`encodeLine`, `createLineDecoder`). Re
 | `input { session, data }` · `paste { session, text }` · `resize { session, cols, rows }` · `detach { session }` | — (paste is bracketed when the program asked for it) |
 | `stop { session, reason?, graceMs? }` | a viewer's stop ends as `stopped-by-you`; the owner names `stopped` (default), `stopped-by-you` or `time-limit` |
 | `update { session, title?, actions?, status? }` · `forget { session }` · `upgrade { entry, args? }` *(owner)* | `status: null` clears the status |
+| `theme { theme: { base, colours: [text, background, cursor] } }` *(owner)* | the theme the keeper answers its programs with, in every session, now and later; colours as `#rrggbb`. A keeper older than this message answers `bad-request` and goes on as it is |
 
 | Keeper → client | |
 |---|---|
@@ -2956,8 +2959,36 @@ attached tab would otherwise say "Running". The keeper clears it when the sessio
 session reports `null` and takes none; the next `spawn` of its id brings its own) and keeps it across
 an update. A keeper older than the field leaves it out: read it as `null`.
 
+**The theme.** A program may ask its terminal for the colours (`OSC 10`, `11`, `12`) or light or dark
+(`CSI ? 996 n`), and to be told when that changes (mode 2031) — an agent CLI whose theme is "auto" does. The
+keeper answers, attached or not, with the theme its owner told last; a client's terminal comes too late, after
+the answers that end the program's questions. A keeper that was told no theme answers none of it. So the owner
+tells the theme on every connection, before it spawns anything, and on every change. Its backend hears it from
+Pomade (`theme.changed` in the manifest's `events.subscribe`):
+
+```js
+import { connectKeeper, followTerminalTheme, stayConnected } from "pomade-kit/node";
+
+let theme = null;                              // null until Pomade said it: a backend may start before Pomade
+stayConnected({ role: "backend" }, {
+  async onConnect(host) {
+    await followTerminalTheme(host, (now) => {  // now, and on every change
+      theme = now;
+      // The owner's connection, when there is one; one that just ended rejects, and the next is told first.
+      keeper?.setTheme(now).catch(() => undefined);
+    });
+  },
+});
+// … and on every new connection to the keeper, first: if (theme) await keeper.setTheme(theme);
+```
+
+The same theme told again changes nothing. `setTheme` answers `false` when the keeper is older than the
+message. A report of a change goes only to the program that asked, while it is in front: never to a shell's
+prompt. The theme and who asked survive an update. A program that asked while an older keeper held its session
+is not known to the next one: it hears of changes once it asks again or is restarted.
+
 **Rules a client follows.** The keeper's headless terminal is the terminal of record and answers
-the program's terminal queries (cursor position, device attributes, colours); a client never sends
+the program's terminal queries (cursor position, device attributes, the theme); a client never sends
 its own terminal's answers — only what the user did (keys, mouse, focus reports), and pastes as
 `paste`. Header actions a session carries are the owner's: a host calls back into the owner through
 its own channel (Pomade publishes `attachedTab.action` to the owner), never over the keeper socket.

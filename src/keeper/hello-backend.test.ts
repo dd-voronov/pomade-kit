@@ -1,7 +1,8 @@
 // The hello example's always-on backend as an installed copy runs it: the app built
 // (`examples/hello/build.ts`) into a folder with no `node_modules` of this repo above it, its
 // backend started from there against the fake host's socket. It starts the app's keeper with a
-// ticking demo service, serves the app's `status` with the ticker's state, and the service keeps
+// ticking demo service, serves the app's `status` with the ticker's state, tells the keeper Pomade's theme, for
+// the programs that ask, and the service keeps
 // running after the backend is gone — as it does when Pomade quits.
 
 import { execFileSync, spawn } from "node:child_process";
@@ -14,6 +15,9 @@ import { FIXTURES, TEST_ENV, connect, isAliveForTest, killKeepers, sleep, tmpDir
 import { connectKeeper } from "../node/keeper.js";
 import { createFakeHost } from "../fake-host/fake-host.js";
 import { serveFakeHost } from "../fake-host/node/socket.js";
+import type { Theme, ThemeInfo } from "../protocol/index.js";
+
+const themeNamed = (base: Theme): ThemeInfo => ({ id: base, name: base, base, tokens: { "--text": "#808080", "--panel-raised": "#101418", "--accent": "#4fb8d8" } });
 
 const BUILD = resolve(FIXTURES, "../../../examples/hello/build.ts");
 
@@ -36,7 +40,7 @@ describe("hello's always-on backend, installed", { timeout: 60_000 }, () => {
     const socketPath = join(dir, "run/keepers/hello.sock");
     const stateDir = join(dir, "app-state/hello/keeper");
     const manifest = JSON.parse(readFileSync(join(app, "manifest.json"), "utf8")) as unknown;
-    const fake = createFakeHost({ manifest });
+    const fake = createFakeHost({ manifest, theme: themeNamed("light") });
     const pomade = await serveFakeHost(fake, { userData: dir });
     const env = pomade.env("backend");
     expect(env.POMADE_KEEPER_SOCKET).toBe(socketPath);
@@ -59,6 +63,15 @@ describe("hello's always-on backend, installed", { timeout: 60_000 }, () => {
       await waitFor(() => viewer.output("ticker").includes("tick"), "a tick");
       viewer.k.input("ticker", "hi\r");
       await waitFor(() => viewer.output("ticker").includes("you typed: hi"), "the echo");
+
+      const owner = await connect(socketPath, "owner", readFileSync(env.POMADE_APP_KEY_FILE ?? "", "utf8").trim());
+      const heard = join(dir, "heard");
+      const listener = await owner.k.spawn({ title: "listener", argv: [process.execPath, join(FIXTURES, "theme-listener.cjs")], cwd: dir, env: { THEME_LOG: heard } });
+      track(stateDir, "session", listener.pid);
+      await waitFor(() => existsSync(heard) && readFileSync(heard, "utf8").includes("[?997;2n"), "the program to hear the light theme");
+      fake.setTheme(themeNamed("dark"));
+      await waitFor(() => readFileSync(heard, "utf8").includes("[?997;1n"), "the program to hear of the dark theme");
+
       backend.kill("SIGKILL");
       await waitFor(() => backend.exitCode !== null || backend.signalCode !== null, "the backend to die");
       const before = viewer.output("ticker").length;

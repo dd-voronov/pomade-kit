@@ -9,6 +9,7 @@
 
 import { APP_ID_RE } from "./manifest.js";
 import { socketPathProblem } from "./socket.js";
+import { isTheme, type Theme } from "./types.js";
 
 const isAppId = (v: unknown): v is string => typeof v === "string" && APP_ID_RE.test(v);
 
@@ -145,6 +146,16 @@ export interface SpawnSpec {
   status?: string;
 }
 
+/** `#rrggbb` each. */
+export type TerminalColours = readonly [text: string, background: string, cursor: string];
+
+/** Pomade's theme as the programs in a terminal hear it: light or dark, and what a terminal is drawn in
+ *  (`terminalThemeOf` in `pomade-kit/terminal-theme` makes it from a `ThemeInfo`). */
+export interface TerminalTheme {
+  base: Theme;
+  colours: TerminalColours;
+}
+
 /** Bounds for a terminal size. */
 export const MIN_COLS = 2;
 export const MIN_ROWS = 1;
@@ -202,12 +213,15 @@ export type KeeperRequest =
   /** `status: null` clears the status. */
   | { type: "update"; rid: string; session: string; title?: string; actions?: SessionAction[]; status?: string | null }
   | { type: "forget"; rid: string; session: string }
-  | { type: "upgrade"; rid: string; entry: string; args?: string[] };
+  | { type: "upgrade"; rid: string; entry: string; args?: string[] }
+  /** The theme in use, for every session, now and later: what the keeper answers its programs with. A keeper
+   *  that was told none answers them nothing; one older than this message answers it `bad-request`. */
+  | { type: "theme"; rid: string; theme: TerminalTheme };
 
 export type KeeperRequestType = KeeperRequest["type"];
 
 /** Requests only the owner may send. */
-export const OWNER_ONLY: readonly KeeperRequestType[] = ["spawn", "update", "forget", "upgrade", "watch"];
+export const OWNER_ONLY: readonly KeeperRequestType[] = ["spawn", "update", "forget", "upgrade", "watch", "theme"];
 
 export type KeeperErrorCode =
   | "bad-request"
@@ -290,6 +304,17 @@ export function checkStatus(v: unknown, field = "status"): Check<string> {
     return { ok: false, message: `"${field}" must be one line of 1–${SESSION_STATUS_MAX_LENGTH} characters` };
   }
   return { ok: true, value: v.trim() };
+}
+
+/** Check a theme for a terminal: its base, three colours as `#rrggbb`. */
+export function checkTerminalTheme(raw: unknown): Check<TerminalTheme> {
+  if (!obj(raw) || !isTheme(raw.base)) return { ok: false, message: '"theme.base" must be "light" or "dark"' };
+  const { base, colours } = raw;
+  if (!Array.isArray(colours) || colours.length !== 3 || !colours.every((c) => typeof c === "string" && /^#[\da-f]{6}$/i.test(c))) {
+    return { ok: false, message: '"theme.colours" must be the text, background and cursor colour, "#rrggbb" each' };
+  }
+  const [text, background, cursor] = colours as string[] as [string, string, string];
+  return { ok: true, value: { base, colours: [text, background, cursor] } };
 }
 
 /** Check a `spawn` spec: one of `command` / `argv`, an absolute `cwd`, sizes in bounds. */
@@ -484,6 +509,12 @@ export function parseKeeperRequest(raw: unknown): { ok: true; value: KeeperReque
       const m: Extract<KeeperRequest, { type: "upgrade" }> = { type: "upgrade", rid: r, entry: raw.entry };
       if (raw.args !== undefined) m.args = [...(raw.args as string[])];
       return { ok: true, value: m };
+    }
+    case "theme": {
+      const r = needRid();
+      if (r === null) return bad('"rid" is required');
+      const theme = checkTerminalTheme(raw.theme);
+      return theme.ok ? { ok: true, value: { type: "theme", rid: r, theme: theme.value } } : bad(theme.message);
     }
     default:
       return bad(`unknown message type ${JSON.stringify(raw.type)}`);

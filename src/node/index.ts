@@ -12,6 +12,7 @@ export {
   type StayConnectedHandlers,
   type StayConnectedOptions,
 } from "./socket.js";
+export { followTerminalTheme } from "./terminal-theme.js";
 export { launchPomade, type LaunchOptions, type LaunchResult } from "./launch.js";
 export {
   KeeperError,
