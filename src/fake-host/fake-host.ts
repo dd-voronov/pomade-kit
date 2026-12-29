@@ -49,6 +49,8 @@ import {
   type CheckedOpenScreenParams,
   checkSetGroupRowCountParams,
   groupRowGroupProblem,
+  checkSetWorkspaceRowCountParams,
+  workspaceRowProblem,
   checkOpenPopups,
   checkClosePopups,
   checkArrangePopups,
@@ -85,6 +87,7 @@ import {
   resolveFrameTarget,
   resolveOverlayTarget,
   type AppShortcut,
+  type AppWorkspaceRow,
   type FileChange,
   type FrameTarget,
   type GitRepoState,
@@ -501,6 +504,8 @@ export class FakeHost {
   private readonly shortcuts: readonly AppShortcut[];
   private readonly badgeMap = new Map<string, FakeBadge>();
   private readonly groupRowCountMap = new Map<string, number>();
+  private workspaceRowNumber = 0;
+  private workspaceRowIsHidden = false;
   private readonly data: DataContext;
   private readonly stateMap = new Map<string, string>();
   private gitRepos: GitRepoState[];
@@ -1212,6 +1217,37 @@ export class FakeHost {
     return Object.fromEntries(this.groupRowCountMap);
   }
 
+  /** The number the app set on its row under Workspace (`workspaceRow.setCount`); 0 = none. */
+  get workspaceRowCount(): number {
+    return this.workspaceRowNumber;
+  }
+
+  /** Whether the user hid the app's row under Workspace (`workspaceRow.get`). */
+  get workspaceRowHidden(): boolean {
+    return this.workspaceRowIsHidden;
+  }
+
+  /** The user hides the app's row under Workspace (`true`) or shows it again: `workspaceRow.changed` when that
+   *  changes anything. Its number stays as set. */
+  hideWorkspaceRow(hidden: boolean): void {
+    this.declaredWorkspaceRow();
+    if (hidden === this.workspaceRowIsHidden) return;
+    this.workspaceRowIsHidden = hidden;
+    this.bus.publishTo(this.manifest.id, "workspaceRow.changed", { hidden });
+  }
+
+  /** The user clicks the app's row under Workspace: its screen opens without a key (`screenOpens`). */
+  clickWorkspaceRow(): void {
+    const { screen } = this.declaredWorkspaceRow();
+    if (this.workspaceRowIsHidden) throw new Error("fake host: the app's row under Workspace is hidden");
+    this.showScreen({ screen });
+  }
+
+  private declaredWorkspaceRow(): AppWorkspaceRow {
+    if (!this.manifest.workspaceRow) throw new Error('fake host: the manifest declares no "workspaceRow"');
+    return this.manifest.workspaceRow;
+  }
+
   /** The app's state as stored, key → value (a snapshot; unset keys are absent). */
   get state(): Record<string, JsonValue> {
     return Object.fromEntries([...this.stateMap].map(([key, text]) => [key, JSON.parse(text) as JsonValue]));
@@ -1526,6 +1562,17 @@ export class FakeHost {
         if (count === 0) this.groupRowCountMap.delete(groupId);
         else this.groupRowCountMap.set(groupId, count);
         return {};
+      }
+      case "workspaceRow.setCount": {
+        const checked = checkSetWorkspaceRowCountParams(params, this.manifest.workspaceRow);
+        if (!checked.ok) throw new CallError(checked.code, checked.message);
+        this.workspaceRowNumber = checked.value.count;
+        return {};
+      }
+      case "workspaceRow.get": {
+        const problem = workspaceRowProblem(this.manifest.workspaceRow);
+        if (problem) throw new CallError(problem.code, problem.message);
+        return { hidden: this.workspaceRowIsHidden };
       }
       case "work.report": {
         const checked = checkWorkReport(params);

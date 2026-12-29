@@ -33,6 +33,8 @@ import {
   type ShowPanelParams,
   type OpenScreenParams,
   type SetGroupRowCountParams,
+  type SetWorkspaceRowCountParams,
+  type WorkspaceRowState,
   type WorkReportParams,
   type PowerHoldParams,
   type OpenPopupsParams,
@@ -272,6 +274,15 @@ export interface HostClient {
      *  folded group's red bubble even while the user hid the row. From any frame or the backend. A group that is no
      *  group is `not-found`, a sub-group `invalid-params`. */
     setCount(params: SetGroupRowCountParams): Promise<void>;
+  };
+  /** From any frame or the backend. An app without a manifest `workspaceRow` is `not-found`; a Pomade from before
+   *  workspace rows answers `unknown-method`. */
+  readonly workspaceRow: {
+    /** The number on this app's row under Workspace; `count: 0` clears it. */
+    setCount(params: SetWorkspaceRowCountParams): Promise<void>;
+    /** Whether the user hid the row. `events.subscribe("workspaceRow.changed", …)` tells of each change: subscribe,
+     *  then ask, and none is missed. */
+    get(): Promise<WorkspaceRowState>;
   };
   /** Only from the backend, as is `power`: a frame's or a command's call is `capability-denied`. */
   readonly work: {
@@ -632,6 +643,7 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
         case "browsers.returned":
         case "browsers.slotFree":
         case "browsers.unanswered":
+        case "workspaceRow.changed":
           break;
         default:
           break;
@@ -772,6 +784,12 @@ export function createClient(transport: Transport, welcome: Welcome, onClose?: (
       async setCount(params) {
         await call("groupRow.setCount", params);
       },
+    },
+    workspaceRow: {
+      async setCount(params) {
+        await call("workspaceRow.setCount", params);
+      },
+      get: () => call("workspaceRow.get", {}),
     },
     work: {
       async report(params) {

@@ -14,6 +14,7 @@ export * from "./overlay.js";
 export * from "./panel.js";
 export * from "./screen.js";
 export * from "./group-row.js";
+export * from "./workspace-row.js";
 export * from "./popups.js";
 export * from "./app-tabs.js";
 export * from "./app-page.js";

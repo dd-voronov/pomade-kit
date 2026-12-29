@@ -372,6 +372,8 @@ describe("METHOD_CAPABILITY", () => {
       "screen.open": null,
       "screen.close": null,
       "groupRow.setCount": null,
+      "workspaceRow.setCount": null,
+      "workspaceRow.get": null,
       "work.report": null,
       "power.hold": null,
       "power.release": null,

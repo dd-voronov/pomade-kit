@@ -899,6 +899,7 @@ host.events.onSubscribersChange((name, subscribed) => { /* first subscriber came
 | `power.sleep` · `power.wake` | `{}` | the Mac is about to sleep · is awake again |
 | `app.backend` | `{ app, state: "started" \| "stopped" }` | an app's backend began, or ended for whatever reason (an update, a crash, a removal). Not sticky |
 | `browsers.changed` · `browsers.returned` · `browsers.slotFree` · `browsers.unanswered` | "Browser pages for an app's agents" below | one of the app's browser pages changed, or its agent is to be woken; delivered **only to the app whose browser it is** |
+| `workspaceRow.changed` | `{ hidden }` | the user hid the app's row under Workspace, or shows it again; delivered **only to the app whose row it is**. Not sticky: `workspaceRow.get` says how it is now |
 
 **App events** travel as `<appId>:<event>` (`pomade-runner:run.finished`); an event name is
 dot-separated lowerCamel words (`EVENT_NAME_RE`, at most 64 characters). A published event reaches
@@ -1058,6 +1059,9 @@ workspace lists (ignored items left out) by the same rules as Pomade's index. Te
 | `fake.screenOpens` | — (every `screen.open`, in order: `{ screen, key?, route? }` — the screen shown, the call's or the app's first; `key` and `route` as given, absent when none) |
 | `fake.openedPages` | — (every `apps.open`, in order: `{ app, page }` — the page as Pomade serves it: `{ tab }` with `projectId` the project it opened in, `{ screen }` with `screen` resolved; a page of the app itself is in `fake.openedTabs` or `fake.screenOpens` too) |
 | `fake.groupRowCounts` | — (the numbers the app set with `groupRow.setCount`, by top-level group id; a cleared group is absent) |
+| `fake.workspaceRowCount` · `fake.workspaceRowHidden` | — (the number the app set with `workspaceRow.setCount`, 0 = none; whether the user hid the row) |
+| `fake.hideWorkspaceRow(hidden)` | `workspaceRow.changed` when it changes (the user hides the app's row under Workspace, or shows it again) |
+| `fake.clickWorkspaceRow()` | — (the user clicks the row: its screen opens without a key, recorded in `fake.screenOpens`; a hidden row throws) |
 | `fake.browsers` | `browsers.*` (the user and the pages behind the app's browsers: "Browser pages for an app's agents" below) |
 
 **The app's own tabs.** `tabs.openApp` (and a notice's `openApp` action, and `fake.openAppTab({ route })`)
@@ -1459,7 +1463,8 @@ for (const g of groups.filter((g) => g.parentId === null)) {
 icon) is drawn in Pomade's accent; `screen` names one of `screens` (default the first) — a `groupRow`
 without a screen to open makes the manifest invalid (`"groupRow.screen"`). The row is drawn in bold accent
 text with a line under it, and with an accent border while its screen is in front. The user hides or shows
-it per group from the group's menu; that changes nothing else. `host.groupRow.setCount({ groupId, count })`
+it per group from the group's menu; that changes nothing else. When one of the app's own frames opens
+that screen with a top-level group's id as `key` (`screen.open`), the group unfolds and its row comes into view. `host.groupRow.setCount({ groupId, count })`
 sets the red number on the row in one top-level group, from any frame or the backend: a group that is no
 group is `not-found`, a sub-group `invalid-params`, an app without a `groupRow` `not-found`. A folded group
 shows the rows' numbers in its red bubble — also while the row is hidden — and the rest of its unread count
@@ -1467,6 +1472,46 @@ as a small `+N` at the bubble's corner. Pomade clears the numbers when the app's
 badges; the app sets them again. `checkSetGroupRowCountParams` and `groupRowGroupProblem` hold the rules;
 the fake host serves the call against its `groups` (`createFakeHost({ groups })`) and keeps the numbers in
 `fake.groupRowCounts` (`{ "g-top": 3 }`; a cleared group is absent).
+
+**The workspace row — the app's row under Workspace.** An app with one screen for the whole workspace
+(Crew's First Mate) declares a `workspaceRow`: Pomade draws it as a line under Workspace in the Projects
+panel, with the app's number right after its title, and a click opens the app's `screen` without a key,
+exactly as `host.screen.open({ screen })` would:
+
+```jsonc
+"screens": { "mate": { "title": "First Mate" } },
+"workspaceRow": { "title": "First Mate", "icon": "wheel.svg", "screen": "mate" },
+"events": { "subscribe": ["workspaceRow.changed"] }          // only to hear the user hide or show it
+```
+
+```ts
+await host.workspaceRow.setCount({ count: waiting });          // 0 clears it
+await host.events.subscribe("workspaceRow.changed", ({ hidden }) => follow(hidden));
+follow((await host.workspaceRow.get()).hidden);                // subscribe, then ask: no change is missed
+```
+
+`title`, `icon` and `screen` are checked as a `groupRow`'s (`"workspaceRow.screen"`); one app may declare
+both. The calls and the event need no capability and work from any frame and from the backend; an app
+without a `workspaceRow` gets `not-found`. The user can hide the row, and its number is then nowhere to be
+seen: `workspaceRow.get` answers `{ hidden }`, and `workspaceRow.changed` `{ hidden }` tells of each change,
+only to the app whose row it is, so the app can say in another way that something waits (a strip badge, a
+notice). Pomade clears the number when the app's frames reload, as it clears badges; the app sets it again.
+
+**An older Pomade** has no workspace row: it hosts the app without one, answers both calls with
+`unknown-method`, and accepts the subscription, for which nothing ever arrives. Take that quietly — no
+error to the user, and the app reached by its other ways:
+
+```ts
+const row = await host.workspaceRow.get().catch((err: unknown) => {
+  if (err instanceof HostError && err.code === "unknown-method") return null;   // no such row here
+  throw err;
+});
+```
+
+`checkSetWorkspaceRowCountParams` and `workspaceRowProblem` hold the rules. In the fake host
+`fake.workspaceRowCount` is the number (0 = none), `fake.hideWorkspaceRow(true | false)` the user hiding
+and showing the row, `fake.workspaceRowHidden` how it is, and `fake.clickWorkspaceRow()` a click on it: it
+opens the screen without a key (`fake.screenOpens`).
 
 **Popups over the screen — a live terminal, a file, the app's card.** From a screen frame the app opens
 popups over its screen: a terminal or agent tab (the very tab, kept running), a file in Pomade's own

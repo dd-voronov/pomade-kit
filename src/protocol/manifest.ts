@@ -15,6 +15,7 @@ import {
   SHORTCUT_ACTIONS,
   STRIP_ACTIONS,
   type AppGroupRow,
+  type AppWorkspaceRow,
   type AppOwnTab,
   type AppQuickAction,
   type AppScreen,
@@ -80,6 +81,9 @@ export interface Manifest {
   /** The app's row first in every top-level group of the Projects panel (`groupRow.setCount`), its `screen`
    *  resolved; absent when the manifest declares none. */
   groupRow?: AppGroupRow;
+  /** The app's row under Workspace in the Projects panel (`workspaceRow.setCount`), its `screen` resolved; absent
+   *  when the manifest declares none. */
+  workspaceRow?: AppWorkspaceRow;
   /** The app opens web pages for its agents (`browsers.*`); absent when the manifest does not say so. */
   browsers?: AppBrowsers;
   /** The quick actions the app offers for the icon strip, in manifest order; absent when the manifest declares none. */
@@ -175,6 +179,7 @@ const KNOWN_KEYS = new Set([
   "outsideWorkspace",
   "screens",
   "groupRow",
+  "workspaceRow",
   "browsers",
   "quickActions",
 ]);
@@ -277,7 +282,8 @@ export function parseManifest(value: unknown): ManifestParseResult {
   const commands = m.commands === undefined ? undefined : parseCommands(m.commands, m.id, errors);
   const outsideWorkspace = m.outsideWorkspace === undefined ? undefined : parseOutsideWorkspace(m.outsideWorkspace, errors);
   const screens = m.screens === undefined ? undefined : parseScreens(m.screens, errors);
-  const groupRow = m.groupRow === undefined ? undefined : parseGroupRow(m.groupRow, screens, errors);
+  const groupRow = m.groupRow === undefined ? undefined : parsePanelRow("groupRow", m.groupRow, screens, errors);
+  const workspaceRow = m.workspaceRow === undefined ? undefined : parsePanelRow("workspaceRow", m.workspaceRow, screens, errors);
   const browsers = m.browsers === undefined ? undefined : parseBrowsers(m.browsers, errors);
   const quickActions = m.quickActions === undefined ? undefined : parseQuickActions(m.quickActions, api ?? [], errors);
 
@@ -307,6 +313,7 @@ export function parseManifest(value: unknown): ManifestParseResult {
   if (outsideWorkspace !== undefined) manifest.outsideWorkspace = outsideWorkspace;
   if (screens !== undefined) manifest.screens = screens;
   if (groupRow !== undefined) manifest.groupRow = groupRow;
+  if (workspaceRow !== undefined) manifest.workspaceRow = workspaceRow;
   if (browsers !== undefined) manifest.browsers = browsers;
   if (quickActions !== undefined) manifest.quickActions = quickActions;
   const unsupportedKeys = Object.keys(m).filter((k) => !KNOWN_KEYS.has(k));
@@ -553,31 +560,39 @@ function parseScreens(raw: unknown, errors: ManifestError[]): Record<string, App
   return out;
 }
 
-/** `groupRow` (HOST-API §1): the app's row in every top-level group. `screen` names one of `screens`
- *  (default the first declared); an app without screens has nothing for the row to open. Keys beyond the
- *  known ones are ignored. */
-function parseGroupRow(raw: unknown, screens: Record<string, AppScreen> | undefined, errors: ManifestError[]): AppGroupRow | undefined {
+/** `groupRow` and `workspaceRow` (HOST-API §1): the app's row in every top-level group, and its row under
+ *  Workspace. `screen` names one of `screens` (default the first declared); an app without screens has nothing
+ *  for the row to open. Errors name the key. Keys beyond the known ones are ignored. */
+function parsePanelRow(
+  key: "groupRow" | "workspaceRow",
+  raw: unknown,
+  screens: Record<string, AppScreen> | undefined,
+  errors: ManifestError[],
+): { title: string; icon?: string; screen: string } | undefined {
   if (!isObject(raw)) {
-    errors.push({ field: "groupRow", message: `"groupRow" must be an object ${received(raw)}` });
+    errors.push({ field: key, message: `"${key}" must be an object ${received(raw)}` });
     return undefined;
   }
   const before = errors.length;
   if (typeof raw.title !== "string" || raw.title.trim() === "") {
-    errors.push({ field: "groupRow.title", message: `"groupRow.title" must be a non-empty string ${received(raw.title)}` });
+    errors.push({ field: `${key}.title`, message: `"${key}.title" must be a non-empty string ${received(raw.title)}` });
   }
   if (raw.icon !== undefined && (typeof raw.icon !== "string" || !isInnerPath(raw.icon))) {
-    errors.push({ field: "groupRow.icon", message: `"groupRow.icon" must be a relative path inside the build folder ${received(raw.icon)}` });
+    errors.push({ field: `${key}.icon`, message: `"${key}.icon" must be a relative path inside the build folder ${received(raw.icon)}` });
   }
   const ids = Object.keys(screens ?? {});
   if (raw.screen !== undefined && typeof raw.screen !== "string") {
-    errors.push({ field: "groupRow.screen", message: `"groupRow.screen" must be a screen id ${received(raw.screen)}` });
+    errors.push({ field: `${key}.screen`, message: `"${key}.screen" must be a screen id ${received(raw.screen)}` });
   } else if (raw.screen === undefined && ids.length === 0) {
-    errors.push({ field: "groupRow.screen", message: '"groupRow" needs a screen for its click to open (manifest "screens")' });
+    errors.push({ field: `${key}.screen`, message: `"${key}" needs a screen for its click to open (manifest "screens")` });
   } else if (raw.screen !== undefined && !ids.includes(raw.screen)) {
-    errors.push({ field: "groupRow.screen", message: `"groupRow.screen" must name one of "screens" ${received(raw.screen)}` });
+    errors.push({ field: `${key}.screen`, message: `"${key}.screen" must name one of "screens" ${received(raw.screen)}` });
   }
   if (errors.length > before) return undefined;
-  const row: AppGroupRow = { title: (raw.title as string).trim(), screen: (raw.screen as string | undefined) ?? ids[0]! };
+  const row: { title: string; icon?: string; screen: string } = {
+    title: (raw.title as string).trim(),
+    screen: (raw.screen as string | undefined) ?? ids[0]!,
+  };
   if (raw.icon !== undefined) row.icon = raw.icon as string;
   return row;
 }

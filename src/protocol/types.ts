@@ -168,6 +168,18 @@ export interface AppGroupRow {
   screen: string;
 }
 
+/** The app's workspace row (manifest `workspaceRow`, HOST-API §1): a line Pomade draws under Workspace in the
+ *  Projects panel, carrying a number the app sets (`workspaceRow.setCount`); a click opens the app's `screen`
+ *  without a key (Crew's First Mate). */
+export interface AppWorkspaceRow {
+  /** The row's text. Trimmed, non-empty. */
+  title: string;
+  /** Path inside the build folder; falls back to the app's icon. */
+  icon?: string;
+  /** The screen a click opens (a manifest `screens` id): the one declared, else the first screen. */
+  screen: string;
+}
+
 /** What clicking a strip icon does: fill the side panel, open (or focus) a tab, or both. */
 export type StripAction = "panel" | "tab" | "both";
 
@@ -831,6 +843,18 @@ export interface SetGroupRowCountParams {
   count: number;
 }
 
+/** `workspaceRow.setCount` — the number on the app's row under Workspace; 0 clears it. */
+export interface SetWorkspaceRowCountParams {
+  /** An integer ≥ 0. */
+  count: number;
+}
+
+/** `workspaceRow.get`, and the event `workspaceRow.changed` — the app's row under Workspace as the user has it. */
+export interface WorkspaceRowState {
+  /** The user took the row away; its number is then nowhere to be seen. */
+  hidden: boolean;
+}
+
 /** `screen.open` — show one of the calling app's screens in the whole area beside the Projects panel. */
 export interface OpenScreenParams {
   /** The screen (a manifest `screens` id); default the first the manifest declares. */
@@ -1106,6 +1130,8 @@ export interface HostMethods {
   "popups.forget": { params: ForgetPopupsParams; result: PopupsState };
   "screen.close": { params: Record<string, never>; result: Record<string, never> };
   "groupRow.setCount": { params: SetGroupRowCountParams; result: Record<string, never> };
+  "workspaceRow.setCount": { params: SetWorkspaceRowCountParams; result: Record<string, never> };
+  "workspaceRow.get": { params: Record<string, never>; result: WorkspaceRowState };
   "work.report": { params: WorkReportParams; result: Record<string, never> };
   "power.hold": { params: PowerHoldParams; result: Record<string, never> };
   "power.release": { params: Record<string, never>; result: Record<string, never> };
@@ -1205,6 +1231,8 @@ export const METHOD_CAPABILITY: Readonly<Record<MethodName, MethodCapability>> =
   "popups.forget": null,
   "screen.close": null,
   "groupRow.setCount": null,
+  "workspaceRow.setCount": null,
+  "workspaceRow.get": null,
   "work.report": null,
   "power.hold": null,
   "power.release": null,
@@ -1280,6 +1308,7 @@ export interface HostEvents {
   "browsers.returned": BrowserReturnedPayload;
   "browsers.slotFree": BrowserSlotFreePayload;
   "browsers.unanswered": BrowserUnansweredPayload;
+  "workspaceRow.changed": WorkspaceRowState;
   "events.subscribersChanged": SubscribersChangedPayload;
 }
 export type EventName = keyof HostEvents;

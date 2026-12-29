@@ -1565,6 +1565,91 @@ describe("group rows", () => {
   });
 });
 
+describe("the workspace row", () => {
+  const ROW_MANIFEST = {
+    id: "crew",
+    name: "Crew",
+    version: "0.1.0",
+    hostApi: 0,
+    capabilities: [],
+    screens: { board: { title: "Board" }, mate: { title: "First Mate" } },
+    workspaceRow: { title: "First Mate", screen: "mate" },
+    events: { subscribe: ["workspaceRow.changed"] },
+    backend: { entry: "b.mjs", mode: "with-pomade" },
+  };
+
+  it("setCount keeps the number, 0 clears it, hidden or not", async () => {
+    const host = fake({ manifest: ROW_MANIFEST });
+    const tab = await client(host);
+    expect(host.workspaceRowCount).toBe(0);
+    await tab.workspaceRow.setCount({ count: 3 });
+    host.hideWorkspaceRow(true);
+    expect(host.workspaceRowCount).toBe(3);
+    await tab.workspaceRow.setCount({ count: 0 });
+    expect(host.workspaceRowCount).toBe(0);
+  });
+
+  it("the user hides and shows it: get answers it, and workspaceRow.changed tells each change once", async () => {
+    const host = fake({ manifest: ROW_MANIFEST });
+    const tab = await client(host);
+    const heard: unknown[] = [];
+    await tab.events.subscribe("workspaceRow.changed", (row) => heard.push(row));
+    expect(await tab.workspaceRow.get()).toEqual({ hidden: false });
+    host.hideWorkspaceRow(false);
+    host.hideWorkspaceRow(true);
+    host.hideWorkspaceRow(true);
+    expect(await tab.workspaceRow.get()).toEqual({ hidden: true });
+    expect(host.workspaceRowHidden).toBe(true);
+    host.hideWorkspaceRow(false);
+    await flush();
+    expect(heard).toEqual([{ hidden: true }, { hidden: false }]);
+  });
+
+  it("a backend sets the number, asks and hears too; a wrong count is invalid-params", () => {
+    const host = fake({ manifest: ROW_MANIFEST });
+    const got: HostToAppMessage[] = [];
+    const backend = host.attach((m) => got.push(m), { surface: "backend" });
+    backend.receive({ channel: "pomade", type: "hello", hostApi: 0 });
+    const call = (id: string, method: string, params: unknown): void => backend.receive({ channel: "pomade", type: "call", id, method, params });
+    call("1", "events.subscribe", { name: "workspaceRow.changed" });
+    call("2", "workspaceRow.setCount", { count: 5 });
+    call("3", "workspaceRow.setCount", { count: -1 });
+    host.hideWorkspaceRow(true);
+    call("4", "workspaceRow.get", {});
+    expect(got.slice(1)).toMatchObject([
+      { id: "1", ok: true },
+      { id: "2", ok: true, value: {} },
+      { id: "3", ok: false, error: { code: "invalid-params" } },
+      { type: "event", name: "workspaceRow.changed", payload: { hidden: true } },
+      { id: "4", ok: true, value: { hidden: true } },
+    ]);
+    expect(host.workspaceRowCount).toBe(5);
+  });
+
+  it("a click opens its screen without a key and shows that frame", async () => {
+    const host = fake({ manifest: ROW_MANIFEST });
+    const mate = await connect({ transport: host.createTransport({ surface: "screen", screen: "mate" }), keySource: null });
+    const board = await connect({ transport: host.createTransport({ surface: "screen", screen: "board" }), keySource: null });
+    if (mate.status !== "connected" || board.status !== "connected") throw new Error("not connected");
+    host.clickWorkspaceRow();
+    expect(host.screenOpens).toEqual([{ screen: "mate" }]);
+    expect((await mate.host.info()).visible).toBe(true);
+    expect((await board.host.info()).visible).toBe(false);
+    host.hideWorkspaceRow(true);
+    expect(() => host.clickWorkspaceRow()).toThrow(/is hidden/);
+  });
+
+  it("an app without a row is not-found, and has none to click or hide; the event needs its declaration", async () => {
+    const host = fake({ manifest: { ...ROW_MANIFEST, workspaceRow: undefined, events: undefined } });
+    const tab = await client(host);
+    await expect(tab.workspaceRow.setCount({ count: 1 })).rejects.toMatchObject({ code: "not-found" });
+    await expect(tab.workspaceRow.get()).rejects.toMatchObject({ code: "not-found" });
+    await expect(tab.events.subscribe("workspaceRow.changed", () => {})).rejects.toMatchObject({ code: "capability-denied" });
+    expect(() => host.clickWorkspaceRow()).toThrow(/declares no "workspaceRow"/);
+    expect(() => host.hideWorkspaceRow(true)).toThrow(/declares no "workspaceRow"/);
+  });
+});
+
 describe("popups", () => {
   const MANIFEST = {
     id: "crew",

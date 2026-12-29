@@ -8,7 +8,7 @@ import type { AttachedTabActionPayload } from "./attach.js";
 import type { AppBackendPayload, PowerPayload } from "./app-life.js";
 import type { BrowserChangedPayload, BrowserReturnedPayload, BrowserSlotFreePayload, BrowserUnansweredPayload } from "./browsers.js";
 import type { AgentTabChangedPayload, AgentTabPromptDroppedPayload } from "./agent-tabs.js";
-import type { JsonValue, ProjectInfo, ProjectRef, ThemeChangedPayload } from "./types.js";
+import type { JsonValue, ProjectInfo, ProjectRef, ThemeChangedPayload, WorkspaceRowState } from "./types.js";
 
 /** The events Pomade itself publishes, in the order they are documented. */
 export const PLATFORM_EVENTS = [
@@ -31,6 +31,7 @@ export const PLATFORM_EVENTS = [
   "browsers.returned",
   "browsers.slotFree",
   "browsers.unanswered",
+  "workspaceRow.changed",
 ] as const;
 export type PlatformEventName = (typeof PLATFORM_EVENTS)[number];
 
@@ -123,6 +124,9 @@ export interface PlatformEvents {
   "browsers.slotFree": BrowserSlotFreePayload;
   /** Nothing answers any more at a local address an agent opened. */
   "browsers.unanswered": BrowserUnansweredPayload;
+  /** The user hid the app's row under Workspace, or shows it again. Delivered only to the app whose row it is.
+   *  Not sticky: `workspaceRow.get` says how it is now. */
+  "workspaceRow.changed": WorkspaceRowState;
 }
 
 /** An app's own event name: dot-separated lowerCamel words (`run.started`, `session.statusChanged`). */

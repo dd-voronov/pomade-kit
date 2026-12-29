@@ -418,6 +418,10 @@ function parseBusEvent(name: unknown, payload: unknown): HostToAppMessage | null
       const p = parseBrowserUnanswered(payload);
       return p && { channel: CHANNEL, type: "event", name: bus.name, payload: p };
     }
+    case "workspaceRow.changed":
+      return isObj(payload) && typeof payload.hidden === "boolean"
+        ? { channel: CHANNEL, type: "event", name: bus.name, payload: { hidden: payload.hidden } }
+        : null;
     case "attachedTab.action": {
       if (!isObj(payload) || typeof payload.action !== "string" || typeof payload.projectId !== "string") return null;
       const ref = checkSessionRef(payload.session);
