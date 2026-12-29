@@ -91,7 +91,7 @@ export type SessionPlace = { project: string } | { group: string };
  */
 export interface ProviderSession {
   id: string;
-  /** Who is at work: one first mate, or one crewmate on a task. It stays the same when the
+  /** Who is at work: one Group Leader, or one crewmate on a task. It stays the same when the
    *  session's id changes (after `/clear` or a resume). */
   member: string;
   role: SessionRole;

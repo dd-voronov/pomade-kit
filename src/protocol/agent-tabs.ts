@@ -157,7 +157,7 @@ export interface AgentTabsLaunchParams {
    *  Not with `groupId`. */
   crewmate?: boolean;
   /** A top-level group's id (`project.list` `groups`, `parentId: null`): the session belongs to that
-   *  group, not to a project — a group's session, such as Crew's first mate. It is in no tab strip and
+   *  group, not to a project — a group's session, such as Crew's Group Leader. It is in no tab strip and
    *  never comes to the front; the app shows it in its screen's popups. `cwd` defaults to the workspace
    *  root, and every roster agent may run there. Not with `projectId` or `crewmate`. */
   groupId?: string;

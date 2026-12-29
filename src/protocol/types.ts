@@ -158,7 +158,7 @@ export interface AppScreen {
 
 /** The app's group row (manifest `groupRow`, HOST-API §1): a row Pomade draws first in every top-level group
  *  of the Projects panel, carrying a number the app sets (`groupRow.setCount`); a click opens the app's
- *  `screen` keyed by the group's id (Crew's first mate of a group). */
+ *  `screen` keyed by the group's id (Crew's Group Leader). */
 export interface AppGroupRow {
   /** The row's text. Trimmed, non-empty. */
   title: string;

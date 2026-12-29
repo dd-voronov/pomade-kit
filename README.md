@@ -1405,10 +1405,10 @@ frame attached later for that icon opens at the route.
 **The app's screen — the whole area beside the Projects panel.** An app declares its screens in the
 manifest, by id, each with a title (the install summary and the frame's title); a screen is a view of the
 app's own that takes the whole area beside Pomade's Projects panel — the icon strip, the side panel and the
-tabs give way, the Projects panel stays (Crew's first mate of a group):
+tabs give way, the Projects panel stays (Crew's Group Leader):
 
 ```jsonc
-"screens": { "first-mate": { "title": "First mate" } }
+"screens": { "first-mate": { "title": "Group Leader" } }
 ```
 
 ```ts
@@ -1448,8 +1448,8 @@ sub-groups, Ungrouped and the Workspace get none — with the app's number on it
 app's `screen` keyed by the group's id, exactly as `host.screen.open({ screen, key: groupId })` would:
 
 ```jsonc
-"screens": { "first-mate": { "title": "First mate" } },
-"groupRow": { "title": "First mate", "icon": "wheel.svg", "screen": "first-mate" }
+"screens": { "first-mate": { "title": "Group Leader" } },
+"groupRow": { "title": "Group Leader", "icon": "wheel.svg", "screen": "first-mate" }
 ```
 
 ```ts
